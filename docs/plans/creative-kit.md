@@ -55,6 +55,7 @@ Each rule is written in my own words. Where a rule can be checked mechanically, 
 - `studio kit check <channel>`: plain transport, no DB or LLM.
 - `studio kit show <channel>`.
 - `channelgen.create_channel` calls generate once at the end when an LLM is configured. It falls back to static defaults from `templates/kit/` otherwise.
+- **Learning loop (PR #7):** the learner writes suggestions to `kit-notes.md` in Postgres and never edits `kit/`. `kit show` lists them. `kit generate --update` can take them as input, and the user applies the result. Kit variables are filled before `{playbook}`, which goes last.
 - All verbs: `--json` with one object, listed in `help --json` and `docs/cli.md`.
 
 ## 4. How stages read the kit
