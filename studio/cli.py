@@ -69,6 +69,18 @@ def cmd_doctor(args) -> int:
                 return obj.check() or None
             return type(obj).__name__
         check(name, probe)
+
+    def ffmpeg():
+        import shutil
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            raise RuntimeError("ffmpeg/ffprobe not on PATH")
+        return shutil.which("ffmpeg")
+    check("ffmpeg", ffmpeg)
+
+    def font():
+        from studio.render.fonts import find_font
+        return str(find_font())
+    check("font", font)
     return 1 if failed else 0
 
 

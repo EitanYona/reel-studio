@@ -31,10 +31,10 @@ Needs Docker with Compose v2.
 git clone <this repo> reel-studio && cd reel-studio
 cp .env.example .env
 # edit .env: set ANTHROPIC_API_KEY, and change POSTGRES_PASSWORD (same value inside DATABASE_URL)
-docker compose up -d
+docker compose up -d --build
 ```
 
-The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model.
+The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt.
 
 ```sh
 # check config, database, providers, ffmpeg and font
@@ -66,7 +66,7 @@ TTS_PROVIDER=kokoro   # or fake: silent audio with even word timings
 ```
 
 ```sh
-docker compose up -d --force-recreate
+docker compose up -d --build --force-recreate
 docker compose run --rm orchestrator status    # the demo channel starts its first topic by itself
 ```
 
