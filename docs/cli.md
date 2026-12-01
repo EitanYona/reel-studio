@@ -41,6 +41,7 @@ never appear in any output.
 | [`channel off`](#channel-off) | Switch a channel off | stack |
 | [`channel new`](#channel-new) | Copy a template to a new channel (advanced; see channel create) | plain |
 | [`channel templates`](#channel-templates) | List channel templates | plain |
+| [`channel daily`](#channel-daily) | Switch a channel's daily tasks on or off | plain |
 | [`looks list`](#looks-list) | List the built-in looks | plain |
 | [`looks preview`](#looks-preview) | Render one sample title card PNG per look | plain |
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
@@ -52,6 +53,9 @@ never appear in any output.
 | [`doctor`](#doctor) | Check settings, database, channels and every provider | stack |
 | [`publish connect`](#publish-connect) | How to connect Postiz, and whether it answers | plain |
 | [`publish status`](#publish-status) | Connected Postiz accounts (names and identifiers) | stack |
+| [`learn show`](#learn-show) | Print a channel's playbook and the other learned notes | stack |
+| [`learn export`](#learn-export) | Write the learned notes as files | stack-write |
+| [`learn run`](#learn-run) | Queue a channel's daily tasks now | stack |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -325,6 +329,28 @@ Folders in templates/.
 ./studio.sh channel templates
 ```
 
+### channel daily
+
+Switch a channel's daily tasks on or off.
+
+Edits the daily: block of channel.yaml (other lines are kept): learn rewrites the playbook from the numbers, trends scouts the week with a few web searches, topics_refill tops up the topic bank. Runs once a day from --at (the channel's posting time zone). No restart needed.
+
+```sh
+./studio.sh channel daily <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--at` |  |  |  | local time the day's tasks start, e.g. "06:00" |
+| `--learn` |  |  | on, off | daily learner |
+| `--trends` |  |  | on, off | daily trend scout (needs the claude-code agent) |
+| `--max-searches` |  |  |  | web searches per trends run (1-10, default 5) |
+| `--no-promote` |  |  |  | trends never moves a topic to the front |
+| `--refill` |  |  | on, off | daily topic bank refill |
+| `--refill-below` |  |  |  | refill when fewer unused topics than this remain |
+| `--refill-to` |  |  |  | refill up to this many unused topics |
+
 ### looks list
 
 List the built-in looks.
@@ -474,6 +500,51 @@ GET /public/v1/integrations.
 ```sh
 ./studio.sh publish status
 ```
+
+### learn show
+
+Print a channel's playbook and the other learned notes.
+
+playbook.md (rewritten daily by the learner), failed-directions.md, kit-notes.md, trends.md, the number of unused topics and the latest daily tasks. Needs the database.
+
+```sh
+./studio.sh learn show <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--doc` |  | `all` | all, playbook, failed, kit, trends | which document (default all) |
+
+### learn export
+
+Write the learned notes as files.
+
+Writes playbook.md, failed-directions.md, kit-notes.md and trends.md to channels/<slug>/learning/ (or --out). They are copies: the studio reads its own from the database.
+
+```sh
+./studio.sh learn export <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--out` |  |  |  | folder (default channels/<slug>/learning) |
+
+### learn run
+
+Queue a channel's daily tasks now.
+
+Queues learn, trends, topics_refill and/or metrics for the running workers, outside the daily time.
+
+```sh
+./studio.sh learn run <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--task` |  | `all` | all, learn, trends, topics_refill, metrics |  |
 
 ### migrate
 

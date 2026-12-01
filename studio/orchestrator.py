@@ -78,7 +78,8 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
         want = room
     used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}", (slug, fmt))}
     started = []
-    for topic in read_topics(channel):
+    from studio import topics
+    for topic in topics.bank(conn, channel):
         if len(started) >= want:
             break
         if topic in used:
@@ -116,6 +117,11 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
             if notify:
                 notify("problem", f"❌ story #{job['story_id']} failed: job {job['id']} timed out (worker lost)")
 
+    from studio import tasks
+    for task in tasks.reclaim_stale(conn, settings):
+        log.warning("channel task %s (%s %s) timed out, now %s", task["id"], task["task"],
+                    task["channel"], task["status"])
+
     why = pipeline.over_budget(conn, settings)
     if why:
         _hold_llm_jobs(conn, why)
@@ -125,6 +131,10 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
             _hold_llm_jobs(conn, why, slug)
 
     sync_channels(conn, channels)
+    try:                                   # daily tasks and metrics fetches (studio/tasks.py)
+        tasks.schedule(conn, channels, settings)
+    except Exception:
+        log.exception("scheduling channel tasks failed")
     enabled = {r["slug"] for r in conn.execute("select slug from channels where enabled")}
     for slug, channel in channels.items():
         if slug in enabled:

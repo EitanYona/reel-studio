@@ -239,7 +239,7 @@ def unused_topics(conn, ch: dict[str, Any], fmt: str | None) -> list[str]:
     from studio import pipeline, topics
     used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}",
                                              (ch["slug"], fmt))}
-    return [t for t in topics.read(ch) if t not in used]
+    return [t for t in topics.bank(conn, ch) if t not in used]
 
 
 def cmd_topics(args, out: Out) -> int:
@@ -353,7 +353,7 @@ def cmd_export(args, out: Out) -> int:
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,list,on,off,new,templates}")
+                             metavar="{create,show,list,on,off,daily,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change.")
@@ -385,6 +385,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--from", dest="template", required=True, help="template (see `channel templates`)")
     p.add_argument("--dir", help="channels folder (default: channels_dir from studio.yaml)")
     leaf(csub, "templates", cmd_channel, "List channel templates", "Folders in templates/.")
+    from studio.cli_learn import add_daily_parser
+    add_daily_parser(csub, leaf)
 
     lk = sub.add_parser("looks", help="Built-in color looks for videos")
     lsub = lk.add_subparsers(dest="looks_cmd", required=True, metavar="{list,preview}")

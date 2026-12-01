@@ -110,3 +110,104 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
     if not isinstance(raw, list):
         raise ValueError("the LLM returned no topic list")
     return dedupe([str(t) for t in raw], existing)[: int(count)]
+
+
+# ---------- the bank in the database (topics the studio added itself) ----------
+# The owner's topics stay in topics.txt (channels/ is read-only for workers). topics_refill and
+# trends add theirs to channel_topics. The bank the orchestrator starts from is: promoted topics
+# (priority > 0, highest first), then topics.txt in file order, then the studio's own, oldest first.
+
+def bank(conn, channel: dict[str, Any]) -> list[str]:
+    """Every topic of the channel in start order, deduped (case-insensitive)."""
+    rows = conn.execute("select topic, priority from channel_topics where channel = %s"
+                        " order by priority desc, created_at, id", (channel["slug"],)).fetchall() if conn else []
+    first = [r["topic"] for r in rows if r["priority"] > 0]
+    later = [r["topic"] for r in rows if r["priority"] <= 0]
+    out, seen = [], set()
+    for t in first + read(channel) + later:
+        if _key(t) not in seen:
+            seen.add(_key(t))
+            out.append(t)
+    return out
+
+
+def used(conn, slug: str) -> set[str]:
+    """Keys of topics any story of the channel already took (any format, previews included)."""
+    return {_key(r["topic"]) for r in conn.execute("select topic from stories where channel = %s", (slug,))}
+
+
+def unused(conn, channel: dict[str, Any]) -> list[str]:
+    taken = used(conn, channel["slug"])
+    return [t for t in bank(conn, channel) if _key(t) not in taken]
+
+
+def add_auto(conn, slug: str, items: list[str], source: str, why: str | None = None,
+             avoid: list[str] = ()) -> list[str]:
+    """Add topics to channel_topics, never one the bank or a story already has. Returns those added."""
+    have = [r["topic"] for r in conn.execute("select topic from channel_topics where channel = %s", (slug,))]
+    have += [r["topic"] for r in conn.execute("select topic from stories where channel = %s", (slug,))]
+    new = dedupe(items, list(avoid) + have)
+    for t in new:
+        conn.execute("insert into channel_topics (channel, topic, source, why) values (%s, %s, %s, %s)"
+                     " on conflict do nothing", (slug, t, source, why))
+    return new
+
+
+def promote(conn, channel: dict[str, Any], topic: str, why: str | None = None) -> str | None:
+    """Put one topic first in line (trends). A topic a story already took is never promoted.
+    Returns the topic as stored, or None."""
+    t = clean(topic)
+    if not t or len(t) > MAX_LEN or _key(t) in used(conn, channel["slug"]):
+        return None
+    for existing in bank(conn, channel):           # keep the bank's spelling
+        if _key(existing) == _key(t):
+            t = existing
+            break
+    top = conn.execute("select coalesce(max(priority), 0) as p from channel_topics where channel = %s",
+                       (channel["slug"],)).fetchone()["p"]
+    conn.execute("insert into channel_topics (channel, topic, source, priority, why) values (%s, %s, 'trends', %s, %s)"
+                 " on conflict (channel, lower(topic)) do update set priority = excluded.priority, why = excluded.why",
+                 (channel["slug"], t, int(top) + 1, why))
+    return t
+
+
+def run_refill_task(ctx) -> dict[str, Any]:
+    """Daily: when fewer than `below` unused topics remain, write enough new ones to reach `to`,
+    steered by what the learner found works and today's trends. Never repeats a used topic."""
+    from studio import learning
+    conf = (ctx.channel.get("daily") or {}).get("topics_refill") or {}
+    below, to = int(conf.get("below", 10)), int(conf.get("to", 20))
+    left = unused(ctx.conn, ctx.channel)
+    if len(left) >= below:
+        return {"skipped": f"{len(left)} unused topics (refill below {below})", "unused": len(left)}
+    count = min(50, to - len(left))
+    slug = ctx.channel["slug"]
+    every = bank(ctx.conn, ctx.channel) + sorted(
+        {r["topic"] for r in ctx.conn.execute("select topic from stories where channel = %s", (slug,))})
+    text = prompt(ctx.channel, count, every)
+    guide = [("What the channel has learned works (follow it when choosing topics)",
+              learning.playbook(ctx.conn, slug)),
+             ("This week's trends (prefer topics that one of these makes timely)",
+              learning.latest_doc(ctx.conn, slug, "trends.md").strip()[:4000]),
+             ("Directions that failed (avoid them)",
+              learning.latest_doc(ctx.conn, slug, "failed-directions.md").strip()[-3000:])]
+    for title, body in guide:
+        if body:
+            text += f"\n\n{title}:\n<<<\n{body}\n>>>"
+    text += ("\n\nMix it up: no two new topics with the same angle, and vary them from the most recent "
+             "topics above. Every topic must be specific enough for one video.")
+    model, effort = ctx.model("topics")
+    result = ctx.llm.complete_json(system=SYSTEM, prompt=text, schema=SCHEMA, model=model, effort=effort,
+                                   workdir=ctx.workdir)
+    ctx.add_cost(result)
+    raw = result.data.get("topics") or []
+    if not isinstance(raw, list):
+        from studio.contracts import ProviderError
+        raise ProviderError("the LLM returned no topic list")
+    good = []
+    for t in raw:                               # one bad line never sinks the batch
+        t = clean(str(t))
+        if t and len(t) <= MAX_LEN:
+            good.append(t)
+    added = add_auto(ctx.conn, slug, good[:count], "topics_refill", avoid=every)
+    return {"unused_before": len(left), "asked": count, "added": len(added)}

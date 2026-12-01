@@ -71,7 +71,9 @@ def kind_of(entry: dict[str, Any]) -> str:
 
 def _llm_call(ctx: StageContext, values: dict[str, Any], schema: dict[str, Any]):
     entry = ctx.stage
-    prompt = fill((Path(ctx.channel["dir"]) / entry["prompt"]).read_text(), values)
+    template = _with_playbook((Path(ctx.channel["dir"]) / entry["prompt"]).read_text(), values)
+    rest = {k: v for k, v in values.items() if k != "playbook"}
+    prompt = fill(fill(template, rest), {"playbook": values.get("playbook", "")})
     llm_cfg = ctx.settings.get("llm", {})
     model_key = entry.get("model", "write")
     system = SYSTEM.replace("{name}", ctx.channel["name"]).replace(
@@ -118,7 +120,30 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     if outline:
         values.update(series_values(json.loads(outline[1]["outline.json"].read_text()),
                                     int(ctx.story.get("episode") or 1), ctx.story["topic"]))
+    values["playbook"] = _playbook(ctx)
     return values
+
+
+PLAYBOOK_SECTION = ("\n\n## What this channel has learned from its own numbers\n"
+                    "Follow these findings unless the instructions above say otherwise:\n\n{playbook}\n")
+
+
+def _playbook(ctx: StageContext) -> str:
+    """The channel's playbook from the daily learner, "" when none (or no database)."""
+    from studio.learning import playbook
+    try:
+        return playbook(ctx.conn, ctx.channel["slug"])
+    except Exception:  # noqa: BLE001 - a missing table (old database) must not stop a video
+        log.warning("channel %s: playbook not readable", ctx.channel.get("slug"), exc_info=True)
+        return ""
+
+
+def _with_playbook(template: str, values: dict[str, Any]) -> str:
+    """Prompt files written before the learning loop have no {playbook}: add it as a closing section
+    when there is one. It is filled last, so playbook text never expands another placeholder."""
+    if values.get("playbook") and "{playbook}" not in template:
+        template += PLAYBOOK_SECTION
+    return template
 
 
 def series_values(outline: dict[str, Any], episode: int, premise: str) -> dict[str, Any]:
@@ -151,7 +176,8 @@ def outline(ctx: StageContext) -> None:
     else:
         episodes = int((ctx.channel.get("series") or {}).get("episodes", 3))
         data = _llm_call(ctx, {"topic": ctx.story["topic"], "episodes": episodes,
-                               "max_seconds": ctx.channel["video"].get("max_seconds", 60)}, OUTLINE_SCHEMA)
+                               "max_seconds": ctx.channel["video"].get("max_seconds", 60),
+                               "playbook": _playbook(ctx)}, OUTLINE_SCHEMA)
         if len(data.get("episodes", [])) < 1:
             raise ProviderError("outline has no episodes")
         data["premise"] = ctx.story["topic"]

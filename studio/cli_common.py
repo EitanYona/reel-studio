@@ -17,8 +17,8 @@ TRANSPORTS = {
     "init": "plain", "auth": "plain", "help": "plain", "looks": "plain",
     "channel create": "plain", "channel new": "plain", "channel templates": "plain",
     "channel show": "plain", "topics add": "plain", "topics list": "plain",
-    "publish connect": "plain",
-    "topics generate": "stack-write", "export": "stack-write",
+    "publish connect": "plain", "channel daily": "plain",
+    "topics generate": "stack-write", "export": "stack-write", "learn export": "stack-write",
     "up": "host", "down": "host", "detect": "host",
 }
 

@@ -5,12 +5,12 @@ One video = one upload + one POST /posts that schedules it on every matching cha
 from __future__ import annotations
 
 import logging
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
-from studio.contracts import ProviderError, PublishRequest, PublishResult
+from studio.contracts import Metrics, ProviderError, PublishedPost, PublishRequest, PublishResult
 
 log = logging.getLogger(__name__)
 TIMEOUT = httpx.Timeout(300.0, connect=10.0)
@@ -20,6 +20,17 @@ ALIASES = {
     "instagram": ("instagram", "instagram-standalone"),
     "tiktok": ("tiktok", "tiktok-business"),
 }
+
+# Postiz analytics label (lowercase) -> Metrics field
+LABELS = {
+    "views": "views", "plays": "views", "video views": "views",
+    "likes": "likes", "reactions": "likes",
+    "comments": "comments", "shares": "shares", "saves": "saves",
+    "average seconds watched": "avg_watch_seconds",
+    "follows": "follower_delta",
+}
+# Postiz identifier -> channel.yaml platform name
+PLATFORM_OF = {ident: name for name, idents in ALIASES.items() for ident in idents}
 
 _TIKTOK = {"privacy_level": "PUBLIC_TO_EVERYONE", "duet": False, "stitch": False, "comment": True,
            "autoAddMusic": "no", "brand_content_toggle": False, "brand_organic_toggle": False,
@@ -36,6 +47,44 @@ def default_settings(identifier: str, req: PublishRequest) -> dict[str, Any]:
     if identifier == "x":
         return {"who_can_reply_post": "everyone"}
     return {}
+
+
+def _num(value: Any) -> float | None:
+    """A Postiz number (often a string) as float; None for anything else."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def label_values(data: Any) -> dict[str, float | None]:
+    """{label: value} from GET /analytics/post: `total` when numeric, else the sum of data[].total."""
+    out: dict[str, float | None] = {}
+    if not isinstance(data, list):
+        return out
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("label"), str):
+            continue
+        value = _num(item.get("total"))
+        if value is None:
+            points = [_num(d.get("total")) for d in item.get("data") or [] if isinstance(d, dict)]
+            points = [p for p in points if p is not None]
+            value = sum(points) if points else None
+        out[item["label"]] = value
+    return out
+
+
+def to_metrics(platform: str, values: dict[str, float | None], fetched_at: datetime) -> Metrics:
+    m = Metrics(platform=platform, fetched_at=fetched_at, raw=dict(values))
+    for label, value in values.items():
+        field_ = LABELS.get(label.strip().lower())
+        if field_ is None or value is None:
+            continue
+        setattr(m, field_, round(value, 2) if field_ == "avg_watch_seconds" else int(value))
+    return m
 
 
 def utc_iso(when) -> str:
@@ -149,3 +198,24 @@ class PostizPublisher:
             "integrations": [{"platform": i.get("identifier"), "id": i.get("id"), "name": i.get("name")}
                              for i in picked],
             "date": date})
+
+    def fetch_metrics(self, post: PublishedPost) -> list[Metrics]:
+        """Numbers per created Postiz post (one per platform) from GET /analytics/post/{postId}.
+        Postiz gives no per-post watch time for YouTube/TikTok: those stay None."""
+        detail = post.detail or {}
+        platform_of = {str(i.get("id")): str(i.get("platform") or "")
+                       for i in detail.get("integrations") or [] if isinstance(i, dict)}
+        out: list[Metrics] = []
+        for i, created in enumerate(p for p in detail.get("posts") or [] if isinstance(p, dict)):
+            post_id = created.get("postId")
+            if not post_id:
+                continue
+            integ = created.get("integration")
+            integ_id = str(integ.get("id") if isinstance(integ, dict) else integ)
+            ident = platform_of.get(integ_id) or (post.platforms[i] if i < len(post.platforms) else "unknown")
+            data = self._call("GET", f"/analytics/post/{post_id}", params={"date": 7})
+            if not isinstance(data, list) or not data:
+                continue   # [] not published yet; {missing: true} Postiz lost the platform's id
+            out.append(to_metrics(PLATFORM_OF.get(ident, ident), label_values(data),
+                                  datetime.now(timezone.utc)))
+        return out

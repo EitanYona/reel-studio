@@ -136,8 +136,9 @@ def cost_today(conn: psycopg.Connection) -> float:
 
 
 def channel_cost_today(conn: psycopg.Connection, channel: str) -> float:
-    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c join stories s on s.id = c.story_id"
-                       " where s.channel = %s and c.created_at >= current_date", (channel,)).fetchone()
+    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c left join stories s on s.id = c.story_id"
+                       " where coalesce(s.channel, c.channel) = %s and c.created_at >= current_date",
+                       (channel,)).fetchone()
     return float(row["usd"])
 
 

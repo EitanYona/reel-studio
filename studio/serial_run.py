@@ -118,6 +118,8 @@ def _values(ctx: StageContext, slug: str, unit: str | None, root: Path, us: list
             v.update(prev_unit=prev, prev_script=f"{d}/{prev}/vo/script.json")
     for k, val in serial.rules(ch).items():
         v[f"rule_{k}"] = val if not isinstance(val, list) else " ".join(map(str, val))
+    from studio.learning import playbook          # the daily learner's notes ("" when none); last,
+    v["playbook"] = playbook(ctx.conn, slug)      # so its text never expands another placeholder
     return v
 
 

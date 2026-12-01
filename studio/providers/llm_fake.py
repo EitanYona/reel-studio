@@ -50,6 +50,25 @@ class FakeLLM:
             have = re.search(r"already has (\d+) existing topics", prompt)
             start = int(have.group(1)) + 1 if have else 1
             data = {"topics": [f"{niche}: idea {i}" for i in range(start, start + n)]}
+        elif "playbook" in props:          # studio/learning.py: a playbook that follows the numbers
+            best, worst = None, None
+            for m in re.finditer(r"### Video \d+: (.+?)\n(?:.*\n)*?- (\d+h|\d+d) \S+: views=(\d+)", prompt):
+                item = (int(m.group(3)), m.group(1).strip())
+                best = item if best is None or item > best else best
+                worst = item if worst is None or item < worst else worst
+            if best is None:
+                body = "## Main measure\nViews at 24h.\n\n## Working\n- hint: no numbers yet."
+            else:
+                body = (f"## Main measure\nViews at the same age.\n\n## Working\n"
+                        f"- More like \"{best[1]}\" ({best[0]} views).\n\n## Not working\n"
+                        f"- Less like \"{worst[1]}\" ({worst[0]} views).\n\n## Try next\n"
+                        f"1. Open with the strongest fact of the topic.\n2. Keep it under 40 seconds.\n"
+                        f"3. End on a question.\n\n## Rules for the writer\n- Hook like \"{best[1]}\".\n\n"
+                        f"## Rules for the reviewer\n- Fail a script without a concrete hook.\n\n"
+                        f"## Suggestions for the owner\nnone")
+            data = {"playbook": body, "summary": f"best so far: {best[1] if best else 'no data'}",
+                    "failed": [f"\"{worst[1]}\" got {worst[0]} views"] if worst and best and worst != best else [],
+                    "kit_notes": []}
         elif "passed" in props:
             data = {"passed": True, "notes": []}
         else:

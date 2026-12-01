@@ -6,9 +6,9 @@ reel-studio is one Python package (`studio`) run in several roles, plus Postgres
 
 | Component | Runs as | Job |
 |---|---|---|
-| **Postgres** | `postgres` service (or your own) | State store (`channels`, `stories`, `artifacts`, `costs`, `posts`) and job queue (`jobs`). |
+| **Postgres** | `postgres` service (or your own) | State store (`channels`, `stories`, `artifacts`, `costs`, `posts`, `post_metrics`, `channel_docs`, `channel_topics`) and job queue (`jobs` for stories, `channel_tasks` for channel-level work). |
 | **migrate** | `studio migrate`, one-shot | Applies `studio/migrations/*.sql`. Every other service waits for it. |
-| **orchestrator** | `studio orchestrator` | Safety-net reconcile loop: reclaims stale jobs, starts new stories from `topics.txt`, advances stuck stories, enforces the daily budgets. |
+| **orchestrator** | `studio orchestrator` | Safety-net reconcile loop: reclaims stale jobs, starts new stories from the topic bank, advances stuck stories, enforces the daily budgets, and schedules channel tasks (metrics fetches, the daily learn / trends / topics_refill). |
 | **worker-llm** | `studio worker --role llm` | Script and review stages, through the LLM provider. |
 | **worker-tts** | `studio worker --role tts` | Voice stage: narration audio plus word timings, through the TTS provider. |
 | **worker-render** | `studio worker --role render` | Render stage: Pillow frames + ffmpeg into `final.mp4` and `cover.jpg`. |
@@ -39,6 +39,12 @@ Advancing is **event-driven, with a reconcile loop as backup**:
 6. After the last stage the story is `done`.
 
 Every `orchestrator.tick_seconds`, the orchestrator reconciles: it reclaims stale jobs, re-advances any active story with no open job, tops each enabled channel up to `stories_in_flight`, and holds queued LLM jobs until tomorrow once a budget is reached.
+
+## Channel tasks and the learning loop
+
+Some work belongs to a channel rather than a story: fetching the numbers of published posts, and the daily `learn`, `trends` and `topics_refill`. These rows go in `channel_tasks`, a second table with the same life cycle as `jobs` (claim with `SKIP LOCKED`, retry with backoff, defer, stale reclaim; the SQL is shared in `studio/queue.py`). `unique (channel, task, key)` makes scheduling idempotent. For daily tasks the key is the channel's local date, so each runs once a day.
+
+A worker takes a story job first, and a channel task of its role only when no story job is waiting. Metrics run on `publish` workers (network only); the daily tasks run on `llm` workers. Details: [learning.md](learning.md).
 
 ## Publishing and slots
 

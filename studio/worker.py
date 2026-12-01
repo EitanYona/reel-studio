@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from studio import db, pipeline, queue
+from studio import db, pipeline, queue, tasks
 from studio.contracts import Defer, LLMResult, ProviderError, StageContext
 from studio.stages import HANDLERS
 
@@ -49,8 +49,9 @@ class _Heartbeat:
     """Keeps a running job's locked_at fresh, so only a dead worker's job counts as stale
     (agent jobs can run for hours). Uses its own connection; a no-op without database_url."""
 
-    def __init__(self, settings: dict[str, Any], job_id: int, every: float = 60.0):
+    def __init__(self, settings: dict[str, Any], job_id: int, every: float = 60.0, table: str = "jobs"):
         self.settings, self.job_id, self.every = settings, job_id, every
+        self.table = queue._table(table)
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -61,7 +62,7 @@ class _Heartbeat:
             return
         with conn:
             while not self.stop.wait(self.every):
-                conn.execute("update jobs set locked_at = now() where id = %s and status = 'running'",
+                conn.execute(f"update {self.table} set locked_at = now() where id = %s and status = 'running'",
                              (self.job_id,))
 
     def __enter__(self):
@@ -204,9 +205,13 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
     worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{role}"
     if once:
         job = queue.claim(conn, role, worker_id)
-        if job is None:
+        if job is not None:
+            process_job(conn, job, settings, channels, providers)
+            return True
+        task = queue.claim(conn, role, worker_id, table="channel_tasks")
+        if task is None:
             return False
-        process_job(conn, job, settings, channels, providers)
+        tasks.process_task(conn, task, settings, channels, providers)
         return True
 
     from studio import health
@@ -217,10 +222,14 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
     log.info("worker %s waiting for %s jobs", worker_id, role)
     while True:
         job = queue.claim(conn, role, worker_id)
-        if job:
+        task = None if job else queue.claim(conn, role, worker_id, table="channel_tasks")
+        if job or task:
             if reload:
                 channels = reload_channels(settings, channels, log)
-            process_job(conn, job, settings, channels, providers)
+            if job:
+                process_job(conn, job, settings, channels, providers)
+            else:                              # channel-level work, only when no story job waits
+                tasks.process_task(conn, task, settings, channels, providers)
         else:
             queue.wait(listener, role, poll)
 

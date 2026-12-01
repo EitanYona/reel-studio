@@ -90,7 +90,9 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `llm.provider` | `anthropic` | `anthropic` (API key), `claude-code` (Claude subscription via `claude -p`; tools and MCP servers off) or `fake` (no key, canned output). |
 | `llm.models.write` | `claude-opus-5-5` | Model used by stages with `model: write`. |
 | `llm.models.check` | `claude-sonnet-5-5` | Model used by stages with `model: check`. |
+| `llm.models.learn` | `claude-opus-5-5` | The daily learner, topic refill and trend scout ([learning.md](learning.md)). Keep it the strongest model; when absent, `write` is used. |
 | `llm.effort.write` | `high` | Effort level for `write` calls. |
+| `llm.effort.learn` | `high` | Effort level for the daily tasks. |
 | `llm.effort.check` | `medium` | Effort level for `check` calls. When absent for a model key, effort is `medium`. |
 | `llm.prices_usd_per_mtok.<model>` | opus `{input: 4.0, output: 20.0}`, sonnet `{input: 2.0, output: 10.0}` | USD per million tokens, used only for the cost table and budget. Update when prices change; unknown models count as 0. |
 | `llm.claude_binary` | `claude` *(not in the file)* | `claude-code` only: the CLI to run, looked up on `PATH`. |
@@ -106,7 +108,8 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `publish.postiz.api_key` | `${POSTIZ_API_KEY:-}` | Postiz public API key. |
 | `publish.fake.fail_times` | `0` *(not in the file)* | `fake` publisher only: fail this many times before it succeeds. For tests. |
 | `notify.providers` | `${NOTIFY_PROVIDERS:-}` | Comma list: `telegram`, `email`. Empty = no messages. |
-| `notify.events` | `[produced, uploaded, problem]` | Which events are sent: video produced (with the video), post scheduled, story failed or parked. |
+| `notify.events` | `[produced, uploaded, problem, learned]` | Which events are sent: video produced (with the video), post scheduled, story failed or parked (or a daily task failed or waits for the budget), and the learner's one-line summary. |
+| `metrics.provider` | `auto` | Where post numbers come from: `auto` (the publisher, when it can read them: Postiz), `fake`, `none`. See [learning.md](learning.md#metrics-sources). |
 | `notify.telegram.bot_token` / `chat_id` | `${TELEGRAM_BOT_TOKEN:-}` / `${TELEGRAM_CHAT_ID:-}` | Telegram bot and chat. |
 | `notify.email.host` / `port` / `user` / `password` / `from` / `to` / `tls` | `${SMTP_HOST:-}`, `${SMTP_PORT:-587}`, `${SMTP_USER:-}`, `${SMTP_PASSWORD:-}`, `${SMTP_FROM:-}`, `${NOTIFY_EMAIL_TO:-}`, `${SMTP_TLS:-starttls}` | SMTP settings. |
 | `workers.poll_seconds` | `5` | Fallback poll interval. `NOTIFY` usually wakes workers sooner. |
@@ -141,6 +144,7 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `video.palette` | `["#0F172A", "#1E3A8A", "#7C3AED", "#0E7490", "#B45309"]` | Background colours for the scenes. |
 | `video.accent` | `#FACC15` | Accent colour (hook scene and headline bar). |
 | `video.text` | `#FFFFFF` | Text colour. |
+| `daily` | none | The channel's daily tasks: `at`, `learn`, `trends`, `topics_refill`, each optional. Set with `./studio.sh channel daily`. See [learning.md](learning.md). |
 | `budget.daily_usd` | `3` (none when absent) | This channel's LLM spend per day. Reaching it holds the channel's LLM jobs until tomorrow; `limits.daily_budget_usd` still applies to the whole install. |
 | `publish.timezone` | `Europe/London` (`UTC` when absent) | Time zone of the slot times. Must be a known zone name. |
 | `publish.slots` | `["10:30", "14:00", "17:00"]` (same when absent) | Local times a video may go out. |
