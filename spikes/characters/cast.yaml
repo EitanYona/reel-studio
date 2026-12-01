@@ -1,0 +1,63 @@
+# Spike data: three invented, generic characters. Same YAML -> same drawing, every time.
+style:
+  outline: "#1d1d2b"
+  outline_px: 4
+  label_bg: "#fff8e7"
+  label_text: "#1d1d2b"
+
+cast:
+  mira:
+    role: curious host, asks the questions the viewer would ask
+    body: bean
+    height: 0.95
+    skin: "#f1c7a3"
+    hair: {style: bun, colour: "#4a2c1d"}
+    eyes: oval
+    blush: true
+    outfit: {top: "#2f9e8f", bottom: "#33415c", shoes: "#e76f51", sleeves: short}
+    accessories: [satchel]
+    accent: "#e9a23b"
+  otto:
+    role: grumpy sceptic, doubts everything
+    body: block
+    width: 1.15
+    height: 1.0
+    head: 1.05
+    head_width: 1.1
+    skin: "#a86b4c"
+    hair: {style: none, colour: "#222222"}
+    eyes: dot
+    outfit: {top: "#c44536", bottom: "#3d3d3d", shoes: "#1e1e1e", sleeves: long}
+    accessories: [scarf]
+    accent: "#f2c14e"
+    hat: beanie
+    hat_colour: "#457b9d"
+  dr_vale:
+    role: the expert who explains the answer
+    body: slim
+    height: 1.08
+    legs: 1.05
+    skin: "#e8b58f"
+    hair: {style: curly, colour: "#9a9a9a"}
+    eyes: oval
+    outfit: {top: "#f1faee", bottom: "#1d3557", shoes: "#5a3e2b", sleeves: long}
+    accessories: [glasses, tie]
+    accent: "#e63946"
+
+sets:
+  park:
+    kind: outdoor
+    sky: ["#9ad1f5", "#e8f6ff"]
+    hills: "#8fcf7a"
+    floor: "#6fb35b"
+    foliage: "#3a9d5d"
+    sun: "#ffd166"
+    ground: 0.74
+  study:
+    kind: room
+    sky: ["#f4e3c9", "#ead2ac"]
+    floor: "#a1785c"
+    window: "#bde0fe"
+    wood: "#8d5b3c"
+    accent: "#ef8354"
+    ground: 0.74
