@@ -40,7 +40,7 @@ class ClaudeCodeLLM:
         return f"{path}, using this machine's claude login (no token in the environment)"
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
+                      model: str, effort: str, workdir: Any = None) -> LLMResult:
         args = [self.binary, "-p", "--output-format", "json",
                 "--tools", "", "--strict-mcp-config",
                 "--model", model, "--effort", effort,

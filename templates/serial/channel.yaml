@@ -1,0 +1,53 @@
+# Template: serialised story channel (9:16). Each line of topics.txt is the premise of an original
+# mini-series. The outline stage plans series.episodes episodes once; every episode then goes
+# through script, review, voice, render and publish like any other story.
+# Create a channel from it with:  ./studio.sh channel new <slug> --from serial
+name: Little Mysteries
+language: en
+enabled: false               # a new channel starts off; switch it on with `studio channel on <slug>`
+
+topics_file: topics.txt      # one series premise per line
+stories_in_flight: 1         # keep 1 so episodes are written in order
+
+series:
+  episodes: 4                # how many episodes the outline plans for each premise
+
+voice:
+  name: bf_emma              # a calm storyteller voice works best
+  speed: 1.0
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  max_seconds: 55
+  palette: ["#0B1320", "#1B2A41", "#324A5F", "#3D2C4E", "#2F3E46"]
+  accent: "#F4C95D"
+  text: "#FFFFFF"
+
+budget:
+  daily_usd: 3               # this channel's LLM spend per day; the install-wide cap is limits.daily_budget_usd
+
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). Episodes go out in order, one per slot.
+publish:
+  timezone: UTC
+  slots: ["19:00"]           # one episode a day; quote the times
+  days_ahead: 7
+  platforms:
+    - {platform: youtube}
+    - {platform: tiktok}
+    - {platform: instagram}
+
+review:
+  max_rounds: 2              # default rounds for every review gate
+
+pipeline:
+  # Plans the whole series from the premise: title, logline and one {title, summary} per episode.
+  - {stage: outline, handler: outline, role: llm, prompt: prompts/outline.md, model: write}
+  # Writes one episode from its outline entry and the earlier episodes.
+  - {stage: script,  role: llm, prompt: prompts/writer.md,   model: write, lines: [5, 8]}
+  # Checks the episode against its summary and the story so far; failure sends it back to script.
+  - {stage: review,  role: llm, prompt: prompts/reviewer.md, model: check, on_fail: script}
+  - {stage: voice,   role: tts}
+  - {stage: render,  role: render}
+  - {stage: publish, role: publish}

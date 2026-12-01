@@ -51,7 +51,7 @@ class AnthropicLLM:
         raise ProviderError("no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment", retryable=False)
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
+                      model: str, effort: str, workdir: Any = None) -> LLMResult:
         try:
             msg = self.client.beta.messages.create(
                 model=model,

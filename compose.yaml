@@ -52,6 +52,7 @@ x-studio: &studio
     - studio-data:/data
     - ./studio.yaml:/app/studio.yaml:ro
     - ./channels:/app/channels:ro
+    - ./templates:/app/templates:ro
   depends_on:
     migrate:
       condition: service_completed_successfully

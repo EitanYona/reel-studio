@@ -102,10 +102,11 @@ def cmd_status(args) -> int:
         note = f"  [{r['note']}]" if r["note"] and r["status"] != "active" else ""
         print(f"  #{r['id']:<5} {r['channel']:<12} {r['status']:<7} {r['stage'] or '-':<8} {r['topic'][:50]}{note}")
     print("open jobs:")
-    for r in conn.execute("select id, story_id, stage, role, status, attempts, run_after from jobs"
+    for r in conn.execute("select id, story_id, stage, role, status, attempts, run_after, locked_by from jobs"
                           " where status in ('queued', 'running') order by id"):
+        where = f" on {r['locked_by']}" if r["locked_by"] else f" after {r['run_after']:%Y-%m-%d %H:%M}"
         print(f"  job {r['id']} story {r['story_id']} {r['stage']}/{r['role']} {r['status']}"
-              f" try {r['attempts']} after {r['run_after']:%Y-%m-%d %H:%M}")
+              f" try {r['attempts']}{where}")
     print("failed jobs:")
     for r in conn.execute("select id, story_id, stage, last_error from jobs where status = 'failed'"
                           " order by id desc limit 10"):
@@ -125,6 +126,18 @@ def cmd_status(args) -> int:
 def cmd_channel(args) -> int:
     from studio.orchestrator import sync_channels
     settings = _settings(args)
+    if args.action == "templates":
+        for name in config.list_templates(settings):
+            print(f"  {name}")
+        return 0
+    if args.action == "new":
+        if not args.slug or not args.template:
+            print("usage: studio channel new <slug> --from <template>   (templates: studio channel templates)")
+            return 1
+        dest = config.new_channel(settings, args.slug, args.template, args.dir)
+        print(f"created {dest} from template {args.template} (off).\n"
+              f"Edit its channel.yaml, prompts and topics.txt, restart the stack, then: studio channel on {args.slug}")
+        return 0
     channels = config.load_channels(settings)
     conn = db.connect(settings)
     sync_channels(conn, channels)
@@ -195,8 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     ch = sub.add_parser("channel")
-    ch.add_argument("action", choices=["list", "on", "off"])
+    ch.add_argument("action", choices=["list", "on", "off", "new", "templates"])
     ch.add_argument("slug", nargs="?")
+    ch.add_argument("--from", dest="template", help="template for `new` (see `channel templates`)")
+    ch.add_argument("--dir", help="channels folder for `new` (default: channels_dir from studio.yaml)")
     ch.set_defaults(fn=cmd_channel)
     st = sub.add_parser("story")
     st_sub = st.add_subparsers(dest="story_cmd", required=True)

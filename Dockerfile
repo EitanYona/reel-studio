@@ -50,6 +50,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
 WORKDIR /app
 COPY --chown=studio:studio studio.yaml ./studio.yaml
 COPY --chown=studio:studio channels ./channels
+COPY --chown=studio:studio templates ./templates
 
 USER studio
 VOLUME ["/data"]

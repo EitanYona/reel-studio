@@ -57,8 +57,9 @@ class RenderResult:
 
 class LLM(Protocol):
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
-        """One call, structured JSON out. Raises ProviderError on failure or refusal."""
+                      model: str, effort: str, workdir: Path | None = None) -> LLMResult:
+        """One call, structured JSON out. Raises ProviderError on failure or refusal.
+        workdir: this job's private temp folder; an agent-style provider must run inside it."""
 
 
 class TTS(Protocol):
@@ -146,4 +147,5 @@ class StageContext:
     add_cost: Any = None           # (LLMResult) -> None
     notify: Any = None             # (event: str, text: str, video: Path | None = None) -> None, never raises
     conn: Any = None               # psycopg connection, for stages that keep their own rows (publish)
+    spawn_episodes: Any = None     # (outline: dict) -> list[int]: queue one story per later episode
     extra: dict[str, Any] = field(default_factory=dict)

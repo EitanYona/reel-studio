@@ -62,6 +62,7 @@ Setup guides: [Postiz](providers/postiz.md), [S3](providers/s3.md), [notificatio
 |---|---|---|
 | `database_url` | `${DATABASE_URL}` | Postgres connection. |
 | `channels_dir` | `channels` | Folder that holds one sub-folder per channel. |
+| `templates_dir` | `templates` | Channel templates for `studio channel new`. |
 | `storage.provider` | `${STORAGE_PROVIDER:-local}` | `local` or `s3`. |
 | `storage.path` | `${STORAGE_PATH:-/data}` | Root folder for `local` storage. |
 | `storage.s3.endpoint` / `bucket` / `region` / `access_key_id` / `secret_access_key` / `prefix` | `${S3_ENDPOINT:-}` and so on | S3 settings, from the `S3_*` variables above. |
@@ -123,6 +124,8 @@ Quote slot times (`"10:30"`). YAML reads an unquoted `10:30` as the number 630; 
 
 ### `pipeline` entries
 
+The pipeline is config: stages run in the order listed, each by a worker of its `role`.
+
 ```yaml
 pipeline:
   - {stage: script, role: llm, prompt: prompts/writer.md,   model: write}
@@ -134,11 +137,35 @@ pipeline:
 
 | Field | Meaning |
 |---|---|
-| `stage` | Stage name; also decides the handler and the artifact kind. |
+| `stage` | Stage name, unique in the pipeline. Also the artifact kind (`render` saves `video`). |
+| `handler` | What the stage does: `outline`, `script`, `review`, `voice`, `render` or `publish`. Default: the stage name. Lets one handler run twice, e.g. a second gate `{stage: hook_check, handler: review, ...}`. |
 | `role` | Which worker pool runs it: `llm`, `tts`, `render` or `publish`. |
-| `prompt` | Prompt file, relative to the channel folder (LLM stages). |
-| `model` | Key into `llm.models` (`write` or `check`). |
-| `on_fail` | For a review stage: the stage to send the story back to when the review fails. |
+| `prompt` | Prompt file, relative to the channel folder. Required for `outline`, `script` and `review`. |
+| `model` | Key into `llm.models` (`write`, `check`) or a literal model id. |
+| `effort` | Optional effort for this stage; default `llm.effort.<model key>`. |
+| `on_fail` | Makes the stage a gate: when its result has `passed: false`, the story goes back to this earlier stage, whose prompt gets the gate's notes in `{notes}`. |
+| `max_rounds` | For a gate: rewrites before the story is parked. Default `review.max_rounds`. |
+| `input` | Artifact kind a `review`, `voice`, `render` or `publish` stage reads the script from. Default `script`. |
+| `lines` | For `script`: `[min, max]` lines asked for (`{min_lines}`, `{max_lines}` in the prompt). Default `[4, 8]`. |
 | `max_attempts` | Optional: attempts for this stage's jobs. Default 3, or `publish.max_attempts` for `role: publish`. |
 
 A stage is done when its artifact exists and is newer than the previous stage's artifact.
+
+**Prompt placeholders** (`{name}` is replaced; other braces are left alone): `{topic}`, `{max_seconds}`, `{notes}`, `{script_json}` (the previous draft on a rewrite, or the script for a review), `{min_lines}`, `{max_lines}`. Serial channels also get `{series_title}`, `{premise}`, `{episode}`, `{episodes}`, `{episode_title}`, `{episode_summary}`, `{previously}` (earlier episodes' titles and summaries).
+
+### Serial channels
+
+```yaml
+series:
+  episodes: 4          # how many episodes the outline plans
+pipeline:
+  - {stage: outline, role: llm, prompt: prompts/outline.md, model: write}
+  - {stage: script,  role: llm, prompt: prompts/writer.md,  model: write, lines: [5, 8]}
+  ...
+```
+
+Each topic is a series premise. The `outline` stage of the first story asks for `{series_title, logline, episodes: [{title, summary}]}`, then queues one story per later episode (they skip the LLM call and reuse the plan). Episode *n* is posted only after episode *n-1* has its slot; if an earlier episode failed or was parked, later ones fail with a note saying so.
+
+### Templates
+
+`templates/<name>/` holds channel folders to copy: `studio channel new <slug> --from <name>` (or `./studio.sh channel new ...` on the host) copies one to `channels/<slug>`, switched off. `templates_dir` in `studio.yaml` (default `templates`) sets where they are.

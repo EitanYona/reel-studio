@@ -38,7 +38,7 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
     A done stage with on_fail and meta.passed == False sends the story back to the on_fail stage,
     at most review.max_rounds times (a round = one rewrite = on_fail artifact version - 1).
     """
-    max_rounds = int(channel.get("review", {}).get("max_rounds", 2))
+    default_rounds = int(channel.get("review", {}).get("max_rounds", 2))
     prev = None
     for entry in channel["pipeline"]:
         stage, art = entry["stage"], artifacts.get(artifact_kind(entry))
@@ -48,6 +48,7 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
             return stage, "stale"
         if entry.get("on_fail") and (art.get("meta") or {}).get("passed") is False:
             target = stage_entry(channel, entry["on_fail"])
+            max_rounds = int(entry.get("max_rounds", default_rounds))
             rounds = int(artifacts[artifact_kind(target)]["version"]) - 1
             if rounds < max_rounds:
                 return target["stage"], f"{stage} failed, rewrite {rounds + 1}/{max_rounds}"
@@ -58,9 +59,12 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
 
 # ---------- DB side ----------
 
-def add_story(conn: psycopg.Connection, channel: str, topic: str) -> int:
-    return conn.execute("insert into stories (channel, topic) values (%s, %s) returning id",
-                        (channel, topic)).fetchone()["id"]
+def add_story(conn: psycopg.Connection, channel: str, topic: str, *, series_id: int | None = None,
+              episode: int | None = None, meta: dict[str, Any] | None = None) -> int:
+    from psycopg.types.json import Jsonb
+    return conn.execute("insert into stories (channel, topic, series_id, episode, meta)"
+                        " values (%s, %s, %s, %s, %s) returning id",
+                        (channel, topic, series_id, episode, Jsonb(meta or {}))).fetchone()["id"]
 
 
 def load_artifacts(conn: psycopg.Connection, story_id: int) -> dict[str, dict[str, Any]]:

@@ -18,7 +18,7 @@ class FakeLLM:
         return "fake LLM (no network)"
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
+                      model: str, effort: str, workdir: Any = None) -> LLMResult:
         props = schema.get("properties", {})
         if "lines" in props:
             t = _topic(prompt)
@@ -31,6 +31,13 @@ class FakeLLM:
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
                 "caption": f"All about {t}.", "hashtags": ["#shorts", "#learn"],
             }
+        elif "episodes" in props:
+            t = _topic(prompt)
+            m = re.search(r"exactly (\d+) episodes", prompt)
+            n = int(m.group(1)) if m else 3
+            data = {"series_title": t[:60], "logline": f"A short series about {t}.",
+                    "episodes": [{"title": f"Part {i + 1}", "summary": f"Part {i + 1} of the story about {t}."}
+                                 for i in range(n)]}
         elif "passed" in props:
             data = {"passed": True, "notes": []}
         else:

@@ -113,6 +113,6 @@ The cost: workers need a **direct or session-mode connection**. `LISTEN/NOTIFY` 
 ## Scaling path
 
 1. **One machine, more render workers**: `docker compose up -d --scale worker-render=N`. Rendering is the CPU-bound step; each worker is capped at 2 CPUs and 2 GB.
-2. **Several machines**: point every machine at the same `DATABASE_URL`, set `STORAGE_PROVIDER=s3` on all of them, and run only the workers you want there. See [providers/s3.md](providers/s3.md).
+2. **Several machines**: point every machine at the same `DATABASE_URL`, set `STORAGE_PROVIDER=s3` on all of them, and run only the workers you want there. See [providers/s3.md](providers/s3.md). Step by step: [multi-machine.md](multi-machine.md).
 3. **Batch or cron**: `--once` on the orchestrator and workers does one pass and exits.
 4. **GPU TTS**: swap the `kokoro` image for `kokoro-fastapi-gpu`, or point `KOKORO_URL` at a server elsewhere.

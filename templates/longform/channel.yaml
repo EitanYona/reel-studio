@@ -1,0 +1,43 @@
+# Template: landscape explainer channel (16:9, about 3 to 4 minutes) for YouTube.
+# Create a channel from it with:  ./studio.sh channel new <slug> --from longform
+name: Plain Explained
+language: en
+enabled: false               # a new channel starts off; switch it on with `studio channel on <slug>`
+
+topics_file: topics.txt      # one topic per line; the orchestrator starts the next unused one
+stories_in_flight: 1
+
+voice:
+  name: am_adam              # Kokoro voice id; a steady, unhurried voice suits long narration
+  speed: 1.0
+
+video:
+  width: 1920
+  height: 1080
+  fps: 24
+  max_seconds: 240
+  palette: ["#0F172A", "#1E293B", "#134E4A", "#312E81", "#3F3F46"]
+  accent: "#F59E0B"
+  text: "#F8FAFC"
+
+budget:
+  daily_usd: 4               # longer scripts cost more per story
+
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). YouTube only: the other
+# platforms expect vertical video.
+publish:
+  timezone: UTC
+  slots: ["16:00"]           # local times; quote them
+  days_ahead: 14
+  platforms:
+    - {platform: youtube, settings: {type: public}}
+
+review:
+  max_rounds: 2              # review fails -> script is rewritten with the notes, at most this many times
+
+pipeline:
+  - {stage: script,  role: llm, prompt: prompts/writer.md,   model: write, lines: [12, 30]}
+  - {stage: review,  role: llm, prompt: prompts/reviewer.md, model: check, on_fail: script}
+  - {stage: voice,   role: tts}
+  - {stage: render,  role: render}
+  - {stage: publish, role: publish}
