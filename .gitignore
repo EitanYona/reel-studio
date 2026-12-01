@@ -8,3 +8,4 @@ out/
 *.egg-info/
 .DS_Store
 postiz.env
+previews/
