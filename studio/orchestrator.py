@@ -56,14 +56,15 @@ def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
 
 
 def _hold_llm_jobs(conn: psycopg.Connection, why: str, channel: str | None = None) -> None:
-    """Queued LLM jobs (of one channel, or all) wait until tomorrow."""
+    """Queued LLM and agent jobs (of one channel, or all) wait until tomorrow."""
     t = pipeline.tomorrow()
     moved = conn.execute(
         "update jobs j set run_after = %s from stories s where s.id = j.story_id and j.status = 'queued'"
-        " and j.role = 'llm' and j.run_after < %s and (%s::text is null or s.channel = %s) returning j.id",
+        " and j.role in ('llm', 'agent') and j.run_after < %s and (%s::text is null or s.channel = %s)"
+        " returning j.id",
         (t, t, channel, channel)).fetchall()
     if moved:
-        log.warning("%s: %d llm job(s) wait until tomorrow", why, len(moved))
+        log.warning("%s: %d llm/agent job(s) wait until tomorrow", why, len(moved))
 
 
 def tick(conn: psycopg.Connection, settings: dict[str, Any],

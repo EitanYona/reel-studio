@@ -6,11 +6,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from studio.contracts import LLM, TTS, Notifier, Publisher, Storage
+from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
 
 LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
 TTS_PROVIDERS = ("kokoro", "openai", "fake")
 STORAGE_PROVIDERS = ("local", "s3")
+AGENT_PROVIDERS = ("claude-code", "fake")
 PUBLISH_PROVIDERS = ("none", "postiz", "fake")
 NOTIFY_PROVIDERS = ("telegram", "email")
 
@@ -54,6 +55,18 @@ def make_storage(settings: dict[str, Any]) -> Storage:
         return S3Storage(conf.get("s3") or {})
     from .storage_local import LocalStorage
     return LocalStorage(conf["path"])
+
+
+def make_agent(settings: dict[str, Any]) -> Agent:
+    """Agents with tools (channels with agent steps). settings `agent.provider`, default claude-code."""
+    conf = dict(settings.get("agent") or {})
+    conf.setdefault("provider", "claude-code")
+    name, conf = _pick({"agent": conf}, "agent", AGENT_PROVIDERS)
+    if name == "claude-code":
+        from .agent_claude_code import ClaudeCodeAgent
+        return ClaudeCodeAgent(conf)
+    from .agent_fake import FakeAgent
+    return FakeAgent()
 
 
 def make_publisher(settings: dict[str, Any]) -> Publisher | None:

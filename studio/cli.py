@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     orc.add_argument("--once", action="store_true")
     orc.set_defaults(fn=cmd_orchestrator)
     wk = sub.add_parser("worker")
-    wk.add_argument("--role", required=True, choices=list(config.ROLES))
+    wk.add_argument("--role", required=True, choices=list(config.WORKER_ROLES))
     wk.add_argument("--once", action="store_true")
     wk.set_defaults(fn=cmd_worker)
     ro = sub.add_parser("run-once")

@@ -8,7 +8,8 @@ from typing import Any
 
 import yaml
 
-ROLES = ("llm", "tts", "render", "publish")
+ROLES = ("llm", "tts", "render", "publish")            # roles a `pipeline:` entry may use
+WORKER_ROLES = (*ROLES, "agent")                    # plus agent steps of serial `stages:` (studio/serial.py)
 HANDLERS = ("outline", "script", "review", "voice", "render", "publish")
 LLM_HANDLERS = ("outline", "script", "review")
 
@@ -84,6 +85,16 @@ def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     for file in sorted(root.glob("*/channel.yaml")):
         where = str(file)
         ch = _expand(yaml.safe_load(file.read_text()) or {})
+        if ch.get("planner") == "serial":       # a story of files and episodes (studio/serial.py)
+            from studio.serial import validate
+            _require(ch, ["name", "topics_file", "stages", "voice", "video"], where)
+            validate(ch, where)
+            ch.setdefault("enabled", False)
+            ch.setdefault("stories_in_flight", 1)
+            ch["slug"] = file.parent.name
+            ch["dir"] = file.parent
+            channels[ch["slug"]] = ch
+            continue
         _require(ch, ["name", "topics_file", "pipeline", "voice", "video"], where)
         if not isinstance(ch["pipeline"], list) or not ch["pipeline"]:
             raise ValueError(f"{where}: pipeline must be a non-empty list")
