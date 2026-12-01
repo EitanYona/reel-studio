@@ -5,6 +5,7 @@ Every module codes against these shapes. Change them only together with every ca
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
 
@@ -67,8 +68,9 @@ class RenderResult:
 
 class LLM(Protocol):
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
-        """One call, structured JSON out. Raises ProviderError on failure or refusal."""
+                      model: str, effort: str, workdir: Path | None = None) -> LLMResult:
+        """One call, structured JSON out. Raises ProviderError on failure or refusal.
+        workdir: this job's private temp folder; an agent-style provider must run inside it."""
 
 
 class Agent(Protocol):
@@ -90,11 +92,50 @@ class Storage(Protocol):
     def exists(self, key: str) -> bool: ...
 
 
+@dataclass
+class PublishRequest:
+    """One video to post on one or more platforms at `when`."""
+    story_id: int
+    channel: str                    # channel slug
+    title: str
+    caption: str                    # post text, hashtags included
+    video: Path                     # final.mp4
+    cover: Path | None
+    when: datetime                  # timezone-aware slot time
+    platforms: list[dict[str, Any]] # channel.yaml publish.platforms entries, passed through
+
+
+@dataclass
+class PublishResult:
+    ref: str                        # provider's id for the scheduled post(s), stored for retries
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+class Publisher(Protocol):
+    def publish(self, req: PublishRequest) -> PublishResult:
+        """Schedule the post at req.when. Raises ProviderError (429/5xx retryable)."""
+
+
+class Notifier(Protocol):
+    def send(self, *, text: str, video: Path | None = None) -> None:
+        """Best effort message to the owner. video, when given, is attached if the service allows
+        (fall back to text only when it is too large). Raises on failure; callers swallow it."""
+
+
 class ProviderError(Exception):
     """A provider failed. retryable=True means the job may run again."""
     def __init__(self, message: str, retryable: bool = True):
         super().__init__(message)
         self.retryable = retryable
+
+
+class Defer(Exception):
+    """Not now: put the job back in the queue until `until`, without using up an attempt
+    (no free posting slot yet, budget reached, earlier episode not out yet)."""
+    def __init__(self, until: datetime, reason: str):
+        super().__init__(reason)
+        self.until = until
+        self.reason = reason
 
 
 # ---------- renderer ----------
@@ -117,8 +158,13 @@ class StageContext:
     tts: TTS
     storage: Storage
     render: Renderer
+    publisher: Publisher | None = None
+    stage: dict[str, Any] = field(default_factory=dict)   # this job's pipeline entry
     # filled by the worker:
     load_artifact: Any = None      # (kind) -> (meta: dict, files: dict[name, Path]) | None
     save_artifact: Any = None      # (kind, files: dict[name, Path], meta: dict) -> None
     add_cost: Any = None           # (LLMResult) -> None
+    notify: Any = None             # (event: str, text: str, video: Path | None = None) -> None, never raises
+    conn: Any = None               # psycopg connection, for stages that keep their own rows (publish)
+    spawn_episodes: Any = None     # (outline: dict) -> list[int]: queue one story per later episode
     extra: dict[str, Any] = field(default_factory=dict)

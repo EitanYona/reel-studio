@@ -1,0 +1,146 @@
+"""Publish stage, slots, deferral and budgets against a real Postgres (TEST_DATABASE_URL)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from studio.contracts import ProviderError, PublishResult
+from tests.test_queue import SETTINGS, URL, conn, make_channel, providers  # noqa: F401 - fixtures
+
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+
+PUBLISH = {"timezone": "UTC", "slots": ["00:00", "06:00", "12:00", "18:00"], "days_ahead": 2,
+           "lead_minutes": 0, "platforms": [{"platform": "youtube"}]}
+
+
+class StubPublisher:
+    def __init__(self, fail=None):
+        self.calls, self.fail = [], list(fail or [])
+
+    def publish(self, req):
+        self.calls.append(req)
+        if self.fail:
+            raise self.fail.pop(0)
+        return PublishResult(ref=f"post-{req.story_id}", detail={"n": len(self.calls)})
+
+
+def channel_with_publish(tmp_path, **pub):
+    channels = make_channel(tmp_path)
+    ch = channels["demo"]
+    ch["pipeline"].append({"stage": "publish", "role": "publish"})
+    ch["publish"] = dict(PUBLISH, **pub)
+    return channels
+
+
+def prov_with(tmp_path, publisher, reviews=(True,)):
+    p = providers(tmp_path, list(reviews))
+    p["publisher"] = publisher
+    return p
+
+
+def test_story_goes_render_to_publish(conn, tmp_path):
+    from studio.worker import drive_story
+    sent = []
+    prov = prov_with(tmp_path, StubPublisher())
+    prov["notify"] = lambda event, text, video=None: sent.append((event, video is not None))
+    story = drive_story(conn, SETTINGS, channel_with_publish(tmp_path), "demo", "x", providers=prov)
+    assert story["status"] == "done", story
+    post = conn.execute("select * from posts").fetchone()
+    assert post["ref"] == f"post-{story['id']}" and post["slot_at"] > datetime.now(timezone.utc)
+    req = prov["publisher"].calls[0]
+    assert req.caption.startswith("cap") and req.video.name == "final.mp4" and req.when == post["slot_at"]
+    art = conn.execute("select meta from artifacts where kind = 'publish'").fetchone()
+    assert art["meta"]["posted"] is True and art["meta"]["ref"] == post["ref"]
+    assert sent == [("produced", True), ("uploaded", False)]
+
+
+def test_no_publisher_records_not_posted(conn, tmp_path):
+    from studio.worker import drive_story
+    story = drive_story(conn, SETTINGS, channel_with_publish(tmp_path), "demo", "x",
+                        providers=prov_with(tmp_path, None))
+    assert story["status"] == "done"
+    art = conn.execute("select meta from artifacts where kind = 'publish'").fetchone()
+    assert art["meta"] == {"posted": False, "reason": "no publisher configured"}
+    assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+
+def test_two_stories_take_different_slots(conn, tmp_path):
+    from studio.worker import drive_story
+    channels = channel_with_publish(tmp_path)
+    prov = prov_with(tmp_path, StubPublisher(), reviews=(True, True))
+    a = drive_story(conn, SETTINGS, channels, "demo", "a", providers=prov)
+    b = drive_story(conn, SETTINGS, channels, "demo", "b", providers=prov)
+    rows = conn.execute("select story_id, slot_at from posts order by slot_at").fetchall()
+    assert [r["story_id"] for r in rows] == [a["id"], b["id"]]
+    assert rows[1]["slot_at"] - rows[0]["slot_at"] == timedelta(hours=6)
+
+
+def test_slot_race_unique(conn, tmp_path):
+    from studio import pipeline
+    from studio.orchestrator import sync_channels
+    sync_channels(conn, {"demo": {"enabled": True}})
+    s1, s2 = pipeline.add_story(conn, "demo", "a"), pipeline.add_story(conn, "demo", "b")
+    slot = datetime.now(timezone.utc) + timedelta(hours=1)
+    q = ("insert into posts (story_id, channel, slot_at, provider) values (%s, 'demo', %s, 'x')"
+         " on conflict do nothing returning id")
+    assert conn.execute(q, (s1, slot)).fetchone() is not None
+    assert conn.execute(q, (s2, slot)).fetchone() is None
+
+
+def test_retried_publish_posts_once(conn, tmp_path):
+    from studio.worker import drive_story
+    pub = StubPublisher(fail=[ProviderError("postiz 503")])
+    channels = channel_with_publish(tmp_path)
+    prov = prov_with(tmp_path, pub)
+    story = drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov)
+    assert story["status"] == "active"                     # publish job waits out its backoff
+    job = conn.execute("select * from jobs where stage = 'publish'").fetchone()
+    assert job["status"] == "queued" and job["max_attempts"] == 8
+    slot = conn.execute("select slot_at, ref from posts").fetchone()
+    assert slot["ref"] is None                             # slot kept for the retry
+    conn.execute("update jobs set run_after = now() where id = %s", (job["id"],))
+    from studio.worker import run_worker
+    run_worker("publish", once=True, settings=SETTINGS, channels=channels, conn=conn, providers=prov)
+    run_worker("publish", once=True, settings=SETTINGS, channels=channels, conn=conn, providers=prov)
+    assert len(pub.calls) == 2 and pub.calls[1].when == slot["slot_at"]
+    assert conn.execute("select status from stories").fetchone()["status"] == "done"
+
+
+def test_non_retryable_publish_frees_slot(conn, tmp_path):
+    from studio.worker import drive_story
+    pub = StubPublisher(fail=[ProviderError("no tiktok account", retryable=False)])
+    story = drive_story(conn, SETTINGS, channel_with_publish(tmp_path), "demo", "x",
+                        providers=prov_with(tmp_path, pub))
+    assert story["status"] == "failed" and "no tiktok" in story["note"]
+    assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+
+def test_full_slots_defer_without_using_attempts(conn, tmp_path):
+    from studio.worker import drive_story
+    channels = channel_with_publish(tmp_path, slots=["12:00"], days_ahead=1)
+    prov = prov_with(tmp_path, StubPublisher(), reviews=(True, True))
+    drive_story(conn, SETTINGS, channels, "demo", "a", providers=prov)
+    b = drive_story(conn, SETTINGS, channels, "demo", "b", providers=prov)
+    assert b["status"] == "active"
+    job = conn.execute("select * from jobs where story_id = %s and stage = 'publish'", (b["id"],)).fetchone()
+    assert job["status"] == "queued" and job["attempts"] == 0 and job["run_after"] > datetime.now(timezone.utc)
+    assert "no free slot" in job["last_error"]
+
+
+def test_channel_budget_defers_llm_jobs(conn, tmp_path):
+    from studio import orchestrator, pipeline
+    channels = make_channel(tmp_path)
+    channels["demo"]["budget"] = {"daily_usd": 1.0}
+    settings = dict(SETTINGS, limits={})
+    orchestrator.tick(conn, settings, channels)
+    story = conn.execute("select id from stories").fetchone()["id"]
+    conn.execute("insert into costs (story_id, provider, usd) values (%s, 'x', 2)", (story,))
+    assert "channel demo" in pipeline.over_budget(conn, settings, channels["demo"])
+    assert pipeline.over_budget(conn, settings) is None
+    from studio.worker import run_worker
+    job = conn.execute("select id from jobs").fetchone()["id"]
+    assert run_worker("llm", once=True, settings=settings, channels=channels, conn=conn,
+                      providers=providers(tmp_path, [])) is True
+    row = conn.execute("select status, attempts, run_after > now() + interval '1 minute' as later"
+                       " from jobs where id = %s", (job,)).fetchone()
+    assert row == {"status": "queued", "attempts": 0, "later": True}
+    assert conn.execute("select count(*) as n from costs").fetchone()["n"] == 1   # no LLM call made

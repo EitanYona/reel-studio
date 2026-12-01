@@ -2,8 +2,11 @@
 
 No API key: the CLI uses its own login. Locally that is your normal `claude` login; in a
 container set CLAUDE_CODE_OAUTH_TOKEN (create it once with `claude setup-token`).
-Runs with no tools, no MCP servers and a short system prompt, outside any project folder,
-so only the prompt and the schema reach the model.
+Runs with no tools, no MCP servers and a short system prompt, inside a private folder of the
+job's own temp workspace, so only the prompt and the schema reach the model. The process gets
+only the environment it needs (an allowlist): no database URL, storage keys or other tokens,
+and, when it authenticates with a token, its own empty HOME, so it can't read the worker's
+config or another story's files.
 
 `usd` is what the CLI reports the tokens would cost on the API: a usage gauge on a
 subscription, not money charged.
@@ -19,6 +22,23 @@ from typing import Any
 
 from studio.contracts import LLMResult, ProviderError
 from studio.providers.llm_anthropic import strict_schema
+
+# what `claude -p` may see of the worker's environment
+ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+             "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+             "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+TOKEN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def agent_env(home: str | None) -> dict[str, str]:
+    """Allowlisted environment for the CLI. home=None keeps the user's HOME (needed when the
+    CLI uses this machine's own claude login instead of a token)."""
+    env = {k: v for k, v in os.environ.items() if k in ENV_ALLOW}
+    env["HOME"] = home or os.environ.get("HOME", "/tmp")
+    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    env["DISABLE_AUTOUPDATER"] = "1"
+    return env
+
 
 _AUTH_HINTS = ("authenticat", "login", "oauth", "credential", "not logged in", "/login")
 
@@ -40,17 +60,23 @@ class ClaudeCodeLLM:
         return f"{path}, using this machine's claude login (no token in the environment)"
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
-                      model: str, effort: str) -> LLMResult:
+                      model: str, effort: str, workdir: Any = None) -> LLMResult:
         args = [self.binary, "-p", "--output-format", "json",
                 "--tools", "", "--strict-mcp-config",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
                 "--json-schema", json.dumps(strict_schema(schema))]
-        env = {**os.environ, "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
         try:
-            with tempfile.TemporaryDirectory() as cwd:  # outside any repo: no CLAUDE.md is loaded
+            # a fresh folder inside the job's workspace (or a temp folder): outside any repo, so no
+            # CLAUDE.md is loaded, and nothing of other jobs is in reach
+            with tempfile.TemporaryDirectory(prefix="agent-", dir=workdir) as cwd:
+                os.chmod(cwd, 0o700)
+                has_token = any(os.environ.get(v) for v in TOKEN_VARS)
+                home = os.path.join(cwd, "home") if has_token else None
+                if home:
+                    os.mkdir(home, 0o700)
                 proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
-                                      cwd=cwd, env=env, timeout=self.timeout)
+                                      cwd=cwd, env=agent_env(home), timeout=self.timeout)
         except FileNotFoundError as e:
             raise ProviderError(f"'{self.binary}' not found (install Claude Code)", retryable=False) from e
         except subprocess.TimeoutExpired as e:

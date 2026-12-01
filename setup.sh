@@ -5,21 +5,26 @@
 #   ./setup.sh                 interactive
 #   ./setup.sh --llm fake --yes            no questions, no key (try it out)
 #   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts)
+#   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #
-# Options: --llm claude-code|anthropic|fake   --database-url URL   --yes (accept defaults)
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|openai|fake   --publish none|fake
+#          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace an existing .env)
 set -euo pipefail
 cd "$(dirname "$0")"
 
-LLM=""; DB_URL=""; YES=0; START=1; FORCE=0
+LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; TTS_LINES=""; PUBLISH=none; SERVICES_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) LLM="$2"; shift 2 ;;
+    --tts) TTS="$2"; shift 2 ;;
+    --publish) PUBLISH="$2"; shift 2 ;;
+    --services) SERVICES_ONLY=1; shift ;;
     --database-url) DB_URL="$2"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
     --force) FORCE=1; shift ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
 done
@@ -33,16 +38,77 @@ ask()  { # ask "question" default -> REPLY
   read -r -p "  $1 [$2]: " REPLY; REPLY="${REPLY:-$2}"
 }
 secret() { # read a secret, even if the paste is wrapped over several lines; ends on an empty line
+  # `secret optional`: an empty line right away means "skip" (REPLY is empty)
   local line all=""
   printf '  Paste it, then press Enter on an empty line (input is hidden):\n'
   while IFS= read -r -s line; do
-    [ -z "$line" ] && [ -n "$all" ] && break
+    [ -z "$line" ] && { [ -n "$all" ] || [ "${1:-}" = optional ]; } && break
     all="$all$line"
   done
   # drop spaces, tabs, carriage returns and a stray leading '#' or quotes
   all="$(printf '%s' "$all" | tr -d ' \t\r"'"'"'')"; all="${all#\#}"
   REPLY="$all"
 }
+set_env() { # set_env KEY VALUE: replace or add one line in .env, keep everything else
+  local tmp; tmp="$(mktemp)"
+  grep -v -E "^#? ?$1=" .env > "$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  cat "$tmp" > .env; rm -f "$tmp"
+}
+yesno() { # yesno "question" default(y|n) -> 0 for yes
+  ask "$1" "$2"; case "$REPLY" in y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+plain() { read -r -p "  $1: " REPLY; REPLY="$(printf '%s' "$REPLY" | tr -d ' \t\r')"; }
+
+optional_services() {
+  # Every question here is optional and skipped with --yes. Nothing is printed back.
+  bold "Publishing (optional)"
+  echo "  reel-studio can schedule finished videos on YouTube, TikTok, Instagram... through Postiz,"
+  echo "  a separate open-source scheduler you run yourself (docs/providers/postiz.md)."
+  if yesno "Post videos through Postiz? (y/N)" "n"; then
+    if yesno "Run Postiz on this machine too, with compose.postiz.yml? (y/N)" "n"; then
+      if [ ! -f postiz.env ]; then
+        ( umask 077; { echo "POSTIZ_JWT_SECRET=$(rand)"; echo "POSTIZ_DB_PASSWORD=$(rand)";
+          echo "POSTIZ_PUBLIC_URL=http://localhost:4007"; } > postiz.env )
+        ok "postiz.env written (passwords generated)"
+      fi
+      set_env POSTIZ_URL "http://host.docker.internal:4007/api"
+      START_POSTIZ=1
+      echo "  After it starts: open http://localhost:4007, create your account, connect your social"
+      echo "  accounts, copy the key from Settings > Developers > Public API, then run ./setup.sh --services"
+    else
+      plain "Postiz URL including /api (e.g. https://postiz.example.com/api)"
+      [ -n "$REPLY" ] && set_env POSTIZ_URL "$REPLY"
+    fi
+    echo "  Postiz API key (Settings > Developers > Public API). Press Enter on an empty line to add it later."
+    secret optional
+    if [ -n "$REPLY" ]; then set_env POSTIZ_API_KEY "$REPLY"; set_env PUBLISH_PROVIDER postiz; ok "Postiz key saved"
+    else warn "no key yet: videos stay in storage until you run ./setup.sh --services"; fi
+  fi
+
+  bold "Storage (optional)"
+  echo "  Local disk is the default. Use an S3 bucket (R2, AWS, Garage, SeaweedFS, MinIO) when workers"
+  echo "  run on several machines (docs/providers/s3.md)."
+  if yesno "Use an S3-compatible bucket? (y/N)" "n"; then
+    plain "Endpoint URL (empty for AWS; R2: https://<account_id>.r2.cloudflarestorage.com)"; set_env S3_ENDPOINT "$REPLY"
+    plain "Bucket name"; [ -n "$REPLY" ] || die "a bucket name is needed"; set_env S3_BUCKET "$REPLY"
+    plain "Region (empty = auto)"; [ -n "$REPLY" ] && set_env S3_REGION "$REPLY"
+    plain "Access key id"; set_env S3_ACCESS_KEY_ID "$REPLY"
+    echo "  Secret access key:"; secret; set_env S3_SECRET_ACCESS_KEY "$REPLY"
+    set_env STORAGE_PROVIDER s3; ok "S3 storage saved"
+  fi
+
+  bold "Notifications (optional)"
+  echo "  Get a Telegram message when a video is ready (with the video), scheduled, or stuck."
+  if yesno "Set up Telegram? (y/N)" "n"; then
+    echo "  Create a bot with @BotFather and paste its token."
+    secret; [ -n "$REPLY" ] || die "no bot token given"; set_env TELEGRAM_BOT_TOKEN "$REPLY"
+    plain "Your chat id (message the bot, then ask @userinfobot; docs/providers/notifications.md)"
+    set_env TELEGRAM_CHAT_ID "$REPLY"
+    set_env NOTIFY_PROVIDERS telegram; ok "Telegram saved"
+  fi
+}
+
 rand() { if command -v openssl >/dev/null; then openssl rand -hex 24; else LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c 48; fi; }
 
 bold "reel-studio setup"
@@ -54,9 +120,18 @@ docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing (the
 ok "Docker and Compose found"
 
 # 2. Existing .env
-if [ -f .env ] && [ "$FORCE" = 0 ]; then
-  ask "A .env already exists. Replace it? (y/N)" "n"
-  case "$REPLY" in y|Y|yes) ;; *) ok "kept your .env"; [ "$START" = 1 ] || exit 0; SKIP_WRITE=1 ;; esac
+if [ "$SERVICES_ONLY" = 1 ]; then
+  [ -f .env ] || die "no .env yet: run ./setup.sh first"
+  SKIP_WRITE=1; optional_services
+elif [ -f .env ] && [ "$FORCE" = 0 ]; then
+  echo "  A .env already exists."
+  echo "  1) keep it   2) add or change publishing / storage / notifications   3) replace it"
+  ask "Which one?" "1"
+  case "$REPLY" in
+    3) ;;
+    2) SKIP_WRITE=1; optional_services ;;
+    *) ok "kept your .env"; [ "$START" = 1 ] || exit 0; SKIP_WRITE=1 ;;
+  esac
 fi
 
 if [ "${SKIP_WRITE:-0}" = 0 ]; then
@@ -113,6 +188,30 @@ if [ "${SKIP_WRITE:-0}" = 0 ]; then
     *) die "unknown --llm '$LLM' (claude-code, anthropic or fake)" ;;
   esac
 
+  # 4b. Voice
+  bold "Voice"
+  if [ -z "$TTS" ]; then
+    echo "  1) Kokoro, bundled and free, runs on this machine          default"
+    echo "  2) OpenAI-compatible text-to-speech (OpenAI or your own)    needs a key"
+    ask "Which one?" "1"
+    case "$REPLY" in 2) TTS=openai ;; *) TTS=kokoro ;; esac
+  fi
+  case "$TTS" in
+    kokoro|fake) ok "voice: $TTS" ;;
+    openai)
+      KEY="${STUDIO_TTS_KEY:-}"
+      if [ -z "$KEY" ] && [ "$YES" = 0 ]; then
+        plain "API base URL (empty = https://api.openai.com/v1)"; BASE="$REPLY"
+        echo "  API key for it:"; secret; KEY="$REPLY"
+      fi
+      [ -n "$KEY" ] || die "no API key given for the OpenAI-compatible voice"
+      TTS_LINES="OPENAI_API_KEY=$KEY"
+      [ -n "${BASE:-}" ] && TTS_LINES="$TTS_LINES
+OPENAI_BASE_URL=$BASE"
+      ok "OpenAI-compatible voice saved (word timings: local Whisper if built in, else even; docs/providers/tts.md)" ;;
+    *) die "unknown --tts '$TTS' (kokoro, openai or fake)" ;;
+  esac
+
   # 5. Write .env (only readable by you)
   umask 077
   {
@@ -122,11 +221,15 @@ if [ "${SKIP_WRITE:-0}" = 0 ]; then
     echo "DATABASE_URL=$DB_URL"
     echo "LLM_PROVIDER=$LLM"
     [ -n "$TOKEN_LINE" ] && echo "$TOKEN_LINE"
-    echo "TTS_PROVIDER=kokoro"
+    echo "TTS_PROVIDER=$TTS"
+    [ -n "$TTS_LINES" ] && echo "$TTS_LINES"
+    echo "PUBLISH_PROVIDER=$PUBLISH"
   } > .env
   chmod 600 .env
   ok ".env written (readable only by you)"
+  [ "$YES" = 1 ] || optional_services
 fi
+chmod 600 .env
 
 # 6. Start
 [ "$START" = 1 ] || { bold "Done. Start with: docker compose up -d --build"; exit 0; }
@@ -134,8 +237,12 @@ ask "Start reel-studio now? (Y/n)" "y"
 case "$REPLY" in n|N|no) bold "Done. Start later with: docker compose up -d --build"; exit 0 ;; esac
 bold "Starting (the first time builds the image and downloads the voice model: a few minutes)"
 docker compose up -d --build
+if [ "${START_POSTIZ:-0}" = 1 ]; then
+  bold "Starting Postiz (separate project 'postiz')"
+  docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d
+fi
 echo "  waiting for the database and the voice server..."
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   docker compose run --rm orchestrator doctor >/tmp/reel-studio-doctor.$$ 2>&1 && break
   sleep 5
 done

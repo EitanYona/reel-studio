@@ -55,21 +55,36 @@ def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
     return started
 
 
+def _hold_llm_jobs(conn: psycopg.Connection, why: str, channel: str | None = None) -> None:
+    """Queued LLM and agent jobs (of one channel, or all) wait until tomorrow."""
+    t = pipeline.tomorrow()
+    moved = conn.execute(
+        "update jobs j set run_after = %s from stories s where s.id = j.story_id and j.status = 'queued'"
+        " and j.role in ('llm', 'agent') and j.run_after < %s and (%s::text is null or s.channel = %s)"
+        " returning j.id",
+        (t, t, channel, channel)).fetchall()
+    if moved:
+        log.warning("%s: %d llm/agent job(s) wait until tomorrow", why, len(moved))
+
+
 def tick(conn: psycopg.Connection, settings: dict[str, Any],
-         channels: dict[str, dict[str, Any]]) -> None:
+         channels: dict[str, dict[str, Any]], notify: Any = None) -> None:
     timeout = float(settings.get("workers", {}).get("job_timeout_minutes", 30))
     for job in queue.reclaim_stale(conn, timeout):
         log.warning("job %s (story %s) timed out, now %s", job["id"], job["story_id"], job["status"])
         if job["status"] == "failed":
             conn.execute("update stories set status = 'failed', note = 'job timed out', updated_at = now()"
                          " where id = %s and status = 'active'", (job["story_id"],))
+            if notify:
+                notify("problem", f"❌ story #{job['story_id']} failed: job {job['id']} timed out (worker lost)")
 
-    if pipeline.over_budget(conn, settings):
-        moved = conn.execute("update jobs set run_after = %s where status = 'queued' and role in ('llm', 'agent')"
-                             " and run_after < %s returning id",
-                             (pipeline.tomorrow(), pipeline.tomorrow())).fetchall()
-        if moved:
-            log.warning("daily budget reached: %d llm job(s) wait until tomorrow", len(moved))
+    why = pipeline.over_budget(conn, settings)
+    if why:
+        _hold_llm_jobs(conn, why)
+    for slug, channel in channels.items():
+        why = pipeline.over_budget(conn, {}, channel)
+        if why:
+            _hold_llm_jobs(conn, why, slug)
 
     sync_channels(conn, channels)
     enabled = {r["slug"] for r in conn.execute("select slug from channels where enabled")}
@@ -82,17 +97,22 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
              (select 1 from jobs j where j.story_id = s.id and j.status in ('queued', 'running'))""")
     for row in stuck.fetchall():
         try:
-            pipeline.advance(conn, row["id"], channels, settings)
+            pipeline.advance(conn, row["id"], channels, settings, notify=notify)
         except Exception:
             log.exception("advance story %s failed", row["id"])
 
 
 def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
                      channels: dict[str, dict[str, Any]], once: bool = False) -> None:
+    from studio.notify import make_notify
     every = float(settings.get("orchestrator", {}).get("tick_seconds", 60))
+    notify = make_notify(settings)
+    if not once:
+        from studio import health
+        health.start(settings)
     while True:
         try:
-            tick(conn, settings, channels)
+            tick(conn, settings, channels, notify)
         except Exception:
             if once:
                 raise

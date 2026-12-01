@@ -125,7 +125,7 @@ class StubLLM:
         self.reviews = list(reviews)   # passed flags, in order
         self.prompts = []
 
-    def complete_json(self, *, system, prompt, schema, model, effort):
+    def complete_json(self, *, system, prompt, schema, model, effort, workdir=None):
         self.prompts.append(prompt)
         if "passed" in schema["properties"]:
             data = {"passed": self.reviews.pop(0), "notes": ["shorter hook"]}

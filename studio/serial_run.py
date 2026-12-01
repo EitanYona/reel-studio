@@ -78,7 +78,7 @@ class Runtime:
 # ---------- building the workspace from the story's artifacts ----------
 
 def _story_files(ctx: StageContext, tmp: Path, keep: list[str] | None) -> list[tuple[str, Path, float]]:
-    conn, storage = ctx.extra["conn"], ctx.storage
+    conn, storage = ctx.conn, ctx.storage
     rows = conn.execute("select kind, key_prefix, files, meta, created_at from artifacts"
                         " where story_id = %s order by created_at", (ctx.story["id"],)).fetchall()
     final: dict[str, tuple[str, float]] = {}
@@ -412,7 +412,7 @@ def run_job(ctx: StageContext) -> None:
     ws = tmp / "ws"
 
     # the units as the story stands now (cheap: from the DB view)
-    view = serial.load_view(ctx.extra["conn"], ctx.story["id"])
+    view = serial.load_view(ctx.conn, ctx.story["id"])
     us = serial.units(view, ch, slug)
     probe = _values(ctx, slug, unit, ws, us)
     minimal = bool(part_conf and part_conf.get("files"))

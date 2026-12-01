@@ -38,7 +38,7 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
     A done stage with on_fail and meta.passed == False sends the story back to the on_fail stage,
     at most review.max_rounds times (a round = one rewrite = on_fail artifact version - 1).
     """
-    max_rounds = int(channel.get("review", {}).get("max_rounds", 2))
+    default_rounds = int(channel.get("review", {}).get("max_rounds", 2))
     prev = None
     for entry in channel["pipeline"]:
         stage, art = entry["stage"], artifacts.get(artifact_kind(entry))
@@ -48,6 +48,7 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
             return stage, "stale"
         if entry.get("on_fail") and (art.get("meta") or {}).get("passed") is False:
             target = stage_entry(channel, entry["on_fail"])
+            max_rounds = int(entry.get("max_rounds", default_rounds))
             rounds = int(artifacts[artifact_kind(target)]["version"]) - 1
             if rounds < max_rounds:
                 return target["stage"], f"{stage} failed, rewrite {rounds + 1}/{max_rounds}"
@@ -58,9 +59,12 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
 
 # ---------- DB side ----------
 
-def add_story(conn: psycopg.Connection, channel: str, topic: str) -> int:
-    return conn.execute("insert into stories (channel, topic) values (%s, %s) returning id",
-                        (channel, topic)).fetchone()["id"]
+def add_story(conn: psycopg.Connection, channel: str, topic: str, *, series_id: int | None = None,
+              episode: int | None = None, meta: dict[str, Any] | None = None) -> int:
+    from psycopg.types.json import Jsonb
+    return conn.execute("insert into stories (channel, topic, series_id, episode, meta)"
+                        " values (%s, %s, %s, %s, %s) returning id",
+                        (channel, topic, series_id, episode, Jsonb(meta or {}))).fetchone()["id"]
 
 
 def load_artifacts(conn: psycopg.Connection, story_id: int) -> dict[str, dict[str, Any]]:
@@ -74,9 +78,33 @@ def cost_today(conn: psycopg.Connection) -> float:
     return float(row["usd"])
 
 
-def over_budget(conn: psycopg.Connection, settings: dict[str, Any] | None) -> bool:
+def channel_cost_today(conn: psycopg.Connection, channel: str) -> float:
+    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c join stories s on s.id = c.story_id"
+                       " where s.channel = %s and c.created_at >= current_date", (channel,)).fetchone()
+    return float(row["usd"])
+
+
+def over_budget(conn: psycopg.Connection, settings: dict[str, Any] | None,
+                channel: dict[str, Any] | None = None) -> str | None:
+    """Why no more LLM work may start today, or None. Checks the install's daily budget
+    (limits.daily_budget_usd) and, when given, the channel's (budget.daily_usd)."""
     budget = ((settings or {}).get("limits") or {}).get("daily_budget_usd")
-    return budget is not None and cost_today(conn) >= float(budget)
+    if budget not in (None, "") and cost_today(conn) >= float(budget):
+        return f"daily budget ${float(budget):g} reached"
+    ch_budget = ((channel or {}).get("budget") or {}).get("daily_usd")
+    if ch_budget not in (None, "") and channel_cost_today(conn, channel["slug"]) >= float(ch_budget):
+        return f"channel {channel['slug']} daily budget ${float(ch_budget):g} reached"
+    return None
+
+
+def max_attempts(entry: dict[str, Any], settings: dict[str, Any] | None) -> int | None:
+    """Pipeline entry max_attempts, else publish.max_attempts for publish jobs (an outage of the
+    posting service should not lose a finished video), else the queue default (3)."""
+    if entry.get("max_attempts"):
+        return int(entry["max_attempts"])
+    if entry["role"] == "publish":
+        return int(((settings or {}).get("publish") or {}).get("max_attempts", 8))
+    return None
 
 
 def tomorrow() -> datetime:
@@ -85,7 +113,7 @@ def tomorrow() -> datetime:
 
 
 def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[str, Any]],
-            settings: dict[str, Any] | None = None) -> str:
+            settings: dict[str, Any] | None = None, notify: Any = None) -> str:
     """Compute the story's next stage, store it, and queue its job. Returns the stage/status."""
     story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()
     if story is None or story["status"] != "active":
@@ -102,13 +130,18 @@ def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[st
         conn.execute("update stories set status = %s, stage = %s, note = %s, updated_at = now()"
                      " where id = %s", (stage, stage, detail, story_id))
         log.info("story %s: %s (%s)", story_id, stage, detail)
+        if stage == "parked" and notify:
+            notify("problem", f"⚠️ {channel['name']}: story #{story_id} parked ({detail})\n{story['topic']}")
         return stage
-    role = stage_entry(channel, stage)["role"]
+    entry = stage_entry(channel, stage)
     run_after = None
-    if role in ("llm", "agent") and over_budget(conn, settings):
-        run_after = tomorrow()
-        log.warning("story %s: daily budget reached, %s waits until %s", story_id, stage, run_after)
+    if entry["role"] in ("llm", "agent"):
+        why = over_budget(conn, settings, channel)
+        if why:
+            run_after = tomorrow()
+            log.warning("story %s: %s, %s waits until %s", story_id, why, stage, run_after)
     conn.execute("update stories set stage = %s, note = %s, updated_at = now() where id = %s",
                  (stage, detail, story_id))
-    queue.enqueue(conn, story_id, stage, role, run_after=run_after)
+    queue.enqueue(conn, story_id, stage, entry["role"], run_after=run_after,
+                  max_attempts=max_attempts(entry, settings))
     return stage

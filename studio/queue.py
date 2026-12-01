@@ -12,12 +12,13 @@ def _channel(role: str) -> str:
 
 
 def enqueue(conn: psycopg.Connection, story_id: int, stage: str, role: str,
-            run_after: datetime | None = None) -> int | None:
+            run_after: datetime | None = None, max_attempts: int | None = None) -> int | None:
     """Queue a job. A second open job for the same story stage is a no-op (returns None)."""
     row = conn.execute(
-        "insert into jobs (story_id, stage, role, run_after) values (%s, %s, %s, coalesce(%s, now()))"
+        "insert into jobs (story_id, stage, role, run_after, max_attempts)"
+        " values (%s, %s, %s, coalesce(%s, now()), coalesce(%s, 3))"
         " on conflict do nothing returning id",
-        (story_id, stage, role, run_after)).fetchone()
+        (story_id, stage, role, run_after, max_attempts)).fetchone()
     conn.execute("select pg_notify(%s, %s)", (_channel(role), str(story_id)))
     return row["id"] if row else None
 
@@ -51,6 +52,13 @@ def fail(conn: psycopg.Connection, job_id: int, error: str, retryable: bool = Tr
            returning status""",
         {"retry": retryable, "base": backoff_seconds, "error": error, "id": job_id}).fetchone()
     return row["status"] if row else None
+
+
+def defer(conn: psycopg.Connection, job_id: int, until: datetime, reason: str) -> None:
+    """Back to the queue until `until`, giving back the attempt the claim used."""
+    conn.execute("update jobs set status = 'queued', run_after = %s, attempts = greatest(attempts - 1, 0),"
+                 " locked_by = null, locked_at = null, last_error = %s"
+                 " where id = %s and status = 'running'", (until, f"waiting: {reason}", job_id))
 
 
 def reclaim_stale(conn: psycopg.Connection, timeout_minutes: float) -> list[dict[str, Any]]:

@@ -261,7 +261,7 @@ def advance(conn, story: dict[str, Any], channel: dict[str, Any], settings: dict
         log.info("story %s: %s (%s)", story["id"], stage, detail)
         return status
     run_after = None
-    if any(role in ("llm", "agent") for _, role in jobs) and pipeline.over_budget(conn, settings):
+    if any(role in ("llm", "agent") for _, role in jobs) and pipeline.over_budget(conn, settings, channel):
         run_after = pipeline.tomorrow()
     conn.execute("update stories set stage = %s, note = %s, updated_at = now() where id = %s",
                  (stage, detail, story["id"]))

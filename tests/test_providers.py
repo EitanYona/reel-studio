@@ -180,3 +180,29 @@ def test_agent_result_parses_claude_json():
     r = parse_agent_result(out, "", 0, "opus")
     assert (r.text, r.session_id, r.model, r.input_tokens, r.output_tokens, r.usd) == \
         ("done", "abc", "claude-opus-5-5", 15, 7, 0.5)
+
+
+def test_claude_code_runs_in_private_workspace_with_allowlisted_env(tmp_path, monkeypatch):
+    """The CLI gets a folder inside the job workspace, its own HOME and no other secrets."""
+    import json as _json
+    import stat
+
+    from studio.providers.llm_claude_code import ClaudeCodeLLM
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\ncat >/dev/null\n"
+                    "printf '{\"subtype\":\"success\",\"is_error\":false,\"structured_output\":"
+                    "{\"cwd\":\"%s\",\"home\":\"%s\",\"db\":\"%s\",\"s3\":\"%s\"}}' "
+                    "\"$PWD\" \"$HOME\" \"${DATABASE_URL:-}\" \"${S3_SECRET_ACCESS_KEY:-}\"\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "test-token-not-real")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db/x")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret-not-real")
+    job = tmp_path / "job"
+    job.mkdir()
+    out = ClaudeCodeLLM({}, binary=str(fake)).complete_json(
+        system="s", prompt="p", schema={"type": "object", "properties": {}}, model="m", effort="low",
+        workdir=job).data
+    assert out["cwd"].startswith(str(job.resolve())) or out["cwd"].startswith(str(job))
+    assert out["home"].startswith(out["cwd"]) and out["db"] == "" and out["s3"] == ""
+    assert list(job.iterdir()) == []                      # the agent folder is gone afterwards
+    _json.dumps(out)

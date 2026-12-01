@@ -53,10 +53,13 @@ def cmd_doctor(args) -> int:
     if not check("providers import", lambda: mods.setdefault("p", __import__("studio.providers", fromlist=["x"])) and None):
         return 1
     providers = mods["p"]
-    makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts}
+    makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts,
+              "publish": providers.make_publisher}
     for name, make in makers.items():
         def probe(make=make, name=name):
             obj = make(settings)
+            if obj is None:
+                return "not configured (videos stay in storage; set PUBLISH_PROVIDER to post them)"
             if name == "storage":
                 with tempfile.TemporaryDirectory() as tmp:
                     src, back = Path(tmp) / "probe.txt", Path(tmp) / "back.txt"
@@ -69,6 +72,13 @@ def cmd_doctor(args) -> int:
                 return obj.check() or None
             return type(obj).__name__
         check(name, probe)
+
+    def notifiers():
+        made = providers.make_notifiers(settings)
+        if not made:
+            return "not configured (set NOTIFY_PROVIDERS for Telegram or email messages)"
+        return "; ".join(n.check() if hasattr(n, "check") else type(n).__name__ for n in made)
+    check("notify", notifiers)
 
     def ffmpeg():
         import shutil
@@ -84,6 +94,14 @@ def cmd_doctor(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_health(args) -> int:
+    """Docker healthcheck for long-running services: is this container's heartbeat fresh?"""
+    from studio import health
+    ok, detail = health.check()
+    print(("ok: " if ok else "unhealthy: ") + detail)
+    return 0 if ok else 1
+
+
 def cmd_status(args) -> int:
     conn = _conn(args)
     print("stories:")
@@ -92,15 +110,22 @@ def cmd_status(args) -> int:
         note = f"  [{r['note']}]" if r["note"] and r["status"] != "active" else ""
         print(f"  #{r['id']:<5} {r['channel']:<12} {r['status']:<7} {r['stage'] or '-':<8} {r['topic'][:50]}{note}")
     print("open jobs:")
-    for r in conn.execute("select id, story_id, stage, role, status, attempts, run_after from jobs"
+    for r in conn.execute("select id, story_id, stage, role, status, attempts, run_after, locked_by from jobs"
                           " where status in ('queued', 'running') order by id"):
+        where = f" on {r['locked_by']}" if r["locked_by"] else f" after {r['run_after']:%Y-%m-%d %H:%M}"
         print(f"  job {r['id']} story {r['story_id']} {r['stage']}/{r['role']} {r['status']}"
-              f" try {r['attempts']} after {r['run_after']:%Y-%m-%d %H:%M}")
+              f" try {r['attempts']}{where}")
     print("failed jobs:")
     for r in conn.execute("select id, story_id, stage, last_error from jobs where status = 'failed'"
                           " order by id desc limit 10"):
         last = (r["last_error"] or "").strip().splitlines()
         print(f"  job {r['id']} story {r['story_id']} {r['stage']}: {last[-1] if last else ''}")
+    print("next posts:")
+    for r in conn.execute("select p.story_id, p.channel, p.slot_at, p.ref, s.topic from posts p"
+                          " join stories s on s.id = p.story_id where p.slot_at > now() - interval '1 day'"
+                          " order by p.slot_at limit 15"):
+        state = "scheduled" if r["ref"] else "reserved"
+        print(f"  {r['slot_at']:%Y-%m-%d %H:%M %Z} {r['channel']:<12} story {r['story_id']} {state}: {r['topic'][:40]}")
     total = conn.execute("select coalesce(sum(usd), 0) as usd from costs").fetchone()["usd"]
     print(f"cost today ${pipeline.cost_today(conn):.4f}, total ${float(total):.4f}")
     return 0
@@ -109,6 +134,18 @@ def cmd_status(args) -> int:
 def cmd_channel(args) -> int:
     from studio.orchestrator import sync_channels
     settings = _settings(args)
+    if args.action == "templates":
+        for name in config.list_templates(settings):
+            print(f"  {name}")
+        return 0
+    if args.action == "new":
+        if not args.slug or not args.template:
+            print("usage: studio channel new <slug> --from <template>   (templates: studio channel templates)")
+            return 1
+        dest = config.new_channel(settings, args.slug, args.template, args.dir)
+        print(f"created {dest} from template {args.template} (off).\n"
+              f"Edit its channel.yaml, prompts and topics.txt, restart the stack, then: studio channel on {args.slug}")
+        return 0
     channels = config.load_channels(settings)
     conn = db.connect(settings)
     sync_channels(conn, channels)
@@ -178,9 +215,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser("health").set_defaults(fn=cmd_health)
     ch = sub.add_parser("channel")
-    ch.add_argument("action", choices=["list", "on", "off"])
+    ch.add_argument("action", choices=["list", "on", "off", "new", "templates"])
     ch.add_argument("slug", nargs="?")
+    ch.add_argument("--from", dest="template", help="template for `new` (see `channel templates`)")
+    ch.add_argument("--dir", help="channels folder for `new` (default: channels_dir from studio.yaml)")
     ch.set_defaults(fn=cmd_channel)
     st = sub.add_parser("story")
     st_sub = st.add_subparsers(dest="story_cmd", required=True)
@@ -192,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     orc.add_argument("--once", action="store_true")
     orc.set_defaults(fn=cmd_orchestrator)
     wk = sub.add_parser("worker")
-    wk.add_argument("--role", required=True, choices=["llm", "tts", "render", "agent"])
+    wk.add_argument("--role", required=True, choices=list(config.WORKER_ROLES))
     wk.add_argument("--once", action="store_true")
     wk.set_defaults(fn=cmd_worker)
     ro = sub.add_parser("run-once")

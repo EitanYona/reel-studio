@@ -14,7 +14,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from studio import db, pipeline, queue
-from studio.contracts import LLMResult, ProviderError, StageContext
+from studio.contracts import Defer, LLMResult, ProviderError, StageContext
 from studio.stages import HANDLERS
 
 log = logging.getLogger("studio.worker")
@@ -27,12 +27,15 @@ def _lazy_render(**kwargs):
 
 def build_providers(settings: dict[str, Any], role: str) -> dict[str, Any]:
     """Only what the role needs, so a tts worker never needs an LLM key."""
-    from studio.providers import make_agent, make_llm, make_storage, make_tts
+    from studio.notify import make_notify
+    from studio.providers import make_agent, make_llm, make_publisher, make_storage, make_tts
     return {"storage": make_storage(settings),
             "llm": make_llm(settings) if role == "llm" else None,
             "tts": make_tts(settings) if role == "tts" else None,
             "agent": make_agent(settings) if role == "agent" else None,
-            "render": _lazy_render}
+            "publisher": make_publisher(settings) if role == "publish" else None,
+            "render": _lazy_render,
+            "notify": make_notify(settings)}
 
 
 def _handler(channel: dict[str, Any], stage: str):
@@ -100,33 +103,62 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
                  version = artifacts.version + 1, created_at = clock_timestamp()""",
             (story_id, kind, prefix, Jsonb(list(files)), Jsonb(meta), version))
 
+    def spawn_episodes(outline: dict[str, Any]) -> list[int]:
+        """Episode 1 becomes the series root; queue a story for each later episode (idempotent)."""
+        root = conn.execute("update stories set series_id = id, episode = 1 where id = %s returning *",
+                            (story_id,)).fetchone()
+        have = {r["episode"] for r in conn.execute("select episode from stories where series_id = %s",
+                                                   (story_id,))}
+        made = []
+        for n, ep in enumerate(outline.get("episodes", [])[1:], start=2):
+            if n in have:
+                continue
+            title = f"{outline.get('series_title') or root['topic']}, episode {n}: {ep.get('title', '')}"
+            made.append(pipeline.add_story(conn, root["channel"], title[:300], series_id=story_id,
+                                           episode=n, meta={"outline": outline}))
+        return made
+
     def add_cost(result: LLMResult) -> None:
         conn.execute("insert into costs (job_id, story_id, provider, model, input_tokens,"
                      " output_tokens, usd) values (%s, %s, %s, %s, %s, %s, %s)",
                      (job_id, story_id, settings.get("llm", {}).get("provider", "llm"),
                       result.model, result.input_tokens, result.output_tokens, result.usd))
 
-    return load_artifact, save_artifact, add_cost
+    return load_artifact, save_artifact, add_cost, spawn_episodes
 
 
 def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[str, Any],
                 channels: dict[str, dict[str, Any]], providers: dict[str, Any]) -> bool:
     """Run one claimed job. Returns True when the stage succeeded."""
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
+    notify = providers.get("notify")
     try:
         channel = channels[story["channel"]]
-        handler = _handler(channel, job["stage"])
+        serial = channel.get("planner") == "serial"
+        entry = {} if serial else pipeline.stage_entry(channel, job["stage"])
+        handler = _handler(channel, entry.get("handler") or job["stage"])
+        if job["role"] in ("llm", "agent"):    # budget is enforced right before any LLM/agent work
+            why = pipeline.over_budget(conn, settings, channel)
+            if why:
+                raise Defer(pipeline.tomorrow(), why)
         with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp, \
                 _Heartbeat(settings, job["id"]):
             workdir = Path(tmp)
-            load, save, cost = _artifact_io(conn, story["id"], job["id"], providers["storage"],
+            load, save, cost, spawn = _artifact_io(conn, story["id"], job["id"], providers["storage"],
                                             workdir, settings)
             ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
                                llm=providers.get("llm"), tts=providers.get("tts"),
                                storage=providers["storage"], render=providers.get("render"),
+                               publisher=providers.get("publisher"), stage=entry,
                                load_artifact=load, save_artifact=save, add_cost=cost,
-                               extra={"job": job, "conn": conn, "agent": providers.get("agent")})
+                               notify=notify, conn=conn, spawn_episodes=spawn,
+                               extra={"job": job, "agent": providers.get("agent")})
             handler(ctx)
+    except Defer as d:
+        queue.defer(conn, job["id"], d.until, d.reason)
+        log.info("job %s (%s story %s) waits until %s: %s",
+                 job["id"], job["stage"], job["story_id"], d.until, d.reason)
+        return False
     except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
         retryable = exc.retryable if isinstance(exc, ProviderError) else True
         status = queue.fail(conn, job["id"], traceback.format_exc(), retryable)
@@ -135,11 +167,18 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
         if status == "failed":
             conn.execute("update stories set status = 'failed', note = %s, updated_at = now()"
                          " where id = %s", (f"{job['stage']}: {exc}"[:500], job["story_id"]))
+            if notify:
+                notify("problem", f"❌ story #{job['story_id']} failed at {job['stage']}: {str(exc)[:300]}"
+                                  f"\n{story['topic'] if story else ''}")
         return False
     queue.complete(conn, job["id"])
     log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
     try:
-        pipeline.advance(conn, job["story_id"], channels, settings)
+        pipeline.advance(conn, job["story_id"], channels, settings, notify=notify)
+        for row in conn.execute(   # episodes an outline just queued start right away
+                "select s.id from stories s where s.series_id = %s and s.id <> s.series_id and s.status = 'active'"
+                " and not exists (select 1 from jobs j where j.story_id = s.id)", (job["story_id"],)).fetchall():
+            pipeline.advance(conn, row["id"], channels, settings, notify=notify)
     except Exception:  # the orchestrator retries advancing on its next tick
         log.exception("advance after job %s failed", job["id"])
     return True
@@ -163,6 +202,8 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
         process_job(conn, job, settings, channels, providers)
         return True
 
+    from studio import health
+    health.start(settings)
     listener = db.connect(settings)
     queue.listen(listener, role)
     poll = float(settings.get("workers", {}).get("poll_seconds", 5))
@@ -182,7 +223,7 @@ def drive_story(conn: psycopg.Connection, settings: dict[str, Any],
     from studio.orchestrator import sync_channels
     sync_channels(conn, channels)
     story_id = pipeline.add_story(conn, channel, topic)
-    pipeline.advance(conn, story_id, channels, settings)
+    pipeline.advance(conn, story_id, channels, settings, notify=(providers or {}).get("notify"))
     built: dict[str, dict[str, Any]] = {}
     for _ in range(max_steps):
         story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()

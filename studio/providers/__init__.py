@@ -6,12 +6,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from studio.contracts import LLM, TTS, Agent, Storage
+from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
 
 LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
-TTS_PROVIDERS = ("kokoro", "fake")
-STORAGE_PROVIDERS = ("local",)
+TTS_PROVIDERS = ("kokoro", "openai", "fake")
+STORAGE_PROVIDERS = ("local", "s3")
 AGENT_PROVIDERS = ("claude-code", "fake")
+PUBLISH_PROVIDERS = ("none", "postiz", "fake")
+NOTIFY_PROVIDERS = ("telegram", "email")
 
 
 def _pick(settings: dict[str, Any], section: str, valid: tuple[str, ...]) -> tuple[str, dict[str, Any]]:
@@ -39,12 +41,18 @@ def make_tts(settings: dict[str, Any]) -> TTS:
     if name == "kokoro":
         from .tts_kokoro import KokoroTTS
         return KokoroTTS(conf["url"])
+    if name == "openai":
+        from .tts_openai import OpenAITTS
+        return OpenAITTS(conf.get("openai") or {})
     from .tts_fake import FakeTTS
     return FakeTTS()
 
 
 def make_storage(settings: dict[str, Any]) -> Storage:
     name, conf = _pick(settings, "storage", STORAGE_PROVIDERS)
+    if name == "s3":
+        from .storage_s3 import S3Storage
+        return S3Storage(conf.get("s3") or {})
     from .storage_local import LocalStorage
     return LocalStorage(conf["path"])
 
@@ -59,3 +67,39 @@ def make_agent(settings: dict[str, Any]) -> Agent:
         return ClaudeCodeAgent(conf)
     from .agent_fake import FakeAgent
     return FakeAgent()
+
+
+def make_publisher(settings: dict[str, Any]) -> Publisher | None:
+    """None when publish.provider is none: the publish stage then records "not posted"."""
+    if not (settings.get("publish") or {}).get("provider"):
+        return None
+    name, conf = _pick(settings, "publish", PUBLISH_PROVIDERS)
+    if name == "postiz":
+        from .publish_postiz import PostizPublisher
+        return PostizPublisher(conf.get("postiz") or {})
+    if name == "fake":
+        from .publish_fake import FakePublisher
+        return FakePublisher(conf.get("fake") or {})
+    return None
+
+
+def notify_names(settings: dict[str, Any]) -> list[str]:
+    raw = (settings.get("notify") or {}).get("providers") or []
+    names = [n.strip() for n in (raw.split(",") if isinstance(raw, str) else raw) if str(n).strip()]
+    bad = [n for n in names if n not in NOTIFY_PROVIDERS]
+    if bad:
+        raise ValueError(f"unknown notify.providers {bad}; valid: {', '.join(NOTIFY_PROVIDERS)}")
+    return names
+
+
+def make_notifiers(settings: dict[str, Any]) -> list[Notifier]:
+    conf = settings.get("notify") or {}
+    out: list[Notifier] = []
+    for name in notify_names(settings):
+        if name == "telegram":
+            from .notify_telegram import TelegramNotifier
+            out.append(TelegramNotifier(conf.get("telegram") or {}))
+        else:
+            from .notify_email import EmailNotifier
+            out.append(EmailNotifier(conf.get("email") or {}))
+    return out
