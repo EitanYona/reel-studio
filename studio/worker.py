@@ -162,6 +162,8 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
         process_job(conn, job, settings, channels, providers)
         return True
 
+    from studio import health
+    health.start(settings)
     listener = db.connect(settings)
     queue.listen(listener, role)
     poll = float(settings.get("workers", {}).get("poll_seconds", 5))

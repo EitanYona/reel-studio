@@ -106,6 +106,9 @@ def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
     from studio.notify import make_notify
     every = float(settings.get("orchestrator", {}).get("tick_seconds", 60))
     notify = make_notify(settings)
+    if not once:
+        from studio import health
+        health.start(settings)
     while True:
         try:
             tick(conn, settings, channels, notify)

@@ -94,6 +94,14 @@ def cmd_doctor(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_health(args) -> int:
+    """Docker healthcheck for long-running services: is this container's heartbeat fresh?"""
+    from studio import health
+    ok, detail = health.check()
+    print(("ok: " if ok else "unhealthy: ") + detail)
+    return 0 if ok else 1
+
+
 def cmd_status(args) -> int:
     conn = _conn(args)
     print("stories:")
@@ -207,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
     sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser("health").set_defaults(fn=cmd_health)
     ch = sub.add_parser("channel")
     ch.add_argument("action", choices=["list", "on", "off", "new", "templates"])
     ch.add_argument("slug", nargs="?")

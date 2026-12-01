@@ -2,7 +2,7 @@
 
 Self-hosted pipeline that turns a list of topics into narrated short videos (9:16, ready for Reels, Shorts and TikTok). An LLM writes and reviews the script, a TTS engine voices it, and a Pillow + ffmpeg renderer cuts the video with word-timed captions. Everything runs in Docker on your own machine, with Postgres as the only moving part between steps. You bring your own model keys; nothing is sent anywhere else.
 
-**Status: v0.1 alpha.** It works end to end, including scheduling posts through Postiz. The interfaces may still change.
+**Status: v0.1.** It works end to end, including scheduling posts through Postiz. Interfaces may still change before 1.0. The database schema only ever grows ([upgrading](docs/upgrading.md)).
 
 ## How it works
 
@@ -19,7 +19,7 @@ flowchart LR
     R --> S
     S --> P
     L -.-> A[[LLM provider<br/>anthropic, claude-code or fake]]
-    V -.-> K[[TTS provider<br/>kokoro or fake]]
+    V -.-> K[[TTS provider<br/>kokoro, openai or fake]]
     P -.-> Z[[publish provider<br/>none, postiz or fake]]
     L & V & R & P -.-> N[[notify<br/>telegram, email]]
     L & V & R & P -->|job done, advance story| PG
@@ -29,16 +29,16 @@ A story moves through the channel's pipeline (`script → review → voice → r
 
 ## Quick start
 
-Needs Docker with Compose v2.
+Needs Docker with Compose v2 and about 4 GB of disk. Full walkthrough: [docs/install.md](docs/install.md).
 
 ```sh
 git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` asks two things (bundled or your own Postgres, and which Claude you use), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key. Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones.
+`setup.sh` asks three things (bundled or your own Postgres, which Claude you use, and which voice), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key (and a TTS key if you pick an OpenAI-compatible voice). Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones.
 
-The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt.
+The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt ([docs/upgrading.md](docs/upgrading.md)).
 
 ```sh
 # check config, database, providers, ffmpeg and font
@@ -66,6 +66,8 @@ docker compose cp orchestrator:/data/stories ./out
 | `anthropic` | `ANTHROPIC_API_KEY` | Calls the Anthropic API directly. Fastest; billed per token. |
 | `claude-code` | `CLAUDE_CODE_OAUTH_TOKEN` | Runs `claude -p` (Claude Code, bundled in the image) on your Claude plan. Create the token once with `claude setup-token`. The `$` in `studio status` is then a usage gauge, not money. |
 | `fake` | nothing | Canned script, for a first run. |
+
+Details, cost table and how the `claude -p` call is locked down: [docs/providers/llm.md](docs/providers/llm.md).
 
 ## Run without any key
 
@@ -147,6 +149,7 @@ Workers on several machines: [docs/multi-machine.md](docs/multi-machine.md).
 |---|---|
 | `studio migrate` | Create or update the database schema |
 | `studio doctor` | Check config, database, providers (storage, LLM, TTS, publish, notify), ffmpeg and font |
+| `studio health` | Docker healthcheck: passes while this container's heartbeat is under 90s old |
 | `studio status` | Stories, stages, open and failed jobs, next posts, today's cost |
 | `studio channel list \| on \| off <slug>` | List channels, turn one on or off |
 | `studio channel templates` / `channel new <slug> --from <template>` | List templates, create a channel from one (starts off) |
@@ -157,11 +160,23 @@ Workers on several machines: [docs/multi-machine.md](docs/multi-machine.md).
 
 In Docker, prefix with `docker compose run --rm orchestrator` (the image's entrypoint is `studio`).
 
-## Roadmap
+## Docs
 
-- **M4: release hardening.** CI, an OpenAI-compatible TTS provider, hardening, fuller docs.
+| Guide | For |
+|---|---|
+| [Install](docs/install.md) | Requirements, `./setup.sh` step by step, first video, troubleshooting |
+| [Upgrading](docs/upgrading.md) | `git pull`, migrations, rolling back, image pins |
+| [Backup and restore](docs/backup.md) | Postgres, the video volume, secrets |
+| [Providers](docs/providers/README.md) | LLM, TTS, storage, publishing, notifications |
+| [Configuration](docs/configuration.md) | Every setting with its default |
+| [Architecture](docs/architecture.md) | Queue, stages, slots, budgets, agent workspace, health |
+| [Several machines](docs/multi-machine.md) | Workers on more than one host |
 
 There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d --build`). The image bundles the Claude Code CLI, whose terms need checking before an image is published.
+
+## What's next
+
+More providers behind the existing interfaces (`studio/contracts.py`): more publishers next to Postiz, more TTS engines. Suggest one in an issue ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Licence
 

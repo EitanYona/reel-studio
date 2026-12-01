@@ -29,8 +29,17 @@ llm:
     claude-sonnet-5-5: {input: 2.0, output: 10.0}
 
 tts:
-  provider: ${TTS_PROVIDER:-kokoro}      # kokoro | fake (fake = silent audio with even word timings)
+  provider: ${TTS_PROVIDER:-kokoro}      # kokoro | openai | fake (fake = silent audio with even word timings)
   url: ${KOKORO_URL:-http://kokoro:8880}
+  openai:                                # any OpenAI-compatible speech API, docs/providers/tts.md
+    base_url: ${OPENAI_BASE_URL:-}       # empty = https://api.openai.com/v1
+    api_key: ${OPENAI_API_KEY:-}
+    model: ${OPENAI_TTS_MODEL:-}         # empty = gpt-4o-mini-tts
+    instructions: ""
+    align:                               # word timings for captions (the speech API gives none)
+      provider: ${TTS_ALIGN:-auto}       # auto (whisper if built in, else even) | whisper | openai | even
+      model: ${WHISPER_MODEL:-}          # empty = base (whisper) / whisper-1 (openai)
+      download_root: ${WHISPER_DIR:-}    # empty = <STORAGE_PATH>/models/whisper
 
 publish:                   # docs/providers/postiz.md; slots and platforms are per channel
   provider: ${PUBLISH_PROVIDER:-none}    # none (videos stay in storage) | postiz | fake (logs only)
