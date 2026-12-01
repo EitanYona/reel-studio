@@ -14,6 +14,7 @@ and every rule as {rule_<name>}.
 """
 from __future__ import annotations
 
+from studio.safe_env import safe_env
 import json
 import logging
 import os
@@ -198,7 +199,7 @@ def _write(rt: Runtime, rel: str, text: str) -> None:
 
 
 def _shell(rt: Runtime, cmd: str, timeout: float) -> tuple[int, str, str]:
-    env = {**os.environ, **{f"STUDIO_{k.upper()}": str(v) for k, v in rt.values.items()}}
+    env = safe_env({f"STUDIO_{k.upper()}": str(v) for k, v in rt.values.items()})
     p = subprocess.run(["bash", "-c", cmd], cwd=str(rt.root), capture_output=True, text=True,
                        timeout=timeout, env=env)
     return p.returncode, p.stdout, p.stderr

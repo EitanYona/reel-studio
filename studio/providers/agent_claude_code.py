@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from studio.safe_env import safe_env
 from studio.contracts import AgentResult, ProviderError
 
 _AUTH_HINTS = ("authenticat", "not logged in", "/login", "oauth token", "invalid api key")
@@ -43,7 +44,7 @@ class ClaudeCodeAgent:
             args += ["--append-system-prompt", system]
         if resume:
             args += ["--resume", resume]
-        run_env = {**os.environ, "ENABLE_CLAUDEAI_MCP_SERVERS": "false", **(env or {})}
+        run_env = safe_env({"ENABLE_CLAUDEAI_MCP_SERVERS": "false", **(env or {})})
         try:
             proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
                                   cwd=str(cwd), env=run_env, timeout=timeout)
