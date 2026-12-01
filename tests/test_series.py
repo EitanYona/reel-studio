@@ -119,3 +119,25 @@ def test_channel_new_from_template(tmp_path):
         config.new_channel(settings, "My Channel", "facts")
     with pytest.raises(ValueError, match="no template"):
         config.new_channel(settings, "x", "nope")
+
+
+@pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+def test_episode_after_done_unposted_episode_is_not_held(conn, tmp_path):
+    """Publisher turned on mid-series: episode 1 is done without a post; episode 2 must not wait."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from studio import pipeline
+    from studio.orchestrator import sync_channels
+    from studio.stages import _wait_for_previous_episode
+    sync_channels(conn, {"demo": {"enabled": True}})
+    root = pipeline.add_story(conn, "demo", "p")
+    conn.execute("update stories set series_id = id, episode = 1, status = 'done' where id = %s", (root,))
+    ep2 = pipeline.add_story(conn, "demo", "p2", series_id=root, episode=2)
+    story = conn.execute("select * from stories where id = %s", (ep2,)).fetchone()
+    _wait_for_previous_episode(SimpleNamespace(story=story, conn=conn))     # no Defer raised
+    conn.execute("update stories set status = 'active' where id = %s", (root,))
+    from studio.contracts import Defer
+    with pytest.raises(Defer):
+        _wait_for_previous_episode(SimpleNamespace(story=story, conn=conn))
+    assert datetime.now(timezone.utc)

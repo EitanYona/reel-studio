@@ -38,10 +38,11 @@ ask()  { # ask "question" default -> REPLY
   read -r -p "  $1 [$2]: " REPLY; REPLY="${REPLY:-$2}"
 }
 secret() { # read a secret, even if the paste is wrapped over several lines; ends on an empty line
+  # `secret optional`: an empty line right away means "skip" (REPLY is empty)
   local line all=""
   printf '  Paste it, then press Enter on an empty line (input is hidden):\n'
   while IFS= read -r -s line; do
-    [ -z "$line" ] && [ -n "$all" ] && break
+    [ -z "$line" ] && { [ -n "$all" ] || [ "${1:-}" = optional ]; } && break
     all="$all$line"
   done
   # drop spaces, tabs, carriage returns and a stray leading '#' or quotes
@@ -79,8 +80,8 @@ optional_services() {
       plain "Postiz URL including /api (e.g. https://postiz.example.com/api)"
       [ -n "$REPLY" ] && set_env POSTIZ_URL "$REPLY"
     fi
-    echo "  Postiz API key (Settings > Developers > Public API). Leave empty to add it later."
-    secret
+    echo "  Postiz API key (Settings > Developers > Public API). Press Enter on an empty line to add it later."
+    secret optional
     if [ -n "$REPLY" ]; then set_env POSTIZ_API_KEY "$REPLY"; set_env PUBLISH_PROVIDER postiz; ok "Postiz key saved"
     else warn "no key yet: videos stay in storage until you run ./setup.sh --services"; fi
   fi

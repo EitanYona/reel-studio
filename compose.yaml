@@ -138,6 +138,11 @@ services:
   orchestrator:
     <<: *studio
     command: ["orchestrator"]
+    deploy:            # `docker compose run --rm orchestrator run-once ...` renders in this container
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2G
 
   worker-llm:
     <<: *studio

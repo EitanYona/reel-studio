@@ -26,6 +26,10 @@ class FakeLLM:
                     f"The first thing to know about {t} is simple.",
                     "The second thing is where it gets interesting.",
                     f"Follow for more on {t}."]
+            m = re.search(r"(\d+)\s*(?:to|-)\s*\d+\s*lines", prompt)   # honour "12 to 30 lines"
+            want = int(m.group(1)) if m else len(says)
+            while len(says) < want:
+                says.insert(-1, f"Point {len(says) - 2} about {t} follows here.")
             data: dict[str, Any] = {
                 "title": t[:60], "hook": says[0],
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
