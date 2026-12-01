@@ -31,27 +31,65 @@ def read_topics(channel: dict[str, Any]) -> list[str]:
 
 def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
                  settings: dict[str, Any], channels: dict[str, dict[str, Any]]) -> list[int]:
-    """Start unused topics until the channel has stories_in_flight active stories."""
+    """Start unused topics until each of the channel's formats (or the channel, without
+    `formats:`) has stories_in_flight active stories, within its production limits."""
+    from studio.config import channel_view
+    started: list[int] = []
+    for fmt in (list(channel.get("formats") or {}) or [None]):
+        started += _fill(conn, channel, channel_view(channel, fmt), fmt, settings, channels)
+    return started
+
+
+def _room(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any], fmt: str | None,
+          settings: dict[str, Any]) -> tuple[int, str]:
+    """How many stories may start now under the production limits, and why not more.
+    No limits set: unlimited (as before limits existed)."""
+    per_day = view.get("per_day") if fmt else channel.get("max_per_day")
+    per_week = view.get("per_week") if fmt else channel.get("max_per_week")
+    install = ((settings or {}).get("limits") or {}).get("max_videos_per_day")
+    room, why = 1 << 30, ""
+    if per_day or per_week:
+        counts = pipeline.produced_counts(conn, channel, fmt)
+        if per_day and per_day - counts["today"] < room:
+            room, why = per_day - counts["today"], f"{per_day} per day reached"
+        if per_week and per_week - counts["week"] < room:
+            room, why = per_week - counts["week"], f"{per_week} per week reached"
+    if install not in (None, ""):
+        left = int(install) - pipeline.started_today(conn)
+        if left < room:
+            room, why = left, f"install limit of {int(install)} videos per day reached"
+    return max(0, room), why
+
+
+def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any], fmt: str | None,
+          settings: dict[str, Any], channels: dict[str, dict[str, Any]]) -> list[int]:
     slug = channel["slug"]
-    active = conn.execute("select count(*) as n from stories where channel = %s and status = 'active'",
-                          (slug,)).fetchone()["n"]
-    want = int(channel.get("stories_in_flight", 1)) - active
+    name = f"{slug}/{fmt}" if fmt else slug
+    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'",
+                          (slug, fmt)).fetchone()["n"]
+    want = int(view.get("stories_in_flight", 1)) - active
     if want <= 0:
         return []
-    used = {r["topic"] for r in conn.execute("select topic from stories where channel = %s", (slug,))}
+    room, why = _room(conn, channel, view, fmt, settings)
+    if room < want:
+        if room <= 0:
+            log.debug("channel %s: %s, nothing new starts", name, why)
+            return []
+        want = room
+    used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}", (slug, fmt))}
     started = []
     for topic in read_topics(channel):
         if len(started) >= want:
             break
         if topic in used:
             continue
-        story_id = pipeline.add_story(conn, slug, topic)
+        story_id = pipeline.add_story(conn, slug, topic, format=fmt)
         used.add(topic)
         started.append(story_id)
-        log.info("channel %s: started story %s: %s", slug, story_id, topic)
+        log.info("channel %s: started story %s: %s", name, story_id, topic)
         pipeline.advance(conn, story_id, channels, settings)
     if len(started) < want:
-        log.info("channel %s: out of topics", slug)
+        log.info("channel %s: out of topics", name)
     return started
 
 
@@ -104,6 +142,9 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
 
 def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
                      channels: dict[str, dict[str, Any]], once: bool = False) -> None:
+    """The loop. When not `once`, channels are reloaded from disk every tick, so channel and
+    topic edits need no restart (a channel that fails to load keeps its last good config)."""
+    from studio.config import reload_channels
     from studio.notify import make_notify
     every = float(settings.get("orchestrator", {}).get("tick_seconds", 60))
     notify = make_notify(settings)
@@ -111,6 +152,8 @@ def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
         from studio import health
         health.start(settings)
     while True:
+        if not once and settings.get("channels_dir"):
+            channels = reload_channels(settings, channels, log)
         try:
             tick(conn, settings, channels, notify)
         except Exception:

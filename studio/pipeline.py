@@ -59,12 +59,69 @@ def next_stage(story: dict[str, Any], artifacts: dict[str, dict[str, Any]],
 
 # ---------- DB side ----------
 
-def add_story(conn: psycopg.Connection, channel: str, topic: str, *, series_id: int | None = None,
-              episode: int | None = None, meta: dict[str, Any] | None = None) -> int:
+def add_story(conn: psycopg.Connection, channel: str, topic: str, *, format: str | None = None,
+              series_id: int | None = None, episode: int | None = None,
+              meta: dict[str, Any] | None = None) -> int:
     from psycopg.types.json import Jsonb
-    return conn.execute("insert into stories (channel, topic, series_id, episode, meta)"
-                        " values (%s, %s, %s, %s, %s) returning id",
-                        (channel, topic, series_id, episode, Jsonb(meta or {}))).fetchone()["id"]
+    return conn.execute("insert into stories (channel, topic, format, series_id, episode, meta)"
+                        " values (%s, %s, %s, %s, %s, %s) returning id",
+                        (channel, topic, format, series_id, episode, Jsonb(meta or {}))).fetchone()["id"]
+
+
+def is_preview(story: dict[str, Any]) -> bool:
+    return bool((story.get("meta") or {}).get("preview"))
+
+
+def story_channel(channels: dict[str, dict[str, Any]], story: dict[str, Any]) -> dict[str, Any] | None:
+    """The config this story runs with: its channel's view for the story's format. A preview story
+    gets the view without publish stages, so it cannot post whichever process runs it.
+    None when the channel or format is no longer in the config."""
+    from studio.config import channel_view
+    channel = channels.get(story["channel"])
+    if channel is None:
+        return None
+    fmt = story.get("format")
+    if fmt is None and channel.get("formats"):
+        fmt = next(iter(channel["formats"]))       # made without a format: the channel's first
+    try:
+        view = channel_view(channel, fmt)
+    except ValueError:
+        return None
+    if is_preview(story) and view.get("pipeline"):
+        view = dict(view, pipeline=[e for e in view["pipeline"]
+                                    if e["role"] != "publish" and e.get("handler", e["stage"]) != "publish"])
+    return view
+
+
+# Stories that count for limits, topics in use and stories in flight: one (channel, format), no previews.
+COUNTED = ("channel = %s and format is not distinct from %s"
+           " and not coalesce((meta->>'preview')::boolean, false)")
+
+
+def local_midnight(tz: str) -> datetime:
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo(tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def produced_counts(conn: psycopg.Connection, channel: dict[str, Any], fmt: str | None) -> dict[str, int]:
+    """Stories started for (channel, format): today (since midnight in the format's publish
+    time zone) and in the last 7 days. Previews do not count."""
+    from studio.config import channel_view
+    view = channel_view(channel, fmt)
+    midnight = local_midnight((view.get("publish") or {}).get("timezone") or "UTC")
+    row = conn.execute(
+        f"select count(*) filter (where created_at >= %s) as today,"
+        f" count(*) filter (where created_at >= now() - interval '7 days') as week"
+        f" from stories where {COUNTED}", (midnight, channel["slug"], fmt)).fetchone()
+    return {"today": int(row["today"]), "week": int(row["week"])}
+
+
+def started_today(conn: psycopg.Connection) -> int:
+    """Stories started since local midnight across the install (limits.max_videos_per_day)."""
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(conn.execute("select count(*) as n from stories where created_at >= %s"
+                            " and not coalesce((meta->>'preview')::boolean, false)",
+                            (midnight,)).fetchone()["n"])
 
 
 def load_artifacts(conn: psycopg.Connection, story_id: int) -> dict[str, dict[str, Any]]:
@@ -118,9 +175,10 @@ def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[st
     story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()
     if story is None or story["status"] != "active":
         return story["status"] if story else "missing"
-    channel = channels.get(story["channel"])
+    channel = story_channel(channels, story)
     if channel is None:
-        log.warning("story %s: channel %s not in config", story_id, story["channel"])
+        log.warning("story %s: channel %s (format %s) not in config", story_id, story["channel"],
+                    story.get("format"))
         return "active"
     if channel.get("planner") == "serial":
         from studio import serial

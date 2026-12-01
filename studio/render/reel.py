@@ -45,6 +45,12 @@ def _rgb(hex_colour: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+def _is_dark(rgb: tuple[int, int, int]) -> bool:
+    """Dark text colour (a light look such as `paper`): captions and the progress bar flip to light."""
+    r, g, b = rgb[:3]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+
+
 def _mix(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
     return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b))  # type: ignore[return-value]
 
@@ -328,8 +334,8 @@ class Painter:
         ph = int(len(rows) * lead + 2 * pad_y)
         img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=int(min(ph / 2, 36 * lay.s)),
-                            fill=(12, 12, 16, 225))
+        box = (246, 246, 242, 230) if _is_dark(lay.text) else (12, 12, 16, 225)   # light looks: light box
+        d.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=int(min(ph / 2, 36 * lay.s)), fill=box)
         for ri, r in enumerate(rows):
             x = (pw - widths[ri]) / 2
             cy = pad_y + lead * (ri + 0.5)
@@ -368,10 +374,11 @@ class Painter:
         y = int(lay.safe_t - 30 * lay.s)
         h = max(2, int(8 * lay.s))
         x0, x1 = int(lay.safe_l), int(lay.safe_r)
-        d.rounded_rectangle((x0, y, x1, y + h), radius=h // 2, fill=(255, 255, 255))
+        rim, track = ((40, 40, 48), (225, 225, 220)) if _is_dark(lay.text) else ((255, 255, 255), (40, 40, 48))
+        d.rounded_rectangle((x0, y, x1, y + h), radius=h // 2, fill=rim)
         img_bg = (x0 + 2, y + 2, x1 - 2, y + h - 2) if h > 4 else None
         if img_bg:
-            d.rounded_rectangle(img_bg, radius=max(1, h // 2 - 2), fill=(40, 40, 48))
+            d.rounded_rectangle(img_bg, radius=max(1, h // 2 - 2), fill=track)
         xe = x0 + int((x1 - x0) * min(1.0, t / max(total, 0.01)))
         if xe > x0 + h:
             d.rounded_rectangle((x0, y, xe, y + h), radius=h // 2, fill=lay.accent)

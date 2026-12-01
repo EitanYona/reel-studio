@@ -110,7 +110,9 @@ def _script_kind(ctx: StageContext) -> str:
 def _base_values(ctx: StageContext) -> dict[str, Any]:
     lo, hi = _lines_range(ctx)
     values = {"topic": ctx.story["topic"], "max_seconds": ctx.channel["video"].get("max_seconds", 60),
-              "notes": "", "script_json": "", "min_lines": lo, "max_lines": hi}
+              "notes": "", "script_json": "", "min_lines": lo, "max_lines": hi,
+              "niche": ctx.channel.get("niche") or "", "audience": ctx.channel.get("audience") or "",
+              "format": ctx.channel.get("format") or ""}
     outline = ctx.load_artifact("outline") if any(
         e.get("handler", e["stage"]) == "outline" for e in ctx.channel["pipeline"]) else None
     if outline:
@@ -190,8 +192,33 @@ def review(ctx: StageContext) -> None:
                       {"passed": passed, "notes": notes})
 
 
-def voice(ctx: StageContext) -> None:
+WORDS_PER_SECOND = 2.6      # narration speed assumed when a preview is cut to preview_seconds
+
+
+def preview_cut(data: dict[str, Any], seconds: float | None) -> dict[str, Any]:
+    """The script with only the leading lines whose narration fits in `seconds` (at least one).
+    seconds None: unchanged. Used by voice and render alike, so scenes match the narration."""
+    if not seconds:
+        return data
+    budget, words, keep = float(seconds) * WORDS_PER_SECOND, 0, []
+    for line in data.get("lines", []):
+        words += len(line["say"].split())
+        if keep and words > budget:
+            break
+        keep.append(line)
+    return dict(data, lines=keep)
+
+
+def _media_script(ctx: StageContext) -> tuple[dict, Any] | None:
+    """The script voice and render work from: cut for a preview with preview_seconds."""
     found = _read_json(ctx, _script_kind(ctx), "script.json")
+    if found is None:
+        return None
+    return found[0], preview_cut(found[1], (ctx.story.get("meta") or {}).get("preview_seconds"))
+
+
+def voice(ctx: StageContext) -> None:
+    found = _media_script(ctx)
     if found is None:
         raise RuntimeError("voice: no script artifact")
     narration = " ".join(line["say"].strip() for line in found[1]["lines"])
@@ -205,7 +232,7 @@ def voice(ctx: StageContext) -> None:
 
 
 def render(ctx: StageContext) -> None:
-    found = _read_json(ctx, _script_kind(ctx), "script.json")
+    found = _media_script(ctx)
     voiced = ctx.load_artifact(ctx.stage.get("voice") or "voice")
     if found is None or voiced is None:
         raise RuntimeError("render: needs script and voice artifacts")
