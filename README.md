@@ -139,4 +139,6 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 
 ## Licence
 
-To be decided.
+[GNU AGPL-3.0](LICENSE). You can use, change and self-host reel-studio. If you run a modified version as a service for others, you must publish your changes under the same licence.
+
+Bundled third-party tools keep their own terms: Kokoro-FastAPI (Apache-2.0) runs as a separate container, and the Docker image installs the Claude Code CLI at build time under Anthropic's terms.
