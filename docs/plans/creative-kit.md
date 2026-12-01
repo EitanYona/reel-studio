@@ -34,7 +34,7 @@ Each rule is written in my own words. Where a rule can be checked mechanically, 
 |---|---|---|
 | Hook is line 1 | Line 1 is a hook of at most 12 words, with the striking part first: a concrete picture, a stake or a surprising number. Never open on a date, a place, a source or a name the viewer doesn't know. | words ≤ 12; no source opener |
 | Every video is someone's first | Re-introduce each person by name and role on first mention, and again when they return. Restate what the viewer must know. | — |
-| Series chain | Episode 2 and later: continue from the exact moment the last episode stopped, with no "previously" recap line. (Configurable: `recap: line \| none`.) | recap phrase on line 2 |
+| Series chain | Episode 2 and later: line 1 is still the hook, then one short recap line (at most 15 words) that names who and what. The next line picks up the exact moment the last episode stopped. (`recap: line` by default; `none` turns it off.) | recap line present and ≤ 15 words |
 | Cliffhanger | Every non-final episode ends at most 12 words before a result. A visible action in progress beats a question. The final episode resolves the story and echoes the opening. | words ≤ 12; flat-ending words |
 | Clarity | A ten-year-old who sees this one video once can follow it. One idea per sentence. Every step has its "because". A needed term gets a few-word explanation. | sentence ≤ 22 words |
 | Numbers | Spoken as words in narration. On-screen labels may use digits. | digits or symbols in `say` |
@@ -81,7 +81,7 @@ The renderer ignores these fields in phase 1 and uses them in phase 2. The direc
 |---|---|---|---|
 | `lint` | code | — | §2 lint column (free) |
 | `cold_read` | llm | check | A fresh reader sees only this episode and the one before. It answers who, where, what's at stake and why each step happened. It may block only for an unexplained person, term or cause, a broken chain, or a spoiled cliffhanger (at most 3 blocks). |
-| `fact_check` | agent (web tool) if `agent` provider set, else llm | check | Lists the claims, flags unsourced, disputed or overstated ones, and proposes a safer wording. The llm-only mode can't browse, so it only flags claims. |
+| `fact_check` | agent (web tool) if `agent` provider set, else llm | check | Lists the claims, flags unsourced, disputed or overstated ones, and proposes a safer wording. The llm-only mode can't browse, so it only flags claims. **On by default for non-fiction** (history, science, news, explainers) and **off for fiction**. `kit generate` sets `kit.yaml: fact_check: web \| flag \| off` from the niche and format, and the user can override it. |
 | `hook` (optional) | llm | check | Writes 3 alternative hooks and cliffhangers, then a blind score picks the best. Never blocks. |
 
 **Cost:** each episode needs about 2–4 extra `check`-model calls, which is a few cents and fits in `budget.daily_usd`.
@@ -118,8 +118,8 @@ Look, niche, audience and format are already asked. The kit is generated right a
 3. Prompt variables, the shot fields, and the gates in all three templates. The demo channel still renders unchanged.
 4. Phase 2 renderer, in its own PR, if the spike is approved.
 
-## 8. Open questions for the owner
+## 8. Owner decisions (2026-12-01)
 
-- **Recap line in series:** the default is `none` (resume the action directly). Keep that?
-- **Spike look:** is flat cartoon right for the free tier, or should it aim for something else (paper cut-out, geometric)?
-- **Fact gate:** use the web-capable agent role by default when it is configured?
+- **Series recap line:** on by default. Each episode after the first has one short recap line.
+- **Flat cartoon:** the default free-tier look. A premium look comes later, through more styles or image generation with the user's own key (phase 3).
+- **Fact gate:** web check on by default for non-fiction (history, science, news, explainers), off for fiction. Set at `kit generate` from the niche and format; the user can override it.
