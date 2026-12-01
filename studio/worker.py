@@ -66,13 +66,28 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
                  version = artifacts.version + 1, created_at = clock_timestamp()""",
             (story_id, kind, prefix, Jsonb(list(files)), Jsonb(meta), version))
 
+    def spawn_episodes(outline: dict[str, Any]) -> list[int]:
+        """Episode 1 becomes the series root; queue a story for each later episode (idempotent)."""
+        root = conn.execute("update stories set series_id = id, episode = 1 where id = %s returning *",
+                            (story_id,)).fetchone()
+        have = {r["episode"] for r in conn.execute("select episode from stories where series_id = %s",
+                                                   (story_id,))}
+        made = []
+        for n, ep in enumerate(outline.get("episodes", [])[1:], start=2):
+            if n in have:
+                continue
+            title = f"{outline.get('series_title') or root['topic']}, episode {n}: {ep.get('title', '')}"
+            made.append(pipeline.add_story(conn, root["channel"], title[:300], series_id=story_id,
+                                           episode=n, meta={"outline": outline}))
+        return made
+
     def add_cost(result: LLMResult) -> None:
         conn.execute("insert into costs (job_id, story_id, provider, model, input_tokens,"
                      " output_tokens, usd) values (%s, %s, %s, %s, %s, %s, %s)",
                      (job_id, story_id, settings.get("llm", {}).get("provider", "llm"),
                       result.model, result.input_tokens, result.output_tokens, result.usd))
 
-    return load_artifact, save_artifact, add_cost
+    return load_artifact, save_artifact, add_cost, spawn_episodes
 
 
 def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[str, Any],
@@ -90,14 +105,14 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
                 raise Defer(pipeline.tomorrow(), why)
         with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp:
             workdir = Path(tmp)
-            load, save, cost = _artifact_io(conn, story["id"], job["id"], providers["storage"],
+            load, save, cost, spawn = _artifact_io(conn, story["id"], job["id"], providers["storage"],
                                             workdir, settings)
             ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
                                llm=providers.get("llm"), tts=providers.get("tts"),
                                storage=providers["storage"], render=providers.get("render"),
                                publisher=providers.get("publisher"), stage=entry,
                                load_artifact=load, save_artifact=save, add_cost=cost,
-                               notify=notify, conn=conn)
+                               notify=notify, conn=conn, spawn_episodes=spawn)
             handler(ctx)
     except Defer as d:
         queue.defer(conn, job["id"], d.until, d.reason)
@@ -120,6 +135,10 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
     log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
     try:
         pipeline.advance(conn, job["story_id"], channels, settings, notify=notify)
+        for row in conn.execute(   # episodes an outline just queued start right away
+                "select s.id from stories s where s.series_id = %s and s.id <> s.series_id and s.status = 'active'"
+                " and not exists (select 1 from jobs j where j.story_id = s.id)", (job["story_id"],)).fetchall():
+            pipeline.advance(conn, row["id"], channels, settings, notify=notify)
     except Exception:  # the orchestrator retries advancing on its next tick
         log.exception("advance after job %s failed", job["id"])
     return True

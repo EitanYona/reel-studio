@@ -2,6 +2,7 @@
 
 database_url: ${DATABASE_URL}
 channels_dir: channels
+templates_dir: templates   # `studio channel new <slug> --from <template>` copies from here
 
 storage:
   provider: ${STORAGE_PROVIDER:-local}   # local | s3 (needed when workers run on several machines)

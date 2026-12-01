@@ -1,0 +1,47 @@
+# Template: short vertical facts channel (9:16, under a minute).
+# Create a channel from it with:  ./studio.sh channel new <slug> --from facts
+# Then change the name, voice, colours, slots and topics. A channel is config, not code.
+name: Quick Facts
+language: en
+enabled: false               # a new channel starts off; switch it on with `studio channel on <slug>`
+
+topics_file: topics.txt      # one topic per line; the orchestrator starts the next unused one
+stories_in_flight: 1         # how many stories this channel works on at once
+
+voice:
+  name: af_heart             # Kokoro voice id, e.g. af_heart, am_michael
+  speed: 1.1
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  max_seconds: 45
+  palette: ["#111827", "#1F2937", "#065F46", "#1E40AF", "#7C2D12"]
+  accent: "#34D399"
+  text: "#FFFFFF"
+
+budget:
+  daily_usd: 2               # this channel's LLM spend per day; the install-wide cap is limits.daily_budget_usd
+
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). Without a publisher the video
+# just stays in storage. A finished video takes the next free slot within days_ahead days.
+publish:
+  timezone: UTC
+  slots: ["12:00", "18:00"]  # local times; quote them
+  days_ahead: 7
+  platforms:
+    - {platform: youtube}
+    - {platform: tiktok}
+    - {platform: instagram}
+
+review:
+  max_rounds: 2              # review fails -> script is rewritten with the notes, at most this many times
+
+# Stages run in order. A stage is done when its artifact exists and is newer than the previous stage's.
+pipeline:
+  - {stage: script,  role: llm, prompt: prompts/writer.md,   model: write, lines: [4, 7]}
+  - {stage: review,  role: llm, prompt: prompts/reviewer.md, model: check, on_fail: script}
+  - {stage: voice,   role: tts}
+  - {stage: render,  role: render}
+  - {stage: publish, role: publish}

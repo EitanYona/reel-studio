@@ -105,21 +105,30 @@ Optional messages on Telegram, email or both when a video is produced (with the 
 
 ## Make your own channel
 
-A channel is config, not code.
+A channel is config, not code. Start from a template:
+
+| Template | Makes |
+|---|---|
+| `facts` | 9:16 short facts, like the demo |
+| `serial` | 9:16 multi-episode mini-series: the first story plans the series, one story per episode, episodes are posted in order |
+| `longform` | 16:9 explainer of 3-4 minutes for YouTube |
 
 ```sh
-cp -r channels/demo channels/space-facts
-# edit channels/space-facts/channel.yaml: name, voice, palette, max_seconds
-# edit the prompts in channels/space-facts/prompts/
-# put one topic per line in channels/space-facts/topics.txt
+./studio.sh channel templates
+./studio.sh channel new space-facts --from facts
+# edit channels/space-facts/channel.yaml (name, voice, look, publish slots, budget),
+# its prompts/ and topics.txt (one topic per line)
 docker compose restart
-docker compose run --rm orchestrator channel list
-docker compose run --rm orchestrator channel on space-facts
+./studio.sh channel on space-facts
 ```
+
+`./studio.sh` runs any `studio` command in the image (`./studio.sh status`); for `channel new` it can write to `./channels`, which the stack mounts read-only. Each channel's `pipeline:` lists its stages with their worker role, prompt, model and gates ([docs/configuration.md](docs/configuration.md#pipeline-entries)).
 
 The orchestrator picks the next unused topic whenever the channel has fewer than `stories_in_flight` active stories.
 
 ## Scaling
+
+Workers on several machines: [docs/multi-machine.md](docs/multi-machine.md).
 
 - **More render workers** (rendering is the slow, CPU-heavy step; each worker is limited to 2 CPUs and 2 GB in `compose.yaml`):
   ```sh
@@ -140,6 +149,7 @@ The orchestrator picks the next unused topic whenever the channel has fewer than
 | `studio doctor` | Check config, database, providers (storage, LLM, TTS, publish, notify), ffmpeg and font |
 | `studio status` | Stories, stages, open and failed jobs, next posts, today's cost |
 | `studio channel list \| on \| off <slug>` | List channels, turn one on or off |
+| `studio channel templates` / `channel new <slug> --from <template>` | List templates, create a channel from one (starts off) |
 | `studio story add <channel> "<topic>"` | Queue a topic now |
 | `studio orchestrator [--once]` | Reconcile loop: start stories, reclaim stale jobs, guard the budgets |
 | `studio worker --role llm\|tts\|render\|publish [--once]` | Process jobs of one role |
@@ -149,7 +159,6 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 
 ## Roadmap
 
-- **M3: multi-channel templates.** Reusable looks and pipelines across channels, and the pipeline fully as config.
 - **M4: release hardening.** CI, an OpenAI-compatible TTS provider, hardening, fuller docs.
 
 There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d --build`). The image bundles the Claude Code CLI, whose terms need checking before an image is published.

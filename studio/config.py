@@ -9,6 +9,8 @@ from typing import Any
 import yaml
 
 ROLES = ("llm", "tts", "render", "publish")
+HANDLERS = ("outline", "script", "review", "voice", "render", "publish")
+LLM_HANDLERS = ("outline", "script", "review")
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -40,6 +42,10 @@ def load_settings(path: str | Path = "studio.yaml") -> dict[str, Any]:
     if not channels_dir.is_absolute():
         channels_dir = path.resolve().parent / channels_dir
     data["channels_dir"] = str(channels_dir)
+    templates_dir = Path(data.get("templates_dir") or "templates")
+    if not templates_dir.is_absolute():
+        templates_dir = path.resolve().parent / templates_dir
+    data["templates_dir"] = str(templates_dir)
     data.setdefault("workers", {})
     data.setdefault("orchestrator", {})
     data.setdefault("limits", {})
@@ -83,11 +89,28 @@ def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise ValueError(f"{where}: pipeline must be a non-empty list")
         seen: list[str] = []
         for i, entry in enumerate(ch["pipeline"]):
-            _require(entry, ["stage", "role"], f"{where}: pipeline[{i}]")
+            at = f"{where}: pipeline[{i}]"
+            _require(entry, ["stage", "role"], at)
             if entry["role"] not in ROLES:
-                raise ValueError(f"{where}: pipeline[{i}] role must be one of {', '.join(ROLES)}")
+                raise ValueError(f"{at} role must be one of {', '.join(ROLES)}")
+            handler = entry.get("handler") or entry["stage"]
+            if handler not in HANDLERS:
+                raise ValueError(f"{at}: unknown handler {handler!r} (stage name or `handler:`);"
+                                 f" valid: {', '.join(HANDLERS)}")
+            if handler in LLM_HANDLERS:
+                if not entry.get("prompt"):
+                    raise ValueError(f"{at}: {handler} stages need a prompt file")
+                if not (file.parent / entry["prompt"]).is_file():
+                    raise ValueError(f"{at}: prompt file {entry['prompt']} not found in {file.parent}")
             if "on_fail" in entry and entry["on_fail"] not in seen:
-                raise ValueError(f"{where}: pipeline[{i}] on_fail must name an earlier stage")
+                raise ValueError(f"{at} on_fail must name an earlier stage")
+            if entry.get("lines") is not None:
+                lines = entry["lines"]
+                if not (isinstance(lines, list) and len(lines) == 2 and all(isinstance(n, int) for n in lines)
+                        and 1 <= lines[0] <= lines[1]):
+                    raise ValueError(f"{at}: lines must be [min, max]")
+            if entry["stage"] in seen:
+                raise ValueError(f"{at}: stage {entry['stage']!r} appears twice")
             seen.append(entry["stage"])
         ch.setdefault("enabled", False)
         ch.setdefault("stories_in_flight", 1)
@@ -101,3 +124,27 @@ def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         ch["dir"] = file.parent
         channels[ch["slug"]] = ch
     return channels
+
+
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+def new_channel(settings: dict[str, Any], slug: str, template: str, dest_root: str | Path | None = None) -> Path:
+    """Copy templates/<template> to channels/<slug>. The new channel starts off."""
+    import shutil
+    if not SLUG.match(slug):
+        raise ValueError(f"bad channel slug {slug!r}: lowercase letters, digits and '-', at most 40")
+    src = Path(settings["templates_dir"]) / template
+    if not (src / "channel.yaml").is_file():
+        have = sorted(p.parent.name for p in Path(settings["templates_dir"]).glob("*/channel.yaml"))
+        raise ValueError(f"no template {template!r}; available: {', '.join(have) or 'none'}")
+    dest = Path(dest_root or settings["channels_dir"]) / slug
+    if dest.exists():
+        raise ValueError(f"{dest} already exists")
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("README.md"))
+    load_channels({**settings, "channels_dir": str(dest.parent)})     # validate the copy
+    return dest
+
+
+def list_templates(settings: dict[str, Any]) -> list[str]:
+    return sorted(p.parent.name for p in Path(settings["templates_dir"]).glob("*/channel.yaml"))
