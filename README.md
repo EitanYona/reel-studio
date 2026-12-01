@@ -29,10 +29,10 @@ Needs Docker with Compose v2.
 
 ```sh
 git clone <this repo> reel-studio && cd reel-studio
-cp .env.example .env
-# edit .env: pick the LLM (API key or your Claude subscription, see below), and change POSTGRES_PASSWORD (same value inside DATABASE_URL)
-docker compose up -d --build
+./setup.sh
 ```
+
+`setup.sh` asks two things (bundled or your own Postgres, and which Claude you use), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key. Run it again any time to change your choices.
 
 The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt.
 
@@ -65,18 +65,11 @@ docker compose cp orchestrator:/data/stories ./out
 
 ## Run without any key
 
-For a dry run with no accounts, set the LLM provider to `fake` in `.env`. You still get a real voice from the bundled Kokoro server, and a real video:
-
 ```sh
-# .env
-LLM_PROVIDER=fake     # canned script and review, no API calls
-TTS_PROVIDER=kokoro   # or fake: silent audio with even word timings
+./setup.sh --llm fake --yes
 ```
 
-```sh
-docker compose up -d --build --force-recreate
-docker compose run --rm orchestrator status    # the demo channel starts its first topic by itself
-```
+Canned scripts, but a real voice from the bundled Kokoro server and a real video. Run `./setup.sh` again later to add your Claude token.
 
 `run-once` pushes one story through every stage in a single process, which is also the fastest way to check the renderer.
 
