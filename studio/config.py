@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+ROLES = ("llm", "tts", "render", "publish")
+
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
@@ -44,6 +46,30 @@ def load_settings(path: str | Path = "studio.yaml") -> dict[str, Any]:
     return data
 
 
+def _publish_block(pub: Any, where: str) -> dict[str, Any]:
+    """Normalise channel.yaml `publish:`. Slot times become 'HH:MM' (YAML reads 10:30 as 630)."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from studio.slots import parse_time
+    pub = dict(pub or {})
+    pub.setdefault("timezone", "UTC")
+    try:
+        ZoneInfo(str(pub["timezone"]))
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"{where}: publish.timezone {pub['timezone']!r} is not a known time zone") from None
+    try:
+        pub["slots"] = [parse_time(t).strftime("%H:%M") for t in (pub.get("slots") or ["10:30", "14:00", "17:00"])]
+    except ValueError as e:
+        raise ValueError(f"{where}: publish.slots: {e}") from None
+    pub["days_ahead"] = int(pub.get("days_ahead", 7))
+    pub["lead_minutes"] = float(pub.get("lead_minutes", 15))
+    platforms = pub.get("platforms") or []
+    if not isinstance(platforms, list) or any(not isinstance(p, dict) or not p.get("platform") for p in platforms):
+        raise ValueError(f"{where}: publish.platforms must be a list of {{platform: ..., account?, settings?}}")
+    pub["platforms"] = platforms
+    return pub
+
+
 def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     root = Path(settings["channels_dir"])
     channels: dict[str, dict[str, Any]] = {}
@@ -58,14 +84,19 @@ def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         seen: list[str] = []
         for i, entry in enumerate(ch["pipeline"]):
             _require(entry, ["stage", "role"], f"{where}: pipeline[{i}]")
-            if entry["role"] not in ("llm", "tts", "render"):
-                raise ValueError(f"{where}: pipeline[{i}] role must be llm, tts or render")
+            if entry["role"] not in ROLES:
+                raise ValueError(f"{where}: pipeline[{i}] role must be one of {', '.join(ROLES)}")
             if "on_fail" in entry and entry["on_fail"] not in seen:
                 raise ValueError(f"{where}: pipeline[{i}] on_fail must name an earlier stage")
             seen.append(entry["stage"])
         ch.setdefault("enabled", False)
         ch.setdefault("stories_in_flight", 1)
         ch.setdefault("review", {}).setdefault("max_rounds", 2)
+        ch["publish"] = _publish_block(ch.get("publish"), where)
+        budget = ch.get("budget") or {}
+        if budget.get("daily_usd") not in (None, ""):
+            budget["daily_usd"] = float(budget["daily_usd"])
+        ch["budget"] = budget
         ch["slug"] = file.parent.name
         ch["dir"] = file.parent
         channels[ch["slug"]] = ch
