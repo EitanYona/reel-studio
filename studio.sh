@@ -10,8 +10,8 @@
 #   plain        docker run, repo mounted at /repo, as your user: works before .env exists
 #   stack-write  docker compose run --no-deps as your user, channels/ and previews/ writable
 #   stack        docker compose run --rm orchestrator (the stack's environment and database)
-# up, down and detect run here on the host. STUDIO_IMAGE overrides the image tag for `plain`
-# (compose.yaml itself always uses reel-studio:local).
+# up, down and detect run here on the host. STUDIO_IMAGE overrides the image tag (plain and compose;
+# compose.yaml reads it too). Default reel-studio:local.
 set -euo pipefail
 cd "$(dirname "$0")"
 
