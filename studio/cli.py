@@ -1,250 +1,177 @@
-"""`studio` command line."""
+"""`studio` command line. Run it on the host through ./studio.sh (docs/cli.md).
+
+Every command takes --json: stdout then gets exactly one JSON object ({"ok": true, ...} or
+{"ok": false, "error": ..., "hint": ...}); logs go to stderr. Commands are split over
+cli_setup (init, auth, host verbs), cli_channels (channel, looks, topics, preview, export),
+cli_ops (status, doctor, publish) and cli_help.
+"""
 from __future__ import annotations
 
-import argparse
 import logging
 import os
 import sys
-import tempfile
-from pathlib import Path
 
-from studio import config, db, pipeline
+from studio import cli_channels, cli_help, cli_ops, cli_setup, config
+from studio.cli_common import CliError, Out, Parser
+
+log = logging.getLogger("studio.cli")
 
 
 def _settings(args):
     return config.load_settings(args.config)
 
 
-def _conn(args):
-    return db.connect(_settings(args))
+def _format(channel, fmt):
+    """The format a story of this channel gets: --format, else the channel's first (None without formats:)."""
+    formats = channel.get("formats") or {}
+    if fmt and fmt not in formats:
+        raise CliError(f"channel {channel['slug']} has no {fmt} format",
+                       f"formats: {', '.join(formats) or 'none (drop --format)'}")
+    return fmt or (next(iter(formats)) if formats else None)
 
 
-def cmd_migrate(args) -> int:
-    conn = _conn(args)
-    applied = db.migrate(conn)
-    print("applied: " + ", ".join(applied) if applied else "up to date")
+def cmd_migrate(args, out: Out) -> int:
+    from studio import db
+    applied = db.migrate(db.connect(_settings(args)))
+    out.set(applied=applied)
+    out.say("applied: " + ", ".join(applied) if applied else "up to date")
     return 0
 
 
-def cmd_doctor(args) -> int:
-    failed = False
-
-    def check(name, fn):
-        nonlocal failed
-        try:
-            detail = fn()
-            print(f"OK    {name}" + (f": {detail}" if detail else ""))
-            return True
-        except Exception as exc:  # noqa: BLE001
-            failed = True
-            print(f"FAIL  {name}: {exc}")
-            return False
-
-    settings = {}
-
-    def load():
-        settings.update(_settings(args))
-    if not check("settings", load):
-        return 1
-    check("database", lambda: db.connect(settings).execute("select version() as v").fetchone()["v"][:40])
-    check("channels", lambda: ", ".join(config.load_channels(settings)) or "none found")
-
-    mods = {}
-    if not check("providers import", lambda: mods.setdefault("p", __import__("studio.providers", fromlist=["x"])) and None):
-        return 1
-    providers = mods["p"]
-    makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts,
-              "publish": providers.make_publisher}
-    for name, make in makers.items():
-        def probe(make=make, name=name):
-            obj = make(settings)
-            if obj is None:
-                return "not configured (videos stay in storage; set PUBLISH_PROVIDER to post them)"
-            if name == "storage":
-                with tempfile.TemporaryDirectory() as tmp:
-                    src, back = Path(tmp) / "probe.txt", Path(tmp) / "back.txt"
-                    src.write_text("ok")
-                    obj.put("doctor/probe.txt", src)
-                    obj.get("doctor/probe.txt", back)
-                    if back.read_text() != "ok":
-                        raise RuntimeError("read back differs")
-            if hasattr(obj, "check"):
-                return obj.check() or None
-            return type(obj).__name__
-        check(name, probe)
-
-    def notifiers():
-        made = providers.make_notifiers(settings)
-        if not made:
-            return "not configured (set NOTIFY_PROVIDERS for Telegram or email messages)"
-        return "; ".join(n.check() if hasattr(n, "check") else type(n).__name__ for n in made)
-    check("notify", notifiers)
-
-    def ffmpeg():
-        import shutil
-        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-            raise RuntimeError("ffmpeg/ffprobe not on PATH")
-        return shutil.which("ffmpeg")
-    check("ffmpeg", ffmpeg)
-
-    def font():
-        from studio.render.fonts import find_font
-        return str(find_font())
-    check("font", font)
-    return 1 if failed else 0
-
-
-def cmd_health(args) -> int:
+def cmd_health(args, out: Out) -> int:
     """Docker healthcheck for long-running services: is this container's heartbeat fresh?"""
     from studio import health
     ok, detail = health.check()
-    print(("ok: " if ok else "unhealthy: ") + detail)
+    out.set(healthy=ok, detail=detail)
+    out.say(("ok: " if ok else "unhealthy: ") + detail)
+    if not ok:
+        out.set(error=f"unhealthy: {detail}")
     return 0 if ok else 1
 
 
-def cmd_status(args) -> int:
-    conn = _conn(args)
-    print("stories:")
-    for r in conn.execute("select id, channel, status, stage, topic, note from stories"
-                          " order by status = 'active' desc, id desc limit 30"):
-        note = f"  [{r['note']}]" if r["note"] and r["status"] != "active" else ""
-        print(f"  #{r['id']:<5} {r['channel']:<12} {r['status']:<7} {r['stage'] or '-':<8} {r['topic'][:50]}{note}")
-    print("open jobs:")
-    for r in conn.execute("select id, story_id, stage, role, status, attempts, run_after, locked_by from jobs"
-                          " where status in ('queued', 'running') order by id"):
-        where = f" on {r['locked_by']}" if r["locked_by"] else f" after {r['run_after']:%Y-%m-%d %H:%M}"
-        print(f"  job {r['id']} story {r['story_id']} {r['stage']}/{r['role']} {r['status']}"
-              f" try {r['attempts']}{where}")
-    print("failed jobs:")
-    for r in conn.execute("select id, story_id, stage, last_error from jobs where status = 'failed'"
-                          " order by id desc limit 10"):
-        last = (r["last_error"] or "").strip().splitlines()
-        print(f"  job {r['id']} story {r['story_id']} {r['stage']}: {last[-1] if last else ''}")
-    print("next posts:")
-    for r in conn.execute("select p.story_id, p.channel, p.slot_at, p.ref, s.topic from posts p"
-                          " join stories s on s.id = p.story_id where p.slot_at > now() - interval '1 day'"
-                          " order by p.slot_at limit 15"):
-        state = "scheduled" if r["ref"] else "reserved"
-        print(f"  {r['slot_at']:%Y-%m-%d %H:%M %Z} {r['channel']:<12} story {r['story_id']} {state}: {r['topic'][:40]}")
-    total = conn.execute("select coalesce(sum(usd), 0) as usd from costs").fetchone()["usd"]
-    print(f"cost today ${pipeline.cost_today(conn):.4f}, total ${float(total):.4f}")
-    return 0
-
-
-def cmd_channel(args) -> int:
-    from studio.orchestrator import sync_channels
-    settings = _settings(args)
-    if args.action == "templates":
-        for name in config.list_templates(settings):
-            print(f"  {name}")
-        return 0
-    if args.action == "new":
-        if not args.slug or not args.template:
-            print("usage: studio channel new <slug> --from <template>   (templates: studio channel templates)")
-            return 1
-        dest = config.new_channel(settings, args.slug, args.template, args.dir)
-        print(f"created {dest} from template {args.template} (off).\n"
-              f"Edit its channel.yaml, prompts and topics.txt, restart the stack, then: studio channel on {args.slug}")
-        return 0
-    channels = config.load_channels(settings)
-    conn = db.connect(settings)
-    sync_channels(conn, channels)
-    if args.action == "list":
-        for r in conn.execute("select slug, enabled from channels order by slug"):
-            where = "" if r["slug"] in channels else "  (not in config)"
-            print(f"  {r['slug']:<16} {'on' if r['enabled'] else 'off'}{where}")
-        return 0
-    if not args.slug or args.slug not in channels:
-        print(f"unknown channel: {args.slug}")
-        return 1
-    conn.execute("update channels set enabled = %s, updated_at = now() where slug = %s",
-                 (args.action == "on", args.slug))
-    print(f"{args.slug}: {args.action}")
-    return 0
-
-
-def cmd_story_add(args) -> int:
+def cmd_story_add(args, out: Out) -> int:
+    from studio import db, pipeline
     from studio.orchestrator import sync_channels
     settings = _settings(args)
     channels = config.load_channels(settings)
     if args.channel not in channels:
-        print(f"unknown channel: {args.channel}")
-        return 1
+        raise CliError(f"unknown channel: {args.channel}", "see ./studio.sh channel list")
     conn = db.connect(settings)
     sync_channels(conn, channels)
-    story_id = pipeline.add_story(conn, args.channel, args.topic)
+    fmt = _format(channels[args.channel], args.format)
+    story_id = pipeline.add_story(conn, args.channel, args.topic, format=fmt)
     stage = pipeline.advance(conn, story_id, channels, settings)
-    print(f"story {story_id}: next {stage}")
+    out.set(story_id=story_id, next=stage)
+    out.say(f"story {story_id}: next {stage}")
     return 0
 
 
-def cmd_orchestrator(args) -> int:
+def cmd_orchestrator(args, out: Out) -> int:
+    from studio import db
     from studio.orchestrator import run_orchestrator
     settings = _settings(args)
     run_orchestrator(db.connect(settings), settings, config.load_channels(settings), once=args.once)
     return 0
 
 
-def cmd_worker(args) -> int:
+def cmd_worker(args, out: Out) -> int:
     from studio.worker import run_worker
     os.environ["STUDIO_CONFIG"] = args.config
     ran = run_worker(args.role, once=args.once)
+    out.set(ran=bool(ran))
     if args.once and not ran:
-        print("no job")
+        out.say("no job")
     return 0
 
 
-def cmd_run_once(args) -> int:
+def cmd_run_once(args, out: Out) -> int:
+    from studio import db
     from studio.worker import drive_story
     settings = _settings(args)
     channels = config.load_channels(settings)
     if args.channel not in channels:
-        print(f"unknown channel: {args.channel}")
+        raise CliError(f"unknown channel: {args.channel}", "see ./studio.sh channel list")
+    fmt = _format(channels[args.channel], args.format)
+    story = drive_story(db.connect(settings), settings, channels, args.channel, args.topic, format=fmt)
+    out.set(story_id=story["id"], status=story["status"], note=story["note"])
+    out.say(f"story {story['id']}: {story['status']} ({story['note']})")
+    if story["status"] != "done":
+        out.set(error=f"story {story['id']} ended {story['status']}", hint="./studio.sh status")
         return 1
-    story = drive_story(db.connect(settings), settings, channels, args.channel, args.topic)
-    print(f"story {story['id']}: {story['status']} ({story['note']})")
-    return 0 if story["status"] == "done" else 1
+    return 0
+
+
+def _leaf(sub, name: str, fn, summary: str, description: str = ""):
+    p = sub.add_parser(name, help=summary, description=description or None)
+    p.add_argument("--json", action="store_true", help="print one JSON object on stdout")
+    p.set_defaults(fn=fn)
+    return p
+
+
+def build_parser() -> Parser:
+    p = Parser(prog="studio", description="Turn topics into narrated videos. Run commands as ./studio.sh <command>.")
+    p.add_argument("--config", default=None, help="settings file (default: $STUDIO_CONFIG or studio.yaml)")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
+    cli_setup.add_parsers(sub, _leaf)
+    cli_channels.add_parsers(sub, _leaf)
+    cli_ops.add_parsers(sub, _leaf)
+
+    _leaf(sub, "migrate", cmd_migrate, "Apply database migrations", "Run by the stack's migrate service.")
+    _leaf(sub, "health", cmd_health, "Container healthcheck (heartbeat fresh?)", "Used by compose.")
+    st = sub.add_parser("story", help="Stories")
+    st_sub = st.add_subparsers(dest="story_cmd", required=True, metavar="{add}")
+    add = _leaf(st_sub, "add", cmd_story_add, "Start a story on a topic now",
+                "Adds the story and queues its first stage for the workers.")
+    add.add_argument("channel", help="channel")
+    add.add_argument("topic", help="topic text")
+    add.add_argument("--format", choices=list(cli_channels.FORMATS), help="format (default: the channel's first)")
+    orc = _leaf(sub, "orchestrator", cmd_orchestrator, "Run the orchestrator loop (a stack service)",
+                "Reclaims lost jobs, keeps channels busy, guards the budget.")
+    orc.add_argument("--once", action="store_true", help="one tick, then exit")
+    wk = _leaf(sub, "worker", cmd_worker, "Run a worker for one role (a stack service)", "Claims and runs jobs.")
+    wk.add_argument("--role", required=True, choices=list(config.WORKER_ROLES), help="job role")
+    wk.add_argument("--once", action="store_true", help="at most one job, then exit")
+    ro = _leaf(sub, "run-once", cmd_run_once, "Run one story to the end in this process (it may post)",
+               "Dev helper; prints `story N: done (...)`. Use `preview` to make a video without posting.")
+    ro.add_argument("channel", help="channel")
+    ro.add_argument("topic", help="topic text")
+    ro.add_argument("--format", choices=list(cli_channels.FORMATS), help="format (default: the channel's first)")
+    cli_help.add_parsers(sub, _leaf)
+    return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
+    argv = list(sys.argv[1:] if argv is None else argv)
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), stream=sys.stderr,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    p = argparse.ArgumentParser(prog="studio")
-    p.add_argument("--config", default=os.environ.get("STUDIO_CONFIG", "studio.yaml"))
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
-    sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
-    sub.add_parser("status").set_defaults(fn=cmd_status)
-    sub.add_parser("health").set_defaults(fn=cmd_health)
-    ch = sub.add_parser("channel")
-    ch.add_argument("action", choices=["list", "on", "off", "new", "templates"])
-    ch.add_argument("slug", nargs="?")
-    ch.add_argument("--from", dest="template", help="template for `new` (see `channel templates`)")
-    ch.add_argument("--dir", help="channels folder for `new` (default: channels_dir from studio.yaml)")
-    ch.set_defaults(fn=cmd_channel)
-    st = sub.add_parser("story")
-    st_sub = st.add_subparsers(dest="story_cmd", required=True)
-    add = st_sub.add_parser("add")
-    add.add_argument("channel")
-    add.add_argument("topic")
-    add.set_defaults(fn=cmd_story_add)
-    orc = sub.add_parser("orchestrator")
-    orc.add_argument("--once", action="store_true")
-    orc.set_defaults(fn=cmd_orchestrator)
-    wk = sub.add_parser("worker")
-    wk.add_argument("--role", required=True, choices=list(config.WORKER_ROLES))
-    wk.add_argument("--once", action="store_true")
-    wk.set_defaults(fn=cmd_worker)
-    ro = sub.add_parser("run-once")
-    ro.add_argument("channel")
-    ro.add_argument("topic")
-    ro.set_defaults(fn=cmd_run_once)
-    args = p.parse_args(argv)
+    Parser.want_json = "--json" in argv
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    args.config = args.config or os.environ.get("STUDIO_CONFIG") or "studio.yaml"
+    args.root_parser = parser
+    out = Out(bool(getattr(args, "json", False)))
     try:
-        return args.fn(args)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        rc = args.fn(args, out) or 0
+    except CliError as exc:
+        out.emit(False, str(exc), exc.hint)
+        return exc.code
+    except (ValueError, FileNotFoundError) as exc:
+        out.emit(False, str(exc))
         return 1
+    except Exception as exc:  # noqa: BLE001 - one line (and JSON) instead of a traceback
+        if args.cmd in ("orchestrator", "worker"):
+            raise                           # long-running services: keep the traceback in the logs
+        log.debug("command failed", exc_info=True)
+        text = str(exc).strip()
+        hint = ("is the stack running? ./studio.sh up" if "connect" in text.lower()
+                else "LOG_LEVEL=DEBUG shows the traceback")
+        out.emit(False, f"{type(exc).__name__}: {text.splitlines()[0] if text else ''}", hint)
+        return 1
+    if rc:
+        out.emit(False, out.data.pop("error", "") or "failed", out.data.pop("hint", ""))
+    else:
+        out.emit(True)
+    return rc
 
 
 if __name__ == "__main__":
