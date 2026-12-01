@@ -25,7 +25,8 @@ def cmd_status(args, out: Out) -> int:
     settings = _settings(args)
     conn = db.connect(settings)
     stories = [dict(r) for r in conn.execute(
-        "select id, channel, status, stage, topic, note from stories"
+        "select id, channel, format, coalesce((meta->>'preview')::boolean, false) as preview,"
+        " status, stage, topic, note from stories"
         " order by status = 'active' desc, id desc limit 30")]
     jobs = [dict(r) for r in conn.execute(
         "select id, story_id, stage, role, status, attempts, run_after, locked_by from jobs"
@@ -231,7 +232,8 @@ def cmd_publish_connect(args, out: Out) -> int:
         "Open Postiz (http://localhost:4007 when bundled), create your account and connect your social accounts.",
         "Copy the API key from Settings > Developers > Public API.",
         "Save it: ./studio.sh auth postiz" + (f" --url {url}" if url and url != POSTIZ_BUNDLED_URL else " [--url URL]"),
-        "Check: ./studio.sh publish status, then set publish.platforms in each channel.yaml (docs/providers/postiz.md).",
+        "Check: ./studio.sh publish status. Each channel posts to the platforms it was created with;"
+        " change them with ./studio.sh channel create <slug> ... --platforms ... --update.",
     ]
     check: dict[str, Any] = {"url": url or None, "key_set": bool(key), "reachable": False, "connected": False}
     if url:

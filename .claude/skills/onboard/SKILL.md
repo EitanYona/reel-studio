@@ -26,7 +26,7 @@ switch the channel on and connect publishing.
 
 1. **Check the machine.** Run `./studio.sh detect --json`.
    - No Docker or not running: tell the user to install/start Docker Desktop, then stop.
-   - `env_exists` false: start `./studio.sh init --llm claude-code --json` in the background
+   - `env_file` false: start `./studio.sh init --llm claude-code --json` in the background
      (default: the Claude subscription). Use `--llm anthropic` only if the user says they have an
      API key, `--llm fake` only if they want a dry run with no Claude at all.
    - Stack already running and a channel exists: ask whether to add another channel or check
@@ -53,7 +53,7 @@ switch the channel on and connect publishing.
 5. **Wait for the stack.** When `init` finishes (or run `./studio.sh up --json`), run
    `./studio.sh doctor --json`. Follow each failed check's `fix`. Don't continue until it passes.
 6. **Preview.** Run `./studio.sh preview <slug> --json` in the background (a few minutes; for long
-   videos only the first minute is made). Give the user the `path` of the video to open. Ask if
+   videos only the first minute is made). Give the user the `file` (the video) to open. Ask if
    they like it. If not, ask what to change in one question, apply it with
    `./studio.sh channel create <slug> ... --update --json` and preview again.
 7. **Go live** (only after a yes, or right away if they chose "post right away" in 3.5):
