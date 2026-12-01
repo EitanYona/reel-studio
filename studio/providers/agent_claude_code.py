@@ -23,6 +23,7 @@ class ClaudeCodeAgent:
     def __init__(self, conf: dict[str, Any] | None = None, binary: str | None = None):
         conf = conf or {}
         self.binary = binary or conf.get("claude_binary") or "claude"
+        self.plugin_dirs = [str(p) for p in conf.get("plugin_dirs") or []]   # claude --plugin-dir, each
 
     def check(self) -> str:
         from studio.providers.llm_claude_code import ClaudeCodeLLM
@@ -36,6 +37,8 @@ class ClaudeCodeAgent:
                 "--strict-mcp-config"]
         if effort:
             args += ["--effort", effort]
+        for d in self.plugin_dirs:
+            args += ["--plugin-dir", d]
         if system:
             args += ["--append-system-prompt", system]
         if resume:

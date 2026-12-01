@@ -33,7 +33,7 @@ from studio.stages import fill
 
 log = logging.getLogger("studio.serial_run")
 
-TOOLS = {"files": ["Read", "Write", "Edit", "Glob", "Grep", "Bash"],
+TOOLS = {"files": ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill"],
          "read": ["Read", "Glob", "Grep"],
          "web": ["WebSearch", "WebFetch"],
          "none": []}
