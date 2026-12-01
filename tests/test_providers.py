@@ -1,0 +1,138 @@
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from studio.contracts import ProviderError
+from studio.providers import make_llm, make_storage, make_tts
+from studio.providers.llm_anthropic import AnthropicLLM, strict_schema
+from studio.providers.llm_fake import FakeLLM
+from studio.providers.storage_local import LocalStorage
+from studio.providers.tts_fake import FakeTTS
+from studio.providers.tts_kokoro import even_timings, normalize_timestamps
+
+SCRIPT_SCHEMA = {"type": "object", "properties": {
+    "title": {"type": "string"}, "hook": {"type": "string"},
+    "lines": {"type": "array", "items": {"type": "object", "properties": {
+        "say": {"type": "string"}, "screen": {"type": "string"}}}},
+    "caption": {"type": "string"}, "hashtags": {"type": "array", "items": {"type": "string"}}}}
+REVIEW_SCHEMA = {"type": "object", "properties": {
+    "passed": {"type": "boolean"}, "notes": {"type": "array", "items": {"type": "string"}}}}
+
+
+def test_factories_reject_unknown():
+    with pytest.raises(ValueError, match="anthropic, fake"):
+        make_llm({"llm": {"provider": "nope"}})
+    assert isinstance(make_llm({"llm": {"provider": "fake"}}), FakeLLM)
+    assert isinstance(make_tts({"tts": {"provider": "fake"}}), FakeTTS)
+
+
+def test_fake_llm_script_and_review():
+    llm = FakeLLM()
+    r = llm.complete_json(system="", prompt="Topic: why cats purr", schema=SCRIPT_SCHEMA, model="m", effort="high")
+    d = r.data
+    assert len(d["lines"]) == 5 and "why cats purr" in d["hook"] and d["hook"] == d["lines"][0]["say"]
+    assert r.usd == 0 and r.input_tokens == 0
+    r = llm.complete_json(system="", prompt="x", schema=REVIEW_SCHEMA, model="m", effort="low")
+    assert r.data == {"passed": True, "notes": []}
+
+
+def test_strict_schema_recursive():
+    s = strict_schema(SCRIPT_SCHEMA)
+    assert s["additionalProperties"] is False and set(s["required"]) == set(SCRIPT_SCHEMA["properties"])
+    line = s["properties"]["lines"]["items"]
+    assert line["additionalProperties"] is False and line["required"] == ["say", "screen"]
+    assert "required" not in SCRIPT_SCHEMA  # original untouched
+
+
+def _msg(stop_reason, text='{"passed": true, "notes": []}', **kw):
+    return SimpleNamespace(stop_reason=stop_reason, model="claude-sonnet-5-5",
+                           content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=text)],
+                           usage=SimpleNamespace(input_tokens=1000, output_tokens=500), **kw)
+
+
+def _llm(msg):
+    calls = []
+    def create(**kw):
+        calls.append(kw)
+        return msg
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
+    llm = AnthropicLLM({"prices_usd_per_mtok": {"claude-sonnet-5-5": {"input": 2.0, "output": 10.0}}}, client=client)
+    return llm, calls
+
+
+def test_anthropic_text_response():
+    llm, calls = _llm(_msg("end_turn"))
+    r = llm.complete_json(system="s", prompt="p", schema=REVIEW_SCHEMA, model="claude-sonnet-5-5", effort="medium")
+    assert r.data == {"passed": True, "notes": []}
+    assert r.usd == pytest.approx(0.002 + 0.005)
+    kw = calls[0]
+    assert kw["output_config"]["effort"] == "medium" and "thinking" not in kw and "temperature" not in kw
+    assert kw["fallbacks"] == "default"
+
+
+def test_anthropic_refusal_and_max_tokens():
+    llm, _ = _llm(_msg("refusal", stop_details=SimpleNamespace(category="cyber")))
+    with pytest.raises(ProviderError) as e:
+        llm.complete_json(system="s", prompt="p", schema=REVIEW_SCHEMA, model="m", effort="low")
+    assert e.value.retryable is False and "cyber" in str(e.value)
+    llm, _ = _llm(_msg("max_tokens", text='{"passed": tr'))
+    with pytest.raises(ProviderError, match="max_tokens"):
+        llm.complete_json(system="s", prompt="p", schema=REVIEW_SCHEMA, model="m", effort="low")
+
+
+def test_anthropic_check_does_not_leak(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    with pytest.raises(ProviderError):
+        AnthropicLLM({}).check()
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "placeholder-value")
+    assert "placeholder-value" not in AnthropicLLM({}).check()
+
+
+def test_kokoro_timestamps_shapes():
+    a = normalize_timestamps([{"word": "Hello", "start_time": 0.1, "end_time": 0.4},
+                              {"word": " ", "start_time": 0.4, "end_time": 0.4},
+                              {"word": "world", "start_time": 0.4, "end_time": 0.8}])
+    assert a == [{"word": "Hello", "start": 0.1, "end": 0.4}, {"word": "world", "start": 0.4, "end": 0.8}]
+    b = normalize_timestamps({"words": [{"text": "Hi", "start": 0, "end": 0.2}]})
+    assert b == [{"word": "Hi", "start": 0.0, "end": 0.2}]
+    with pytest.raises(ProviderError):
+        normalize_timestamps([{"word": "x", "t": 1}])
+    ev = even_timings("a bbb", 2.0)
+    assert ev[0]["end"] == 0.5 and ev[-1]["end"] == 2.0
+
+
+def test_fake_tts(tmp_path):
+    out = tmp_path / "a" / "voice.mp3"
+    words = FakeTTS().synthesize(text="one two three four five", voice="v", speed=1.0, out_path=out)
+    assert out.stat().st_size > 0 and len(words) == 5
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                "-of", "default=nw=1:nk=1", str(out)], capture_output=True, text=True).stdout)
+    assert words[0]["start"] == 0 and abs(words[-1]["end"] - dur) < 0.15
+
+
+def test_local_storage(tmp_path):
+    st = make_storage({"storage": {"provider": "local", "path": str(tmp_path / "root")}})
+    src = tmp_path / "f.txt"
+    src.write_text("hi")
+    st.put("stories/1/script.json", src)
+    assert st.exists("stories/1/script.json") and not st.exists("stories/2/x")
+    st.get("stories/1/script.json", tmp_path / "out" / "g.txt")
+    assert (tmp_path / "out" / "g.txt").read_text() == "hi"
+    assert "local storage" in st.check()
+    for bad in ("/etc/passwd", "../x", "a/../../x", ""):
+        with pytest.raises(ValueError):
+            st.put(bad, src)
+    assert isinstance(st, LocalStorage)
+
+
+def test_kokoro_glues_punctuation_to_previous_word():
+    from studio.providers.tts_kokoro import normalize_timestamps
+    raw = [{"word": "Hello", "start_time": 0.0, "end_time": 0.4},
+           {"word": ",", "start_time": 0.4, "end_time": 0.5},
+           {"word": "world", "start_time": 0.5, "end_time": 0.9},
+           {"word": ".", "start_time": 0.9, "end_time": 1.0}]
+    words = normalize_timestamps(raw)
+    assert [w["word"] for w in words] == ["Hello,", "world."]
+    assert words[-1]["end"] == 1.0

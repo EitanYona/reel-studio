@@ -1,0 +1,164 @@
+"""Workers: claim a job, run its stage, save artifacts, advance the story."""
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import tempfile
+import traceback
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from studio import db, pipeline, queue
+from studio.contracts import LLMResult, ProviderError, StageContext
+from studio.stages import HANDLERS
+
+log = logging.getLogger("studio.worker")
+
+
+def _lazy_render(**kwargs):
+    from studio.render.reel import render_reel
+    return render_reel(**kwargs)
+
+
+def build_providers(settings: dict[str, Any], role: str) -> dict[str, Any]:
+    """Only what the role needs, so a tts worker never needs an LLM key."""
+    from studio.providers import make_llm, make_storage, make_tts
+    return {"storage": make_storage(settings),
+            "llm": make_llm(settings) if role == "llm" else None,
+            "tts": make_tts(settings) if role == "tts" else None,
+            "render": _lazy_render}
+
+
+def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, workdir: Path,
+                 settings: dict[str, Any]):
+    def load_artifact(kind: str):
+        row = conn.execute("select * from artifacts where story_id = %s and kind = %s",
+                           (story_id, kind)).fetchone()
+        if row is None:
+            return None
+        local = workdir / "in" / kind
+        local.mkdir(parents=True, exist_ok=True)
+        files = {}
+        for name in row["files"]:
+            storage.get(row["key_prefix"] + name, local / name)
+            files[name] = local / name
+        return row["meta"], files
+
+    def save_artifact(kind: str, files: dict[str, Path], meta: dict[str, Any]) -> None:
+        row = conn.execute("select version from artifacts where story_id = %s and kind = %s",
+                           (story_id, kind)).fetchone()
+        version = (row["version"] + 1) if row else 1
+        prefix = f"stories/{story_id}/{kind}/{version}/"
+        for name, path in files.items():       # upload first, then point the row at it
+            storage.put(prefix + name, Path(path))
+        conn.execute(
+            """insert into artifacts (story_id, kind, key_prefix, files, meta, version, created_at)
+               values (%s, %s, %s, %s, %s, %s, clock_timestamp())
+               on conflict (story_id, kind) do update set
+                 key_prefix = excluded.key_prefix, files = excluded.files, meta = excluded.meta,
+                 version = artifacts.version + 1, created_at = clock_timestamp()""",
+            (story_id, kind, prefix, Jsonb(list(files)), Jsonb(meta), version))
+
+    def add_cost(result: LLMResult) -> None:
+        conn.execute("insert into costs (job_id, story_id, provider, model, input_tokens,"
+                     " output_tokens, usd) values (%s, %s, %s, %s, %s, %s, %s)",
+                     (job_id, story_id, settings.get("llm", {}).get("provider", "llm"),
+                      result.model, result.input_tokens, result.output_tokens, result.usd))
+
+    return load_artifact, save_artifact, add_cost
+
+
+def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[str, Any],
+                channels: dict[str, dict[str, Any]], providers: dict[str, Any]) -> bool:
+    """Run one claimed job. Returns True when the stage succeeded."""
+    story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
+    try:
+        channel = channels[story["channel"]]
+        handler = HANDLERS[job["stage"]]
+        with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp:
+            workdir = Path(tmp)
+            load, save, cost = _artifact_io(conn, story["id"], job["id"], providers["storage"],
+                                            workdir, settings)
+            ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
+                               llm=providers.get("llm"), tts=providers.get("tts"),
+                               storage=providers["storage"], render=providers.get("render"),
+                               load_artifact=load, save_artifact=save, add_cost=cost)
+            handler(ctx)
+    except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
+        retryable = exc.retryable if isinstance(exc, ProviderError) else True
+        status = queue.fail(conn, job["id"], traceback.format_exc(), retryable)
+        log.warning("job %s (%s story %s) failed, now %s: %s",
+                    job["id"], job["stage"], job["story_id"], status, exc)
+        if status == "failed":
+            conn.execute("update stories set status = 'failed', note = %s, updated_at = now()"
+                         " where id = %s", (f"{job['stage']}: {exc}"[:500], job["story_id"]))
+        return False
+    queue.complete(conn, job["id"])
+    log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
+    try:
+        pipeline.advance(conn, job["story_id"], channels, settings)
+    except Exception:  # the orchestrator retries advancing on its next tick
+        log.exception("advance after job %s failed", job["id"])
+    return True
+
+
+def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None = None,
+               channels: dict[str, dict[str, Any]] | None = None,
+               conn: psycopg.Connection | None = None, providers: dict[str, Any] | None = None,
+               worker_id: str | None = None) -> bool:
+    """Process jobs for a role. once=True handles at most one job; returns whether it ran one."""
+    from studio.config import load_channels, load_settings
+    settings = settings or load_settings(os.environ.get("STUDIO_CONFIG", "studio.yaml"))
+    channels = channels if channels is not None else load_channels(settings)
+    conn = conn or db.connect(settings)
+    providers = providers or build_providers(settings, role)
+    worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{role}"
+    if once:
+        job = queue.claim(conn, role, worker_id)
+        if job is None:
+            return False
+        process_job(conn, job, settings, channels, providers)
+        return True
+
+    listener = db.connect(settings)
+    queue.listen(listener, role)
+    poll = float(settings.get("workers", {}).get("poll_seconds", 5))
+    log.info("worker %s waiting for %s jobs", worker_id, role)
+    while True:
+        job = queue.claim(conn, role, worker_id)
+        if job:
+            process_job(conn, job, settings, channels, providers)
+        else:
+            queue.wait(listener, role, poll)
+
+
+def drive_story(conn: psycopg.Connection, settings: dict[str, Any],
+                channels: dict[str, dict[str, Any]], channel: str, topic: str,
+                providers: dict[str, Any] | None = None, max_steps: int = 40) -> dict[str, Any]:
+    """Dev helper: create a story and run it to done/parked in this process."""
+    from studio.orchestrator import sync_channels
+    sync_channels(conn, channels)
+    story_id = pipeline.add_story(conn, channel, topic)
+    pipeline.advance(conn, story_id, channels, settings)
+    built: dict[str, dict[str, Any]] = {}
+    for _ in range(max_steps):
+        story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()
+        if story["status"] != "active":
+            return story
+        job = conn.execute("select * from jobs where story_id = %s and status = 'queued'"
+                           " and run_after <= now() order by id limit 1", (story_id,)).fetchone()
+        if job is None:
+            break
+        role = job["role"]
+        if providers is None and role not in built:
+            built[role] = build_providers(settings, role)
+        run_worker(role, once=True, settings=settings, channels=channels, conn=conn,
+                   providers=providers or built[role], worker_id="run-once")
+    story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()
+    if story["status"] == "active":
+        story = dict(story, note=(story["note"] or "") + " (stopped: nothing runnable now)")
+    return story

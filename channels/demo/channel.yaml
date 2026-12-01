@@ -1,0 +1,30 @@
+# A channel is config, not code. Copy this folder to start a new one.
+name: Tiny Facts
+language: en
+enabled: true
+
+topics_file: topics.txt      # one topic per line; the orchestrator starts the next unused one
+stories_in_flight: 1         # how many stories this channel works on at once
+
+voice:
+  name: am_michael
+  speed: 1.1
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  max_seconds: 45
+  palette: ["#0F172A", "#1E3A8A", "#7C3AED", "#0E7490", "#B45309"]
+  accent: "#FACC15"
+  text: "#FFFFFF"
+
+review:
+  max_rounds: 2              # review fails -> script is rewritten with the notes, at most this many times
+
+# Stages run in order. A stage is done when its artifact exists and is newer than the previous stage's.
+pipeline:
+  - {stage: script, role: llm, prompt: prompts/writer.md,   model: write}
+  - {stage: review, role: llm, prompt: prompts/reviewer.md, model: check, on_fail: script}
+  - {stage: voice,  role: tts}
+  - {stage: render, role: render}

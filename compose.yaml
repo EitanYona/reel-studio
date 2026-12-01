@@ -1,0 +1,108 @@
+# reel-studio stack. Docker Compose v2 (tested with v2.2.1).
+#
+#   cp .env.example .env        # then set ANTHROPIC_API_KEY and the Postgres password
+#   docker compose up -d
+#   docker compose up -d --scale worker-render=3   # more render workers
+#
+# Bundled Postgres runs under the "db" profile (COMPOSE_PROFILES=db in .env).
+# To use your own Postgres, clear COMPOSE_PROFILES and point DATABASE_URL at it
+# (a DIRECT/session connection: transaction-mode poolers break LISTEN/NOTIFY).
+
+x-studio: &studio
+  image: reel-studio:local
+  build: .
+  init: true
+  environment:
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+    TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
+    KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880}
+  restart: unless-stopped
+  volumes:
+    - studio-data:/data
+    - ./studio.yaml:/app/studio.yaml:ro
+    - ./channels:/app/channels:ro
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    profiles: ["db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_DB: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8880/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
+  # One-shot: applies the schema, then exits. It retries while the database comes up,
+  # so it works with the bundled Postgres and with an external one alike.
+  migrate:
+    <<: *studio
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 30); do
+          studio migrate && exit 0
+          echo "migrate: database not ready, retry $$i/30 in 3s"
+          sleep 3
+        done
+        exit 1
+    depends_on: {}
+
+  orchestrator:
+    <<: *studio
+    command: ["orchestrator"]
+
+  worker-llm:
+    <<: *studio
+    command: ["worker", "--role", "llm"]
+
+  worker-tts:
+    <<: *studio
+    command: ["worker", "--role", "tts"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      kokoro:
+        condition: service_healthy
+
+  # Scale with: docker compose up -d --scale worker-render=3
+  worker-render:
+    <<: *studio
+    command: ["worker", "--role", "render"]
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2G
+
+volumes:
+  studio-data:
+  postgres-data:
