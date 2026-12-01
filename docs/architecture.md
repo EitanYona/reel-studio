@@ -17,7 +17,7 @@ reel-studio is one Python package (`studio`) run in several roles, plus Postgres
 | **storage** | `/data` volume or a bucket | Artifact files, addressed by key. `local` (one machine) or `s3` (any S3-compatible service). |
 | **notify** | inside every worker and the orchestrator | Messages to you on Telegram and/or email. Best effort. |
 
-Providers are pluggable and bring-your-own: `llm: anthropic | claude-code | fake`, `tts: kokoro | fake`, `storage: local | s3`, `publish: none | postiz | fake`, `notify: telegram, email`. They implement the protocols in `studio/contracts.py`. Guides: [Postiz](providers/postiz.md), [S3](providers/s3.md), [notifications](providers/notifications.md).
+Providers are pluggable and bring-your-own: `llm: anthropic | claude-code | fake`, `tts: kokoro | openai | fake`, `storage: local | s3`, `publish: none | postiz | fake`, `notify: telegram, email`. They implement the protocols in `studio/contracts.py`. Guides: [all providers](providers/README.md), [LLM](providers/llm.md), [TTS](providers/tts.md), [Postiz](providers/postiz.md), [S3](providers/s3.md), [notifications](providers/notifications.md).
 
 ## How a story moves
 
@@ -100,6 +100,43 @@ stories/<story_id>/<kind>/<version>/<file>
 | `publish` | `publish.json` (`posted`, and `provider`, `ref`, `slot`, `platforms` or a `reason`) |
 
 Old versions are kept, so a rewritten script never overwrites the one that was reviewed. Workers download inputs into a temp folder, work there, and upload outputs; nothing depends on a shared filesystem except the `local` storage provider itself. With `s3` the same keys live in the bucket, under `S3_PREFIX` when set.
+
+## Agent workspace
+
+With `llm.provider: claude-code`, each LLM call runs `claude -p`. That CLI is an agent, so every call is locked down, and only the prompt and the schema reach the model:
+
+| Control | How |
+|---|---|
+| No tools | `--tools ""` |
+| No MCP servers | `--strict-mcp-config` (with no config), and `ENABLE_CLAUDEAI_MCP_SERVERS=false` |
+| Private folder per call | A fresh `agent-*` folder (mode `0700`) inside the job's temp workspace, deleted afterwards. It is outside any repo, so no `CLAUDE.md` is loaded, and no other job's files are in reach. |
+| Allowlisted environment | Only `PATH`, locale, `TZ`, `TMPDIR`, TLS and proxy variables, and the Claude credentials (`ENV_ALLOW` in `studio/providers/llm_claude_code.py`). There is no `DATABASE_URL`, no storage keys and no other tokens. |
+| Own `HOME` | When a token or key is set, `HOME` is an empty folder inside the private folder, so the CLI cannot read the worker's config. |
+| Pinned CLI | Installed at build time (`CLAUDE_CODE_VERSION`), with `DISABLE_AUTOUPDATER=1`. |
+
+Details: [providers/llm.md](providers/llm.md#the-agent-workspace).
+
+## Health and limits
+
+**Heartbeat.** The orchestrator and every worker start a background thread when they run as long-lived services (not with `--once`). Every 15 seconds, the thread runs `select 1` on the database and then touches `/tmp/studio-heartbeat`. You can change that path with `STUDIO_HEARTBEAT`. If the database check fails, the file is not touched, and a warning is logged. A long job, such as a 10-minute render, does not stop the beat.
+
+**Healthcheck.** `studio health` is the Docker healthcheck of every studio service. It passes while the heartbeat file is at most 90 seconds old, and fails when the file is older or missing. Compose runs it every 30 s (timeout 10 s, 3 retries, 30 s start period). `migrate` has no healthcheck. `docker compose ps` shows the result. Docker only marks a service unhealthy; nothing restarts it automatically. `restart: unless-stopped` acts only when the process exits.
+
+**Limits.** Every service has a CPU and memory cap in `compose.yaml`:
+
+| Service | CPUs | Memory |
+|---|---|---|
+| `postgres` | 1 | 1G |
+| `kokoro` | 2 | 3G |
+| `migrate`, `orchestrator` | 0.5 | 512M |
+| `worker-llm` | 1 | 1G |
+| `worker-tts` | 1 | 1536M |
+| `worker-publish` | 0.5 | 768M |
+| `worker-render` (each replica) | 2 | 2G |
+
+The logs of the studio services rotate at 10 MB, and 3 files are kept per container (`json-file` driver).
+
+**Pinned images.** `postgres`, `kokoro` and the `python` and `node` base images in the `Dockerfile` are pinned by tag and digest. The Claude Code CLI is pinned by npm version. A rebuild gets the same bits until you bump a pin ([upgrading.md](upgrading.md#image-pins)).
 
 ## Why Postgres and not Redis
 

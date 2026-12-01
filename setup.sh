@@ -7,13 +7,13 @@
 #   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts)
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|fake   --publish none|fake
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|openai|fake   --publish none|fake
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace an existing .env)
 set -euo pipefail
 cd "$(dirname "$0")"
 
-LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=kokoro; PUBLISH=none; SERVICES_ONLY=0
+LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; TTS_LINES=""; PUBLISH=none; SERVICES_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) LLM="$2"; shift 2 ;;
@@ -38,10 +38,11 @@ ask()  { # ask "question" default -> REPLY
   read -r -p "  $1 [$2]: " REPLY; REPLY="${REPLY:-$2}"
 }
 secret() { # read a secret, even if the paste is wrapped over several lines; ends on an empty line
+  # `secret optional`: an empty line right away means "skip" (REPLY is empty)
   local line all=""
   printf '  Paste it, then press Enter on an empty line (input is hidden):\n'
   while IFS= read -r -s line; do
-    [ -z "$line" ] && [ -n "$all" ] && break
+    [ -z "$line" ] && { [ -n "$all" ] || [ "${1:-}" = optional ]; } && break
     all="$all$line"
   done
   # drop spaces, tabs, carriage returns and a stray leading '#' or quotes
@@ -79,8 +80,8 @@ optional_services() {
       plain "Postiz URL including /api (e.g. https://postiz.example.com/api)"
       [ -n "$REPLY" ] && set_env POSTIZ_URL "$REPLY"
     fi
-    echo "  Postiz API key (Settings > Developers > Public API). Leave empty to add it later."
-    secret
+    echo "  Postiz API key (Settings > Developers > Public API). Press Enter on an empty line to add it later."
+    secret optional
     if [ -n "$REPLY" ]; then set_env POSTIZ_API_KEY "$REPLY"; set_env PUBLISH_PROVIDER postiz; ok "Postiz key saved"
     else warn "no key yet: videos stay in storage until you run ./setup.sh --services"; fi
   fi
@@ -187,6 +188,30 @@ if [ "${SKIP_WRITE:-0}" = 0 ]; then
     *) die "unknown --llm '$LLM' (claude-code, anthropic or fake)" ;;
   esac
 
+  # 4b. Voice
+  bold "Voice"
+  if [ -z "$TTS" ]; then
+    echo "  1) Kokoro, bundled and free, runs on this machine          default"
+    echo "  2) OpenAI-compatible text-to-speech (OpenAI or your own)    needs a key"
+    ask "Which one?" "1"
+    case "$REPLY" in 2) TTS=openai ;; *) TTS=kokoro ;; esac
+  fi
+  case "$TTS" in
+    kokoro|fake) ok "voice: $TTS" ;;
+    openai)
+      KEY="${STUDIO_TTS_KEY:-}"
+      if [ -z "$KEY" ] && [ "$YES" = 0 ]; then
+        plain "API base URL (empty = https://api.openai.com/v1)"; BASE="$REPLY"
+        echo "  API key for it:"; secret; KEY="$REPLY"
+      fi
+      [ -n "$KEY" ] || die "no API key given for the OpenAI-compatible voice"
+      TTS_LINES="OPENAI_API_KEY=$KEY"
+      [ -n "${BASE:-}" ] && TTS_LINES="$TTS_LINES
+OPENAI_BASE_URL=$BASE"
+      ok "OpenAI-compatible voice saved (word timings: local Whisper if built in, else even; docs/providers/tts.md)" ;;
+    *) die "unknown --tts '$TTS' (kokoro, openai or fake)" ;;
+  esac
+
   # 5. Write .env (only readable by you)
   umask 077
   {
@@ -197,6 +222,7 @@ if [ "${SKIP_WRITE:-0}" = 0 ]; then
     echo "LLM_PROVIDER=$LLM"
     [ -n "$TOKEN_LINE" ] && echo "$TOKEN_LINE"
     echo "TTS_PROVIDER=$TTS"
+    [ -n "$TTS_LINES" ] && echo "$TTS_LINES"
     echo "PUBLISH_PROVIDER=$PUBLISH"
   } > .env
   chmod 600 .env
@@ -216,7 +242,7 @@ if [ "${START_POSTIZ:-0}" = 1 ]; then
   docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d
 fi
 echo "  waiting for the database and the voice server..."
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   docker compose run --rm orchestrator doctor >/tmp/reel-studio-doctor.$$ 2>&1 && break
   sleep 5
 done

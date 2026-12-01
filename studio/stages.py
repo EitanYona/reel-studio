@@ -259,8 +259,8 @@ def _wait_for_previous_episode(ctx: StageContext) -> None:
     prev = ctx.conn.execute(
         "select s.id, s.status, p.ref from stories s left join posts p on p.story_id = s.id"
         " where s.series_id = %s and s.episode = %s", (story["series_id"], int(story["episode"]) - 1)).fetchone()
-    if prev is None or prev["ref"] is not None:
-        return
+    if prev is None or prev["ref"] is not None or prev["status"] == "done":
+        return          # scheduled, or finished without a post (publisher turned on mid-series)
     if prev["status"] in ("failed", "parked"):
         raise ProviderError(f"episode {int(story['episode']) - 1} (story #{prev['id']}) is {prev['status']};"
                             " fix or re-run it first", retryable=False)

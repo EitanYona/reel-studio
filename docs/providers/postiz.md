@@ -16,6 +16,8 @@ compose project:
 docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d
 ```
 
+It needs about **4 GB of free memory** for Docker on top of reel-studio (Postiz brings Elasticsearch, Temporal, two Postgres and Redis). With less, the Postiz backend is killed (exit 137) and its API answers 502; on Docker Desktop raise Settings → Resources → Memory, or run Postiz on another machine.
+
 `postiz.env` holds `POSTIZ_JWT_SECRET`, `POSTIZ_DB_PASSWORD` and optionally `POSTIZ_PUBLIC_URL`
 (default `http://localhost:4007`). `./setup.sh` generates it for you.
 

@@ -5,6 +5,10 @@
 # official postiz-docker-compose. Postiz is separate software: reel-studio does not bundle or
 # modify it and only talks to its public HTTP API. Skip this file if you run Postiz elsewhere.
 #
+# Needs about 4 GB of free memory for Docker on top of reel-studio (Elasticsearch, Temporal,
+# two Postgres, Redis, Postiz). With less, the Postiz backend is killed (exit 137) and its API
+# answers 502. On Docker Desktop raise Settings > Resources > Memory, or run Postiz on another box.
+#
 # Variables (read from postiz.env, which ./setup.sh generates):
 #   POSTIZ_JWT_SECRET   long random string (required)
 #   POSTIZ_DB_PASSWORD  database password, letters and digits only (required)
@@ -29,8 +33,8 @@ services:
       MAIN_URL: ${POSTIZ_PUBLIC_URL:-http://localhost:4007}
       FRONTEND_URL: ${POSTIZ_PUBLIC_URL:-http://localhost:4007}
       NEXT_PUBLIC_BACKEND_URL: ${POSTIZ_PUBLIC_URL:-http://localhost:4007}/api
-      JWT_SECRET: ${POSTIZ_JWT_SECRET:?set POSTIZ_JWT_SECRET (use --env-file postiz.env)}
-      DATABASE_URL: postgresql://postiz-user:${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD (use --env-file postiz.env)}@postiz-postgres:5432/postiz-db-local
+      JWT_SECRET: ${POSTIZ_JWT_SECRET:?set POSTIZ_JWT_SECRET in postiz.env}
+      DATABASE_URL: postgresql://postiz-user:${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD in postiz.env}@postiz-postgres:5432/postiz-db-local
       REDIS_URL: redis://postiz-redis:6379
       BACKEND_INTERNAL_URL: http://localhost:3000
       TEMPORAL_ADDRESS: temporal:7233
@@ -59,7 +63,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: postiz-user
-      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD (use --env-file postiz.env)}
+      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD in postiz.env}
       POSTGRES_DB: postiz-db-local
     volumes:
       - postgres-volume:/var/lib/postgresql/data
@@ -106,7 +110,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: temporal
-      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD (use --env-file postiz.env)}
+      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD in postiz.env}
     volumes:
       - temporal-pg-data:/var/lib/postgresql/data
     healthcheck:
@@ -128,7 +132,7 @@ services:
       - DB=postgres12
       - DB_PORT=5432
       - POSTGRES_USER=temporal
-      - POSTGRES_PWD=${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD (use --env-file postiz.env)}
+      - POSTGRES_PWD=${POSTIZ_DB_PASSWORD:?set POSTIZ_DB_PASSWORD in postiz.env}
       - POSTGRES_SEEDS=temporal-postgresql
       - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
       - ENABLE_ES=true

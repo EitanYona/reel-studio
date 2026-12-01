@@ -11,7 +11,7 @@ Three places, each with one job:
 
 In Docker, `studio.yaml` and `channels/` are mounted read-only at `/app`, so edit them on the host and run `docker compose restart`. No rebuild needed.
 
-Defaults below are the values shipped in the repo files.
+Defaults below are the values shipped in the repo files. "When absent" is what the code uses when a key is left out. Keys marked *(not in the file)* are read by the code but not listed in the shipped file; add them to change the default.
 
 ## Environment (`.env`)
 
@@ -25,6 +25,12 @@ Defaults below are the values shipped in the repo files.
 | `POSTGRES_PASSWORD` | with the bundled Postgres | `change-me` | Password for the bundled `postgres` service. Must match the one in `DATABASE_URL`. |
 | `COMPOSE_PROFILES` | no | `db` | `db` starts the bundled Postgres. Empty = use your own. |
 | `KOKORO_URL` | no | `http://kokoro:8880` | Kokoro-FastAPI server. |
+| `OPENAI_API_KEY` | with `TTS_PROVIDER=openai` | none | Key for the OpenAI-compatible speech API (and `TTS_ALIGN=openai`). |
+| `OPENAI_BASE_URL` | no | `https://api.openai.com/v1` | Any OpenAI-compatible server. |
+| `OPENAI_TTS_MODEL` | no | `gpt-4o-mini-tts` | Speech model. The voice is the channel's `voice.name` (e.g. `alloy`). |
+| `TTS_ALIGN` | no | `auto` | Word timings for `openai` TTS: `auto` (local Whisper if the image has it, else `even`), `whisper`, `openai` (transcription API), `even`. |
+| `WHISPER_MODEL` | no | `base` / `whisper-1` | Model for `whisper` / `openai` alignment. |
+| `WHISPER_DIR` | no | `<STORAGE_PATH>/models/whisper` | Where local Whisper models are downloaded on first use. |
 | `STORAGE_PROVIDER` | no | `local` | `local` or `s3`. Use `s3` when workers run on several machines. |
 | `STORAGE_PATH` | no | `/data` | Root folder for the `local` storage provider. |
 | `S3_ENDPOINT` | no | empty (AWS) | S3-compatible service URL, e.g. `https://<account_id>.r2.cloudflarestorage.com`. |
@@ -48,11 +54,25 @@ Defaults below are the values shipped in the repo files.
 | `RENDER_FONT` | no | `/usr/share/fonts/opentype/inter/Inter-Bold.otf` (image) | Bold font for on-screen text. `/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf` is also installed. |
 | `STUDIO_CONFIG` | no | `studio.yaml` in the working directory | Path to the settings file. |
 
-Leave optional variables commented out rather than empty: an empty value overrides the default.
+An empty value counts as unset, so the default applies. Compose's `${VAR:-default}` and the `${VAR:-default}` expansion in `studio.yaml` both work this way. There are three exceptions. An empty `COMPOSE_PROFILES` means no bundled Postgres. An empty `DATABASE_URL` or `POSTGRES_PASSWORD` stops Compose with an error.
 
 Setup guides: [Postiz](providers/postiz.md), [S3](providers/s3.md), [notifications](providers/notifications.md).
 
 **Poolers.** Workers use `LISTEN/NOTIFY`, which needs a session that stays open. Transaction-mode poolers break it: Supabase's pooler on port 6543, Neon hostnames with `-pooler`, PgBouncer in `pool_mode = transaction`. Use the direct connection (Supabase port 5432) or a session-mode pooler.
+
+### Not set in `.env`
+
+These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does not pass them from `.env` to the containers:
+
+| Name | Kind | Default | Meaning |
+|---|---|---|---|
+| `WITH_WHISPER` | Dockerfile build argument | `0` | `1` adds local Whisper (`faster-whisper`) for word alignment: `docker build --build-arg WITH_WHISPER=1 -t reel-studio:local .` |
+| `CLAUDE_CODE_VERSION` | Dockerfile build argument | `2.1.323` | Claude Code CLI version installed in the image. Change the `ARG` line in the `Dockerfile`, or run `docker compose build --build-arg CLAUDE_CODE_VERSION=...` ([upgrading.md](upgrading.md#bumping-the-claude-code-cli)). |
+| `STUDIO_HEARTBEAT` | process environment | `/tmp/studio-heartbeat` | File the heartbeat thread touches and `studio health` reads ([architecture.md](architecture.md#health-and-limits)). |
+| `LOG_LEVEL` | process environment | `INFO` | Python log level of the `studio` command. To use it in Docker, add it to the `environment:` block in `compose.yaml`. |
+| `ANTHROPIC_BASE_URL` | process environment | unset | API base URL for the Anthropic SDK and the `claude` CLI. It is on the CLI's environment allowlist. |
+| `STUDIO_LLM_TOKEN` | `setup.sh` input | none | The token or key for `./setup.sh --yes` in scripts. Setup writes it to `.env` as `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. |
+| `COMPOSE_PROJECT_NAME` | Compose | name of the repo folder | Prefix of the volume names, e.g. `reel-studio_studio-data` ([backup.md](backup.md#studio-data-volume)). |
 
 ## `studio.yaml`
 
@@ -71,14 +91,20 @@ Setup guides: [Postiz](providers/postiz.md), [S3](providers/s3.md), [notificatio
 | `llm.models.write` | `claude-opus-5-5` | Model used by stages with `model: write`. |
 | `llm.models.check` | `claude-sonnet-5-5` | Model used by stages with `model: check`. |
 | `llm.effort.write` | `high` | Effort level for `write` calls. |
-| `llm.effort.check` | `medium` | Effort level for `check` calls. |
+| `llm.effort.check` | `medium` | Effort level for `check` calls. When absent for a model key, effort is `medium`. |
 | `llm.prices_usd_per_mtok.<model>` | opus `{input: 4.0, output: 20.0}`, sonnet `{input: 2.0, output: 10.0}` | USD per million tokens, used only for the cost table and budget. Update when prices change; unknown models count as 0. |
-| `tts.provider` | `kokoro` | `kokoro` or `fake` (silent audio with even word timings). |
+| `llm.claude_binary` | `claude` *(not in the file)* | `claude-code` only: the CLI to run, looked up on `PATH`. |
+| `llm.timeout_seconds` | `900` *(not in the file)* | `claude-code` only: seconds before a `claude -p` call is killed and retried. |
+| `tts.provider` | `kokoro` | `kokoro`, `openai` (any OpenAI-compatible speech API) or `fake` (silent audio with even word timings). |
+| `tts.openai.base_url` / `api_key` / `model` | from `OPENAI_*` | Speech API, see [providers/tts.md](providers/tts.md). |
+| `tts.openai.instructions` | `""` | Optional speaking-style instructions, sent only when set. |
+| `tts.openai.align.provider` / `model` / `download_root` | from `TTS_ALIGN`, `WHISPER_MODEL`, `WHISPER_DIR` | Word-timing alignment. |
 | `tts.url` | `${KOKORO_URL:-http://kokoro:8880}` | Kokoro-FastAPI server. |
 | `publish.provider` | `${PUBLISH_PROVIDER:-none}` | `none`, `postiz` or `fake`. Slots and platforms are set per channel. |
 | `publish.max_attempts` | `8` | Attempts for publish jobs (about an hour of retries), so an outage of the posting service does not lose a video. |
 | `publish.postiz.url` | `${POSTIZ_URL:-}` | Postiz backend URL including `/api`. |
 | `publish.postiz.api_key` | `${POSTIZ_API_KEY:-}` | Postiz public API key. |
+| `publish.fake.fail_times` | `0` *(not in the file)* | `fake` publisher only: fail this many times before it succeeds. For tests. |
 | `notify.providers` | `${NOTIFY_PROVIDERS:-}` | Comma list: `telegram`, `email`. Empty = no messages. |
 | `notify.events` | `[produced, uploaded, problem]` | Which events are sent: video produced (with the video), post scheduled, story failed or parked. |
 | `notify.telegram.bot_token` / `chat_id` | `${TELEGRAM_BOT_TOKEN:-}` / `${TELEGRAM_CHAT_ID:-}` | Telegram bot and chat. |
@@ -95,16 +121,16 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | Key | Default (demo) | Meaning |
 |---|---|---|
 | `name` | `Tiny Facts` | Display name. |
-| `language` | `en` | Language of the script and narration. |
-| `enabled` | `true` | Starting on/off state, used only when the channel is first seen. Later changes go through `studio channel on/off`. |
+| `language` | `en` (same when absent) | Language of the script and narration. |
+| `enabled` | `true` (`false` when absent) | Starting on/off state, used only when the channel is first seen. Later changes go through `studio channel on/off`. |
 | `topics_file` | `topics.txt` | One topic per line, relative to the channel folder. The orchestrator starts the next unused one. |
-| `stories_in_flight` | `1` | How many active stories the channel works on at once. |
+| `stories_in_flight` | `1` (same when absent) | How many active stories the channel works on at once. |
 | `voice.name` | `am_michael` | TTS voice id (Kokoro voice names, e.g. `af_heart`, `am_michael`). |
 | `voice.speed` | `1.1` | Speech speed multiplier. |
 | `video.width` | `1080` | Output width in pixels. |
 | `video.height` | `1920` | Output height in pixels (9:16). |
 | `video.fps` | `30` | Frames per second. |
-| `video.max_seconds` | `45` | Target maximum length; the writer is asked to fit it. |
+| `video.max_seconds` | `45` (`60` when absent) | Target maximum length. The writer is asked to fit it, and a longer narration is cut. |
 | `video.palette` | `["#0F172A", "#1E3A8A", "#7C3AED", "#0E7490", "#B45309"]` | Background colours for the scenes. |
 | `video.accent` | `#FACC15` | Accent colour (hook scene and headline bar). |
 | `video.text` | `#FFFFFF` | Text colour. |
@@ -117,7 +143,8 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `publish.platforms[].platform` | | Postiz provider id: `youtube`, `tiktok`, `instagram`, `x`, `linkedin`, ... |
 | `publish.platforms[].account` | | Optional: Postiz channel name or id, when you have several for one platform. |
 | `publish.platforms[].settings` | | Optional: per-platform post settings, over the defaults in [providers/postiz.md](providers/postiz.md). |
-| `review.max_rounds` | `2` | How many times a failed review sends the script back for a rewrite before the story is parked. |
+| `review.max_rounds` | `2` (same when absent) | How many times a failed review sends the script back for a rewrite before the story is parked. |
+| `series.episodes` | none in demo; `4` in the `serial` template (`3` when absent) | Serial channels only: how many episodes the `outline` stage plans for each premise. See [Serial channels](#serial-channels). |
 | `pipeline` | see below | Ordered list of stages. |
 
 Quote slot times (`"10:30"`). YAML reads an unquoted `10:30` as the number 630; reel-studio converts it back, but quoting is clearer.
@@ -141,13 +168,14 @@ pipeline:
 | `handler` | What the stage does: `outline`, `script`, `review`, `voice`, `render` or `publish`. Default: the stage name. Lets one handler run twice, e.g. a second gate `{stage: hook_check, handler: review, ...}`. |
 | `role` | Which worker pool runs it: `llm`, `tts`, `render` or `publish`. |
 | `prompt` | Prompt file, relative to the channel folder. Required for `outline`, `script` and `review`. |
-| `model` | Key into `llm.models` (`write`, `check`) or a literal model id. |
+| `model` | Key into `llm.models` (`write`, `check`) or a literal model id. Default `write`. |
 | `effort` | Optional effort for this stage; default `llm.effort.<model key>`. |
 | `on_fail` | Makes the stage a gate: when its result has `passed: false`, the story goes back to this earlier stage, whose prompt gets the gate's notes in `{notes}`. |
 | `max_rounds` | For a gate: rewrites before the story is parked. Default `review.max_rounds`. |
 | `input` | Artifact kind a `review`, `voice`, `render` or `publish` stage reads the script from. Default `script`. |
 | `lines` | For `script`: `[min, max]` lines asked for (`{min_lines}`, `{max_lines}` in the prompt). Default `[4, 8]`. |
 | `max_attempts` | Optional: attempts for this stage's jobs. Default 3, or `publish.max_attempts` for `role: publish`. |
+| `artifact` | Optional: the artifact kind this stage saves. Default: the stage name (`render` saves `video`). |
 
 A stage is done when its artifact exists and is newer than the previous stage's artifact.
 

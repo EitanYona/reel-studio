@@ -9,7 +9,7 @@ from typing import Any
 from studio.contracts import LLM, TTS, Notifier, Publisher, Storage
 
 LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
-TTS_PROVIDERS = ("kokoro", "fake")
+TTS_PROVIDERS = ("kokoro", "openai", "fake")
 STORAGE_PROVIDERS = ("local", "s3")
 PUBLISH_PROVIDERS = ("none", "postiz", "fake")
 NOTIFY_PROVIDERS = ("telegram", "email")
@@ -40,6 +40,9 @@ def make_tts(settings: dict[str, Any]) -> TTS:
     if name == "kokoro":
         from .tts_kokoro import KokoroTTS
         return KokoroTTS(conf["url"])
+    if name == "openai":
+        from .tts_openai import OpenAITTS
+        return OpenAITTS(conf.get("openai") or {})
     from .tts_fake import FakeTTS
     return FakeTTS()
 
