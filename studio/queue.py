@@ -7,6 +7,15 @@ from typing import Any
 import psycopg
 
 
+TABLES = ("jobs", "channel_tasks")   # story jobs, and channel-level tasks (studio/tasks.py): same life cycle
+
+
+def _table(table: str) -> str:
+    if table not in TABLES:
+        raise ValueError(f"unknown queue table {table!r}")
+    return table
+
+
 def _channel(role: str) -> str:
     return f"jobs_{role}"
 
@@ -23,27 +32,29 @@ def enqueue(conn: psycopg.Connection, story_id: int, stage: str, role: str,
     return row["id"] if row else None
 
 
-def claim(conn: psycopg.Connection, role: str, worker_id: str) -> dict[str, Any] | None:
+def claim(conn: psycopg.Connection, role: str, worker_id: str,
+          table: str = "jobs") -> dict[str, Any] | None:
+    t = _table(table)
     return conn.execute(
-        """update jobs set status = 'running', locked_by = %s, locked_at = now(),
+        f"""update {t} set status = 'running', locked_by = %s, locked_at = now(),
                   attempts = attempts + 1
-           where id = (select id from jobs
+           where id = (select id from {t}
                        where status = 'queued' and role = %s and run_after <= now()
                        order by run_after, id
                        for update skip locked limit 1)
            returning *""", (worker_id, role)).fetchone()
 
 
-def complete(conn: psycopg.Connection, job_id: int) -> None:
-    conn.execute("update jobs set status = 'done', finished_at = now(), last_error = null"
+def complete(conn: psycopg.Connection, job_id: int, table: str = "jobs") -> None:
+    conn.execute(f"update {_table(table)} set status = 'done', finished_at = now(), last_error = null"
                  " where id = %s and status = 'running'", (job_id,))
 
 
 def fail(conn: psycopg.Connection, job_id: int, error: str, retryable: bool = True,
-         backoff_seconds: float = 30) -> str | None:
+         backoff_seconds: float = 30, table: str = "jobs") -> str | None:
     """Retry with exponential backoff until max_attempts, then failed. Returns the new status."""
     row = conn.execute(
-        """update jobs set
+        f"""update {_table(table)} set
              status = case when %(retry)s and attempts < max_attempts then 'queued' else 'failed' end::text,
              run_after = now() + %(base)s * power(2, greatest(attempts - 1, 0)) * interval '1 second',
              finished_at = case when %(retry)s and attempts < max_attempts then null else now() end,
@@ -54,23 +65,26 @@ def fail(conn: psycopg.Connection, job_id: int, error: str, retryable: bool = Tr
     return row["status"] if row else None
 
 
-def defer(conn: psycopg.Connection, job_id: int, until: datetime, reason: str) -> None:
+def defer(conn: psycopg.Connection, job_id: int, until: datetime, reason: str,
+          table: str = "jobs") -> None:
     """Back to the queue until `until`, giving back the attempt the claim used."""
-    conn.execute("update jobs set status = 'queued', run_after = %s, attempts = greatest(attempts - 1, 0),"
+    conn.execute(f"update {_table(table)} set status = 'queued', run_after = %s, attempts = greatest(attempts - 1, 0),"
                  " locked_by = null, locked_at = null, last_error = %s"
                  " where id = %s and status = 'running'", (until, f"waiting: {reason}", job_id))
 
 
-def reclaim_stale(conn: psycopg.Connection, timeout_minutes: float) -> list[dict[str, Any]]:
+def reclaim_stale(conn: psycopg.Connection, timeout_minutes: float,
+                  table: str = "jobs") -> list[dict[str, Any]]:
     """Running jobs locked longer than the timeout go back to the queue (or fail when out of attempts)."""
+    who = "story_id" if table == "jobs" else "channel, task"
     return conn.execute(
-        """update jobs set
+        f"""update {_table(table)} set
              status = case when attempts < max_attempts then 'queued' else 'failed' end::text,
              finished_at = case when attempts < max_attempts then null else now() end,
              locked_by = null, locked_at = null,
              last_error = coalesce(last_error || E'\\n', '') || 'timed out (worker lost)'
            where status = 'running' and locked_at < now() - %s * interval '1 minute'
-           returning id, story_id, status""", (timeout_minutes,)).fetchall()
+           returning id, {who}, status""", (timeout_minutes,)).fetchall()
 
 
 def listen(conn: psycopg.Connection, role: str) -> None:

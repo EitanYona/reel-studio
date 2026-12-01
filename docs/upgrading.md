@@ -33,6 +33,7 @@ So upgrading is always safe: any older install can run `studio migrate` and reac
 | M1 | `002_publish.sql` (`posts` table), `003_series.sql` (series columns on `stories`) |
 | M2 | `003_series.sql` |
 | M3 or later | none, or only the newer files |
+| before the learning loop | `005_learning.sql` (`post_metrics`, `channel_tasks`, `channel_docs`, `channel_topics`; `channel` and `task_id` on `costs`) |
 
 ## Rolling back the code
 
@@ -64,6 +65,7 @@ Every optional setting has a default in `compose.yaml` and in `studio.yaml`. An 
 | `STORAGE_PROVIDER` | `local` | The `studio-data` volume. |
 | `S3_ADDRESSING_STYLE` | `path` | Used only with `s3`. |
 | `NOTIFY_PROVIDERS` | empty | No messages are sent. |
+| `METRICS_PROVIDER` | `auto` | Post numbers come from the publisher when it can read them (Postiz). With no publisher, nothing is fetched. |
 | `SMTP_PORT` / `SMTP_TLS` | `587` / `starttls` | Used only with `email`. |
 | `TTS_PROVIDER` | `kokoro` | The bundled voice server. |
 | `KOKORO_URL` | `http://kokoro:8880` | The bundled `kokoro` service. |
@@ -71,7 +73,7 @@ Every optional setting has a default in `compose.yaml` and in `studio.yaml`. An 
 | `STUDIO_CONFIG` | `studio.yaml` | Read from `/app`. |
 | `RENDER_FONT` | Inter Bold | Ships in the image. |
 
-An empty value counts as absent, so the default applies. A missing `studio.yaml` section (`publish`, `notify`, `workers`, `orchestrator`, `limits`) falls back to the defaults in the code. Only `database_url`, `storage`, `llm` and `tts` are required.
+An empty value counts as absent, so the default applies. A missing `studio.yaml` section (`publish`, `metrics`, `notify`, `workers`, `orchestrator`, `limits`) falls back to the defaults in the code. Only `database_url`, `storage`, `llm` and `tts` are required.
 
 ## Image pins
 
@@ -111,3 +113,7 @@ Do not change the major version of `postgres` (for example, from 16 to 17) by ed
   ```
 
   The next `docker compose up -d --build` goes back to the version in the `Dockerfile`.
+
+## The learning loop (migration 005)
+
+Existing channels have no `daily:` block, so no daily task runs until you switch them on with `./studio.sh channel daily <slug> --learn on --refill on`. If Postiz is your publisher, metrics fetching starts on its own for posts published after the upgrade (and older ones still inside their 7-day window). See [learning.md](learning.md).

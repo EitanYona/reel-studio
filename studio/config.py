@@ -191,6 +191,7 @@ def _slot_overlap(formats: dict[str, dict[str, Any]], where: str) -> None:
 def load_channel(file: Path) -> dict[str, Any]:
     """Load and validate one channels/<slug>/channel.yaml. Raises ValueError."""
     from studio.looks import resolve
+    from studio.tasks import parse_daily
     file = Path(file)
     where = str(file)
     try:
@@ -208,6 +209,7 @@ def load_channel(file: Path) -> dict[str, Any]:
         ch.setdefault("enabled", False)
         ch.setdefault("stories_in_flight", 1)
         ch["formats"] = {}
+        ch["daily"] = parse_daily(ch.get("daily"), f"{where}: daily")
         ch["slug"] = file.parent.name
         ch["dir"] = file.parent
         return ch
@@ -251,6 +253,7 @@ def load_channel(file: Path) -> dict[str, Any]:
             budget["daily_usd"] = float(budget["daily_usd"])
         ch["budget"] = budget
         ch["formats"] = formats
+    ch["daily"] = parse_daily(ch.get("daily"), f"{where}: daily")
     ch["slug"] = file.parent.name
     ch["dir"] = file.parent
     return ch

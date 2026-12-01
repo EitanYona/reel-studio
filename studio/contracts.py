@@ -116,6 +116,41 @@ class Publisher(Protocol):
         """Schedule the post at req.when. Raises ProviderError (429/5xx retryable)."""
 
 
+@dataclass
+class PublishedPost:
+    """One scheduled post (a `posts` row with a ref): what a metrics source needs to find it again."""
+    story_id: int
+    channel: str                    # channel slug
+    provider: str                   # posts.provider, e.g. "postiz"
+    ref: str                        # posts.ref: exactly what PublishResult.ref returned
+    detail: dict[str, Any]          # posts.detail: exactly what PublishResult.detail returned
+    slot_at: datetime               # when it goes out (timezone-aware)
+    platforms: list[str] = field(default_factory=list)   # channel.yaml publish.platforms names
+
+
+@dataclass
+class Metrics:
+    """Numbers for one post on one platform at one moment. None = the platform does not give it."""
+    platform: str                   # youtube | instagram | facebook | tiktok | ...
+    fetched_at: datetime            # timezone-aware
+    views: int | None = None
+    likes: int | None = None
+    comments: int | None = None
+    shares: int | None = None
+    saves: int | None = None
+    avg_watch_seconds: float | None = None
+    retention: float | None = None          # average share of the video watched, 0..1
+    follower_delta: int | None = None       # followers gained from this post, when the platform says
+    url: str | None = None                  # public link, when known
+    raw: dict[str, Any] = field(default_factory=dict)   # the provider's numbers as returned (no secrets)
+
+
+class MetricsSource(Protocol):
+    def fetch_metrics(self, post: PublishedPost) -> list[Metrics]:
+        """One Metrics per platform the post is live on. [] when nothing is live yet.
+        Raises ProviderError (429/5xx retryable). A Publisher may implement this too."""
+
+
 class Notifier(Protocol):
     def send(self, *, text: str, video: Path | None = None) -> None:
         """Best effort message to the owner. video, when given, is attached if the service allows

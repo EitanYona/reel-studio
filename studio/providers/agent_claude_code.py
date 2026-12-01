@@ -25,6 +25,7 @@ class ClaudeCodeAgent:
         conf = conf or {}
         self.binary = binary or conf.get("claude_binary") or "claude"
         self.plugin_dirs = [str(p) for p in conf.get("plugin_dirs") or []]   # claude --plugin-dir, each
+        self.max_turns = int(conf["max_turns"]) if conf.get("max_turns") else None   # hard cap on turns
 
     def check(self) -> str:
         from studio.providers.llm_claude_code import ClaudeCodeLLM
@@ -38,6 +39,8 @@ class ClaudeCodeAgent:
                 "--strict-mcp-config"]
         if effort:
             args += ["--effort", effort]
+        if self.max_turns:
+            args += ["--max-turns", str(self.max_turns)]
         for d in self.plugin_dirs:
             args += ["--plugin-dir", d]
         if system:
@@ -60,6 +63,10 @@ def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) ->
         r = json.loads(stdout)
     except json.JSONDecodeError:
         r = None
+    if isinstance(r, dict) and r.get("subtype") == "error_max_turns":
+        # the turn cap is a hard limit (trends: max searches): running it again would only
+        # spend the same tokens and hit the same cap
+        raise ProviderError("agent stopped at its turn limit (--max-turns)", retryable=False)
     if not isinstance(r, dict) or r.get("is_error") or r.get("subtype") != "success":
         msg = (r.get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"

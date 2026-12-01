@@ -17,8 +17,8 @@ cd "$(dirname "$0")"
 
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show topics:add topics:list publish:connect"
-STACK_WRITE="topics:generate export"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:daily topics:add topics:list publish:connect"
+STACK_WRITE="topics:generate export learn:export"
 HOST="up down detect"
 
 JSON=0

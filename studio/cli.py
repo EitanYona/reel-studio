@@ -11,7 +11,7 @@ import logging
 import os
 import sys
 
-from studio import cli_channels, cli_help, cli_ops, cli_setup, config
+from studio import cli_channels, cli_help, cli_learn, cli_ops, cli_setup, config
 from studio.cli_common import CliError, Out, Parser
 
 log = logging.getLogger("studio.cli")
@@ -115,6 +115,7 @@ def build_parser() -> Parser:
     cli_setup.add_parsers(sub, _leaf)
     cli_channels.add_parsers(sub, _leaf)
     cli_ops.add_parsers(sub, _leaf)
+    cli_learn.add_parsers(sub, _leaf)
 
     _leaf(sub, "migrate", cmd_migrate, "Apply database migrations", "Run by the stack's migrate service.")
     _leaf(sub, "health", cmd_health, "Container healthcheck (heartbeat fresh?)", "Used by compose.")

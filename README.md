@@ -115,6 +115,10 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 
 Optional messages on Telegram, email or both when a video is produced (with the video), scheduled, or has a problem. A failed message never fails a job. Setup: [docs/providers/notifications.md](docs/providers/notifications.md).
 
+## Learning from results
+
+Each channel reads its videos' numbers at 1 h, 24 h, 72 h and 7 days after posting. Once a day it rewrites a playbook that its writer and reviewer follow, and it tops up its topic bank. It can also scout the week's trends with a few web searches. Turn the daily tasks on with `./studio.sh channel daily <slug> --learn on --refill on`, and read what it learned with `./studio.sh learn show <slug>`. Details: [docs/learning.md](docs/learning.md).
+
 ## Configuration
 
 - `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and optional Postiz, S3, Telegram and SMTP values). See [.env.example](.env.example).
@@ -188,6 +192,7 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 | [Providers](docs/providers/README.md) | LLM, TTS, storage, publishing, notifications |
 | [Configuration](docs/configuration.md) | Every setting with its default |
 | [Architecture](docs/architecture.md) | Queue, stages, slots, budgets, agent workspace, health |
+| [Learning loop](docs/learning.md) | Post numbers, the daily playbook, trends and topic refill |
 | [Several machines](docs/multi-machine.md) | Workers on more than one host |
 
 There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d --build`). The image bundles the Claude Code CLI, whose terms need checking before an image is published.

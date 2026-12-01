@@ -10,7 +10,7 @@ from typing import Any
 
 log = logging.getLogger("studio.notify")
 
-EVENTS = ("produced", "uploaded", "problem")
+EVENTS = ("produced", "uploaded", "problem", "learned")
 
 
 class Notify:

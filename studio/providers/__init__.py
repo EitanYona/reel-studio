@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
+from studio.contracts import LLM, TTS, Agent, MetricsSource, Notifier, Publisher, Storage
 
 LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
 TTS_PROVIDERS = ("kokoro", "openai", "fake")
@@ -14,6 +14,7 @@ STORAGE_PROVIDERS = ("local", "s3")
 AGENT_PROVIDERS = ("claude-code", "fake")
 PUBLISH_PROVIDERS = ("none", "postiz", "fake")
 NOTIFY_PROVIDERS = ("telegram", "email")
+METRICS_PROVIDERS = ("auto", "none", "fake")
 
 
 def _pick(settings: dict[str, Any], section: str, valid: tuple[str, ...]) -> tuple[str, dict[str, Any]]:
@@ -80,6 +81,21 @@ def make_publisher(settings: dict[str, Any]) -> Publisher | None:
     if name == "fake":
         from .publish_fake import FakePublisher
         return FakePublisher(conf.get("fake") or {})
+    return None
+
+
+def make_metrics(settings: dict[str, Any]) -> MetricsSource | None:
+    """Where post numbers come from. settings `metrics.provider`, default auto: the publisher,
+    when it can read numbers (Postiz). None = no numbers."""
+    conf = dict(settings.get("metrics") or {})
+    conf["provider"] = conf.get("provider") or "auto"
+    name, conf = _pick({"metrics": conf}, "metrics", METRICS_PROVIDERS)
+    if name == "fake":
+        from .metrics_fake import FakeMetrics
+        return FakeMetrics(conf.get("fake") or {})
+    if name == "auto":
+        pub = make_publisher(settings)
+        return pub if callable(getattr(pub, "fetch_metrics", None)) else None  # type: ignore[return-value]
     return None
 
 

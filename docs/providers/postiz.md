@@ -75,6 +75,20 @@ job fails with a message naming the platform (it is not retried; fix the config 
 | x | `who_can_reply_post: everyone` |
 | others | none |
 
+## Numbers (metrics)
+
+With `metrics.provider: auto` (the default) the studio reads each post's numbers back from Postiz
+at 1h, 24h, 72h and 7d after its slot: `GET /public/v1/analytics/post/{postId}?date=7`, once per
+platform post. They land in the `post_metrics` table, which the learning loop reads.
+
+- Labels map case-insensitively: Views/Plays → views, Likes/Reactions → likes, Comments,
+  Shares, Saves, Average Seconds Watched → avg_watch_seconds, Follows → follower_delta. Every
+  label Postiz returns is kept in `raw`.
+- Postiz answers `[]` until the post is live; the studio retries every hour until the next
+  checkpoint is due, then skips the missed one.
+- Postiz gives no per-post watch time for YouTube and TikTok, so those stay empty.
+- `metrics.provider: none` turns this off; `fake` makes up repeatable numbers for a local demo.
+
 ## Notes
 
 - **Rate limit.** Postiz allows `API_LIMIT` post creations per hour per organisation (30 in the

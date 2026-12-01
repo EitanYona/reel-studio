@@ -34,6 +34,8 @@ GUI. The full reference is [docs/cli.md](docs/cli.md) (generated from the code; 
 | One video now, never posted | `./studio.sh preview <slug> --json` (file in `previews/`) |
 | Start / stop producing | `./studio.sh channel on <slug> --json` / `./studio.sh channel off <slug> --json` |
 | Connect publishing (Postiz) | `./studio.sh publish connect --json`, then `./studio.sh auth postiz`, then `./studio.sh publish status --json` |
+| Daily learning and topic refill | `./studio.sh channel daily <slug> --learn on --refill on --trends on --json` |
+| What has a channel learned? | `./studio.sh learn show <slug> --json` (playbook, failed directions, kit notes, trends) |
 | What is happening? | `./studio.sh status --json` |
 | Get a finished video | `./studio.sh export <story_id> --out previews --json` |
 

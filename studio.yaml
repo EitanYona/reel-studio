@@ -21,9 +21,11 @@ llm:
   models:
     write: claude-opus-5-5
     check: claude-sonnet-5-5
+    learn: claude-opus-5-5   # daily learner, topic refill, trend scout: always the strongest model
   effort:
     write: high
     check: medium
+    learn: high
   prices_usd_per_mtok:     # only for the cost table; update when prices change
     claude-opus-5-5:   {input: 4.0, output: 20.0}
     claude-sonnet-5-5: {input: 2.0, output: 10.0}
@@ -48,9 +50,13 @@ publish:                   # docs/providers/postiz.md; slots and platforms are p
     url: ${POSTIZ_URL:-}                 # backend URL incl. /api, e.g. http://host.docker.internal:4007/api
     api_key: ${POSTIZ_API_KEY:-}
 
+metrics:                   # numbers of published posts at 1h/24h/72h/7d, for the daily learner (docs/learning.md)
+  provider: ${METRICS_PROVIDER:-auto}    # auto (the publisher, when it can read numbers) | none | fake
+  fake: {}
+
 notify:                    # docs/providers/notifications.md
   providers: ${NOTIFY_PROVIDERS:-}       # comma list: telegram, email (empty = no messages)
-  events: [produced, uploaded, problem]
+  events: [produced, uploaded, problem, learned]
   telegram:
     bot_token: ${TELEGRAM_BOT_TOKEN:-}
     chat_id: ${TELEGRAM_CHAT_ID:-}

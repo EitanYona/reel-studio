@@ -4,6 +4,7 @@ The channel.yaml is generated; the prompts come from templates/niche/prompts/<fo
 again with the same answers changes nothing, so a setup script can call it every time."""
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -123,10 +124,57 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "publish": {"timezone": timezone, "days_ahead": 7},
         "review": {"max_rounds": 2},
         "formats": blocks,
+        "daily": dict(DEFAULT_DAILY),
     }
     head = (f"# Made by `studio channel create {slug}`. Edit freely; running the command again with\n"
             "# other answers needs --update (it rewrites this file). See docs/configuration.md.\n")
     return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+
+DEFAULT_DAILY = {"at": "06:00", "learn": True, "topics_refill": {"below": 10, "to": 30}}
+_DAILY_LINE = re.compile(r"^daily:")
+
+
+def _daily_text(text: str) -> str | None:
+    """The top-level `daily:` block of a channel.yaml, as text (None when absent)."""
+    lines, out, inside = text.splitlines(), [], False
+    for line in lines:
+        if _DAILY_LINE.match(line):
+            inside = True
+        elif inside and line and not line[0].isspace() and not line.startswith("#"):
+            break
+        if inside:
+            out.append(line)
+    while out and not out[-1].strip():
+        out.pop()
+    return "\n".join(out) + "\n" if out else None
+
+
+def replace_daily(text: str, block: str | None) -> str:
+    """channel.yaml text with its top-level `daily:` block replaced by `block` (None removes it).
+    Other lines and comments stay as they are."""
+    out, inside = [], False
+    for line in text.splitlines():
+        top = bool(line) and not line[0].isspace()
+        if top and _DAILY_LINE.match(line):
+            inside = True
+            continue
+        if inside:
+            if top and not line.startswith("#"):
+                inside = False
+            else:                  # indented, blank or comment lines belong to the block
+                continue
+        out.append(line)
+    body = "\n".join(out).rstrip("\n") + "\n"
+    if block:
+        body += block if block.endswith("\n") else block + "\n"
+    return body
+
+
+def daily_block(daily: dict[str, Any] | None) -> str | None:
+    if not daily:
+        return None
+    return yaml.safe_dump({"daily": daily}, sort_keys=False, allow_unicode=True, width=100)
 
 
 def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience: str,
@@ -148,6 +196,8 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
     dest = Path(dest_root or settings["channels_dir"]) / slug
     file = dest / "channel.yaml"
     old = file.read_text() if file.exists() else None
+    if old is not None:                    # the daily tasks are set with `channel daily`: keep them
+        text = replace_daily(text, _daily_text(old))
     if old == text:
         return dest
     if old is not None and not update:
