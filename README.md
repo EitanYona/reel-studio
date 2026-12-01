@@ -2,7 +2,7 @@
 
 Self-hosted pipeline that turns a list of topics into narrated short videos (9:16, ready for Reels, Shorts and TikTok). An LLM writes and reviews the script, a TTS engine voices it, and a Pillow + ffmpeg renderer cuts the video with word-timed captions. Everything runs in Docker on your own machine, with Postgres as the only moving part between steps. You bring your own model keys; nothing is sent anywhere else.
 
-**Status: v0.1 alpha.** It works end to end, the interfaces may still change, and publishing is not built yet.
+**Status: v0.1 alpha.** It works end to end, including scheduling posts through Postiz. The interfaces may still change.
 
 ## How it works
 
@@ -13,15 +13,19 @@ flowchart LR
     PG -->|SKIP LOCKED + LISTEN/NOTIFY| L[worker llm<br/>script, review]
     PG --> V[worker tts<br/>voice]
     PG --> R[worker render<br/>video]
-    L --> S[(storage<br/>/data)]
+    PG --> P[worker publish<br/>next free slot]
+    L --> S[(storage<br/>local or S3)]
     V --> S
     R --> S
+    S --> P
     L -.-> A[[LLM provider<br/>anthropic, claude-code or fake]]
     V -.-> K[[TTS provider<br/>kokoro or fake]]
-    L & V & R -->|job done, advance story| PG
+    P -.-> Z[[publish provider<br/>none, postiz or fake]]
+    L & V & R & P -.-> N[[notify<br/>telegram, email]]
+    L & V & R & P -->|job done, advance story| PG
 ```
 
-A story moves through the channel's pipeline (`script → review → voice → render`). Each stage is a job in Postgres; a worker of the right role claims it, writes the artifact to storage and advances the story. Details: [docs/architecture.md](docs/architecture.md).
+A story moves through the channel's pipeline (`script → review → voice → render → publish`). Each stage is a job in Postgres; a worker of the right role claims it, writes the artifact to storage and advances the story. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Quick start
 
@@ -32,7 +36,7 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` asks two things (bundled or your own Postgres, and which Claude you use), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key. Run it again any time to change your choices.
+`setup.sh` asks two things (bundled or your own Postgres, and which Claude you use), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key. Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones.
 
 The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt.
 
@@ -46,7 +50,7 @@ docker compose run --rm orchestrator story add demo "Why octopuses have three he
 
 # watch it move
 docker compose run --rm orchestrator status
-docker compose logs -f worker-llm worker-tts worker-render
+docker compose logs -f worker-llm worker-tts worker-render worker-publish
 ```
 
 Finished videos land in the `studio-data` volume under `stories/<id>/video/<version>/final.mp4` (with `cover.jpg`). Copy them out:
@@ -73,11 +77,29 @@ Canned scripts, but a real voice from the bundled Kokoro server and a real video
 
 `run-once` pushes one story through every stage in a single process, which is also the fastest way to check the renderer.
 
+## Publishing
+
+Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g. 10:30, 14:00, 17:00). The `publish` stage gives a finished video the channel's next free slot within `days_ahead` days and schedules it on the channel's platforms. When every slot is taken, the job waits until one opens.
+
+`PUBLISH_PROVIDER` picks the service:
+
+| `PUBLISH_PROVIDER` | What happens |
+|---|---|
+| `none` (default) | Nothing is posted; videos stay in storage. |
+| `postiz` | Schedules the post in your own [Postiz](https://docs.postiz.com). Setup: [docs/providers/postiz.md](docs/providers/postiz.md). |
+| `fake` | Takes a slot and logs it, posts nothing. For tests. |
+
+`studio status` lists the next posts.
+
+## Notifications
+
+Optional messages on Telegram, email or both when a video is produced (with the video), scheduled, or has a problem. A failed message never fails a job. Setup: [docs/providers/notifications.md](docs/providers/notifications.md).
+
 ## Configuration
 
-- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, optional `KOKORO_URL`, `STORAGE_PATH`, `RENDER_FONT`). See [.env.example](.env.example).
-- `studio.yaml`: providers, models, worker timing, daily budget. `${VAR}` and `${VAR:-default}` are expanded from the environment.
-- `channels/<slug>/channel.yaml`: one folder per channel, with its voice, look, topics and pipeline.
+- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and optional Postiz, S3, Telegram and SMTP values). See [.env.example](.env.example).
+- `studio.yaml`: providers, models, worker timing, publishing, notifications, daily budget. `${VAR}` and `${VAR:-default}` are expanded from the environment.
+- `channels/<slug>/channel.yaml`: one folder per channel, with its voice, look, topics, posting slots, budget and pipeline.
 
 `studio.yaml` and `channels/` are mounted read-only, so config changes need no rebuild, only a restart. Every key with its default: [docs/configuration.md](docs/configuration.md).
 
@@ -104,6 +126,7 @@ The orchestrator picks the next unused topic whenever the channel has fewer than
   docker compose up -d --scale worker-render=3
   ```
   Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so any number of them can share one queue, on one machine or several.
+- **Several machines**: every machine needs the same `DATABASE_URL` and S3 storage (`STORAGE_PROVIDER=s3`), because local storage is one machine's disk. Run only the workers you want on each. S3 setup: [docs/providers/s3.md](docs/providers/s3.md).
 - **One-shot mode**: `studio orchestrator --once` and `studio worker --role render --once` do one pass and exit, for cron or CI.
 - **External Postgres**: clear `COMPOSE_PROFILES` in `.env` (the bundled `postgres` service then stays off) and set `DATABASE_URL` to your server.
   > Use a **direct or session-mode** connection. Workers rely on `LISTEN/NOTIFY`, which transaction-mode poolers break: Supabase's pooler on port **6543**, Neon's `-pooler` hostnames and PgBouncer in transaction mode. On Supabase use the direct connection (port 5432) or the session pooler.
@@ -114,24 +137,27 @@ The orchestrator picks the next unused topic whenever the channel has fewer than
 | Command | What it does |
 |---|---|
 | `studio migrate` | Create or update the database schema |
-| `studio doctor` | Check config, database, providers, ffmpeg and font |
-| `studio status` | Stories, stages, open jobs and today's cost |
+| `studio doctor` | Check config, database, providers (storage, LLM, TTS, publish, notify), ffmpeg and font |
+| `studio status` | Stories, stages, open and failed jobs, next posts, today's cost |
 | `studio channel list \| on \| off <slug>` | List channels, turn one on or off |
 | `studio story add <channel> "<topic>"` | Queue a topic now |
-| `studio orchestrator [--once]` | Reconcile loop: start stories, reclaim stale jobs, guard the budget |
-| `studio worker --role llm\|tts\|render [--once]` | Process jobs of one role |
+| `studio orchestrator [--once]` | Reconcile loop: start stories, reclaim stale jobs, guard the budgets |
+| `studio worker --role llm\|tts\|render\|publish [--once]` | Process jobs of one role |
 | `studio run-once <channel> "<topic>"` | Run one story through every stage in-process |
 
 In Docker, prefix with `docker compose run --rm orchestrator` (the image's entrypoint is `studio`).
 
 ## Roadmap
 
-- **M2: publishing.** A Postiz provider (you run Postiz yourself; it is AGPL, so it is not bundled), S3-compatible storage, a scheduler for posting slots, and a notifier.
-- **M3: multi-channel templates.** Reusable looks and pipelines across channels.
-- **M4: release hardening.** Images on a registry, fuller docs, CI.
+- **M3: multi-channel templates.** Reusable looks and pipelines across channels, and the pipeline fully as config.
+- **M4: release hardening.** CI, an OpenAI-compatible TTS provider, hardening, fuller docs.
+
+There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d --build`). The image bundles the Claude Code CLI, whose terms need checking before an image is published.
 
 ## Licence
 
 [GNU AGPL-3.0](LICENSE). You can use, change and self-host reel-studio. If you run a modified version as a service for others, you must publish your changes under the same licence.
 
 Bundled third-party tools keep their own terms: Kokoro-FastAPI (Apache-2.0) runs as a separate container, and the Docker image installs the Claude Code CLI at build time under Anthropic's terms.
+
+Postiz (AGPL-3.0) is separate software that you run yourself. reel-studio only calls its public HTTP API. The optional `compose.postiz.yml` only pulls its official, unmodified image (and the databases it needs).

@@ -187,7 +187,7 @@ def publish(ctx: StageContext) -> None:
         ctx.save_artifact("publish", {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
                           {"posted": False, "reason": why})
         return
-    provider = type(ctx.publisher).__name__
+    provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
     row = _take_slot(ctx, conf, provider)
     if row["ref"] is None:
         _, vfiles = video

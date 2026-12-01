@@ -1,7 +1,7 @@
 # reel-studio stack. Docker Compose v2 (tested with v2.2.1).
 #
-#   cp .env.example .env        # then set ANTHROPIC_API_KEY and the Postgres password
-#   docker compose up -d
+#   ./setup.sh                  # writes .env (generated passwords, your Claude token), starts the stack
+#   docker compose up -d --build
 #   docker compose up -d --scale worker-render=3   # more render workers
 #
 # Bundled Postgres runs under the "db" profile (COMPOSE_PROFILES=db in .env).
