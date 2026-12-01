@@ -84,21 +84,56 @@ The renderer ignores these fields in phase 1 and uses them in phase 2. The direc
 | `fact_check` | agent (web tool) if `agent` provider set, else llm | check | Lists the claims, flags unsourced, disputed or overstated ones, and proposes a safer wording. The llm-only mode can't browse, so it only flags claims. **On by default for non-fiction** (history, science, news, explainers) and **off for fiction**. `kit generate` sets `kit.yaml: fact_check: web \| flag \| off` from the niche and format, and the user can override it. |
 | `hook` (optional) | llm | check | Writes 3 alternative hooks and cliffhangers, then a blind score picks the best. Never blocks. |
 
-**Cost:** each episode needs about 2–4 extra `check`-model calls, which is a few cents and fits in `budget.daily_usd`.
+**Cost:** see §5.
 
 **Templates:**
 - `facts` gets `lint → cold_read → fact_check`.
 - `serial` gets `lint → cold_read` (plus `fact_check` when the niche is factual).
 - `longform` gets all of them.
 
-## 5. Onboarding (at most two new questions)
+## 5. Cost (explicit budget for every new stage)
+
+The kit must not raise cost before we optimise. Every new stage declares a token budget in its pipeline entry:
+
+```yaml
+budget: {in: 3000, out: 600, web: 0}
+```
+
+The worker passes `out` as `max_tokens` and caps tool uses at `web`. When a stage's measured usage goes over its budget, it logs a warning and its notes are treated as warnings, so the story never stalls.
+
+The add-only `llm.models.fast` tier defaults to Haiku. Its price goes in `prices_usd_per_mtok`.
+
+| Stage | Model | Runs | Input tokens per run | Output per run | Rule |
+|---|---|---|---|---|---|
+| `lint` | none (code) | every video | 0 | 0 | Free. Runs before any LLM gate, so cheap fixes never cost a model call. |
+| `cold_read` | `fast` (Haiku); Sonnet (`check`) only if the user sets it | every video, at most 2 rounds | ≤ 2,000 (this script plus the previous episode's script; no kit, no research) | ≤ 400 | Sees the script only. After 2 rounds its notes become warnings. |
+| `fact_check` | `check` (Sonnet) through the agent role | non-fiction only (`kit.yaml: fact_check`), one pass, no re-check loop | ≤ 12,000 including web results | ≤ 1,500 | At most 3 web uses. It returns fixes once. The writer applies them inside its normal review round. |
+| `shots` (director) | `check` | every video | ≤ 4,000 (script, `{kit_style}`, locked cast and sets) | ≤ 2,500 | One pass. In phase 1 a bad shot plan never blocks. |
+| `hook` (optional) | `fast` | off by default | ≤ 1,500 | ≤ 500 | Never blocks. |
+| `kit generate` | `write` (Opus) | once per channel, plus explicit `--update` | ≤ 4,000 | ≤ 8,000 | A one-time cost per channel, not per video. It is not counted in a story's budget; it is recorded in `costs` with `story_id` null. |
+| Writer and reviewer prompts | unchanged models | — | about 1,500 more (`{kit_rules}`, `{kit_cast}`) | unchanged | `rules.md` is kept to 600 words or fewer. `kit check` warns when it is longer. |
+
+**Expected extra per short:**
+- fiction: about 9,000 input and 4,000 output tokens;
+- non-fiction: about 21,000 input and 5,500 output tokens.
+
+With today's `prices_usd_per_mtok` (Sonnet; Haiku is cheaper), that is at most about 10 US cents per video.
+
+On the Claude subscription (`claude-code`), the amounts are the same; they are counted as usage, not dollars.
+
+**Verification in Phase B tests:**
+- Run a story through the FakeLLM, which reports fixed token counts per call. Read the `costs` rows per stage (`provider`, `model`, `input_tokens`, `output_tokens`) and assert each is within its declared `budget`.
+- A second test asserts that `fact_check` writes no rows for a fiction channel.
+- A third test asserts that `kit generate` writes exactly one row with `story_id` null.
+
+## 6. Onboarding (at most two new questions)
 
 1. **"Characters?"** Choices: *a small recurring cast (recommended for stories)*, *one host*, or *no characters (text and shapes only)*. The default is picked by niche: stories and serial get a cast, facts and lists get one host.
 2. **"Any reference? (optional)"** A channel URL, image paths or a sentence about the look you want. Default: none.
 
 Look, niche, audience and format are already asked. The kit is generated right after channel creation and before the preview, so the first preview already uses it.
 
-## 6. Rendering phases
+## 7. Rendering phases
 
 | Phase | What ships | What changes on screen |
 |---|---|---|
@@ -111,14 +146,14 @@ Look, niche, audience and format are already asked. The kit is generated right a
 - **Speed:** about 125 ms per character draw, so phase 2 has to cache sprites.
 - **Still needed:** a short design pass on proportions, and a 3/4 view.
 
-## 7. Order of work (Phase B, after the onboarding PR is merged and the owner says yes)
+## 8. Order of work (Phase B, after the onboarding PR is merged and the owner says yes)
 
 1. Kit schema, `templates/kit/` defaults, and `kit check` with the lint and its tests.
 2. `kit generate` with a FakeLLM branch, plus `channelgen` and onboarding hooks.
 3. Prompt variables, the shot fields, and the gates in all three templates. The demo channel still renders unchanged.
 4. Phase 2 renderer, in its own PR, if the spike is approved.
 
-## 8. Owner decisions (2026-12-01)
+## 9. Owner decisions (2026-12-01)
 
 - **Series recap line:** on by default. Each episode after the first has one short recap line.
 - **Flat cartoon:** the default free-tier look. A premium look comes later, through more styles or image generation with the user's own key (phase 3).
