@@ -54,7 +54,7 @@ Any section whose title starts with `OWNER` is kept word for word across rewrite
 
 The learner, the topic refill and the trend scout all run on `llm.models.learn`, the strongest model, which defaults to the same model as `write`. There is no cheaper fallback.
 
-A budget never makes a task use a cheaper model. A task over the daily budget waits for the next day on the same model, and the `problem` notification says so. Task costs count toward the channel's and the install's daily budget, in the `costs` table with `channel` and `task_id`.
+A budget never makes a daily task use a cheaper model, and never stops it: for these tasks a budget only raises an alert (`problem`). Story jobs keep their existing behaviour (they wait for the next day). A trends run that hits its search cap fails at once instead of retrying. Task costs count toward the channel's and the install's daily budget, in the `costs` table with `channel` and `task_id`.
 
 ## Where the results live
 
@@ -87,7 +87,7 @@ Prompt files can use `{playbook}`, which is empty while the channel has none. A 
 
 | `metrics.provider` | Numbers from |
 |---|---|
-| `auto` (default) | The publisher, when it can read numbers back. Postiz can ([providers/postiz.md](providers/postiz.md#numbers-metrics)). With `PUBLISH_PROVIDER=none` there are no numbers, so no metrics tasks run and `learn` skips. |
+| `auto` (default) | The publisher, when it can read numbers back, for the posts it published itself. Postiz can ([providers/postiz.md](providers/postiz.md#numbers-metrics)). With `PUBLISH_PROVIDER=none` there are no numbers, so no metrics tasks run and `learn` skips. |
 | `fake` | Made-up, repeatable numbers (`metrics.fake.by_story` can set them per story), for tests and demos. |
 | `none` | Off. |
 

@@ -231,12 +231,11 @@ def process_task(conn: psycopg.Connection, task: dict[str, Any], settings: dict[
             if open_:
                 raise Defer(now + timedelta(minutes=10), f"waiting for today's {before}")
         if task["role"] == "llm":
+            # budgets only raise alerts for the daily tasks: learning runs, on the same model
             why = pipeline.over_budget(conn, settings, channel)
-            if why:
-                if notify:
-                    notify("problem", f"⚠️ {channel.get('name', task['channel'])}: {task['task']} waits, {why}."
-                                      " It runs on the same model when the budget allows (never a cheaper one).")
-                raise Defer(pipeline.tomorrow(), why)
+            if why and notify:
+                notify("problem", f"⚠️ {channel.get('name', task['channel'])}: {why}; the daily"
+                                  f" {task['task']} still runs on the same model (budgets never downgrade it).")
         handler = (run or handlers())[task["task"]]
         from studio.worker import _Heartbeat
         with tempfile.TemporaryDirectory(prefix=f"studio-task-{task['id']}-") as tmp, \

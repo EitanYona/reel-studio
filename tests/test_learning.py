@@ -139,7 +139,7 @@ def test_schedule_once_a_day(conn, tmp_path):
 
 
 @pytestmark_db
-def test_learner_skips_without_new_numbers_and_respects_budget(conn, tmp_path):
+def test_learner_skips_without_new_numbers_and_budget_only_alerts(conn, tmp_path):
     from studio import tasks
     from studio.orchestrator import sync_channels
     channels = _channels(tmp_path)
@@ -151,16 +151,16 @@ def test_learner_skips_without_new_numbers_and_respects_budget(conn, tmp_path):
     assert tasks.process_task(conn, task, _settings(), channels, prov)
     row = conn.execute("select status, result from channel_tasks where id = %s", (tid,)).fetchone()
     assert row["status"] == "done" and "skipped" in row["result"] and llm.calls == []
-    # over the channel budget: the task waits (same model later), with an alert
+    # over the channel budget: an alert, and the learner still runs on the same model
     sent = []
     conn.execute("insert into costs (channel, provider, usd) values ('demo', 'x', 9)")
     channels["demo"]["budget"] = {"daily_usd": 1}
     tid = tasks.add_task(conn, "demo", "learn", "manual-2")
     task = conn.execute("update channel_tasks set status = 'running' where id = %s returning *", (tid,)).fetchone()
     prov["notify"] = lambda e, t, video=None: sent.append((e, t))
-    assert not tasks.process_task(conn, task, _settings(), channels, prov)
-    row = conn.execute("select status, last_error from channel_tasks where id = %s", (tid,)).fetchone()
-    assert row["status"] == "queued" and "budget" in row["last_error"] and sent[0][0] == "problem"
+    assert tasks.process_task(conn, task, _settings(), channels, prov)
+    assert conn.execute("select status from channel_tasks where id = %s", (tid,)).fetchone()["status"] == "done"
+    assert sent[0][0] == "problem" and "same model" in sent[0][1]
 
 
 @pytestmark_db
@@ -221,3 +221,62 @@ def test_the_loop_numbers_to_playbook_to_next_script(conn, tmp_path):
     again = tasks.schedule(conn, channels, settings)
     assert not conn.execute("select 1 from channel_tasks where id = any(%s) and task <> 'metrics'",
                             (again or [0],)).fetchone()
+
+
+def test_turn_cap_is_not_retried():
+    import json
+
+    from studio.contracts import ProviderError
+    from studio.providers.agent_claude_code import parse_agent_result
+    out = json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True})
+    with pytest.raises(ProviderError) as e:
+        parse_agent_result(out, "", 1, "m")
+    assert e.value.retryable is False
+
+
+@pytestmark_db
+def test_learn_commands(tmp_path, monkeypatch, capsys, conn):
+    import json
+
+    from studio import learning
+    from tests.test_cli import run, write_settings
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STUDIO_CONFIG", str(write_settings(tmp_path, URL)))
+    rc, data, _ = run(capsys, "channel", "create", "space", "--niche", "space", "--audience", "teens", "--json")
+    assert rc == 0, data
+    rc, data, _ = run(capsys, "learn", "run", "space", "--task", "learn", "--json")
+    assert rc == 0 and data["queued"]["learn"]
+    learning.save_doc(conn, "space", "playbook.md", "## Working\n- short hooks")
+    rc, data, _ = run(capsys, "learn", "show", "space", "--json")
+    assert rc == 0 and "short hooks" in data["docs"]["playbook.md"]["text"]
+    assert data["tasks"][0]["task"] == "learn" and data["daily"]["learn"] == {"min_new": 1}
+    rc, data, _ = run(capsys, "learn", "export", "space", "--json")
+    assert rc == 0 and data["written"] == ["channels/space/learning/playbook.md"]
+    assert "short hooks" in (tmp_path / "channels/space/learning/playbook.md").read_text()
+    rc, data, _ = run(capsys, "channel", "daily", "space", "--refill-below", "50", "--refill-to", "10", "--json")
+    assert rc == 1 and "must be more" in data["error"]
+    json.dumps(data)
+
+
+@pytestmark_db
+def test_task_heartbeat_and_wakeup(conn):
+    """The long-running worker path: add_task wakes a listening worker of its role, and a running
+    task's locked_at is kept fresh by the heartbeat on channel_tasks."""
+    import time
+
+    from studio import db, queue, tasks
+    from studio.worker import _Heartbeat
+    conn.execute("insert into channels (slug, enabled) values ('demo', true)")
+    listener = db.connect(URL)
+    queue.listen(listener, "llm")
+    tid = tasks.add_task(conn, "demo", "learn", "k1")
+    assert queue.wait(listener, "llm", 2) is True
+    task = queue.claim(conn, "llm", "w", table="channel_tasks")
+    assert task["id"] == tid
+    conn.execute("update channel_tasks set locked_at = now() - interval '1 hour' where id = %s", (tid,))
+    with _Heartbeat({"database_url": URL}, tid, every=0.1, table="channel_tasks"):
+        time.sleep(0.5)
+    fresh = conn.execute("select locked_at > now() - interval '1 minute' as ok from channel_tasks where id = %s",
+                         (tid,)).fetchone()["ok"]
+    assert fresh
+    listener.close()

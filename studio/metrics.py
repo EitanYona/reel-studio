@@ -91,6 +91,15 @@ def _insert(conn: psycopg.Connection, post: PublishedPost, checkpoint: str, item
     return n
 
 
+def _source_provider(settings: dict[str, Any]) -> str | None:
+    """The posts.provider the metrics source can read: the publisher's name for `auto`; None (any)
+    for the fake source."""
+    conf = settings.get("metrics") or {}
+    if (conf.get("provider") or "auto") == "auto":
+        return str((settings.get("publish") or {}).get("provider") or "") or None
+    return None
+
+
 def run_task(ctx: Any) -> dict[str, Any]:
     """The `metrics` channel task: fetch and store the numbers of every due post of the channel."""
     source: MetricsSource | None = make_metrics(ctx.settings)
@@ -99,7 +108,9 @@ def run_task(ctx: Any) -> dict[str, Any]:
     if hasattr(source, "now"):
         source.now = ctx.now     # the fake source picks its numbers by post age
     slug = ctx.channel["slug"]
-    due_list = due_posts(ctx.conn, slug, ctx.now)
+    want = _source_provider(ctx.settings)
+    due_list = [(row, cp) for row, cp in due_posts(ctx.conn, slug, ctx.now)
+                if want is None or row["provider"] == want]   # a ref from another publisher means nothing here
     rows = errors = 0
     for row, checkpoint in due_list:
         post = PublishedPost(story_id=row["story_id"], channel=slug, provider=row["provider"], ref=row["ref"],

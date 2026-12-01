@@ -63,6 +63,10 @@ def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) ->
         r = json.loads(stdout)
     except json.JSONDecodeError:
         r = None
+    if isinstance(r, dict) and r.get("subtype") == "error_max_turns":
+        # the turn cap is a hard limit (trends: max searches): running it again would only
+        # spend the same tokens and hit the same cap
+        raise ProviderError("agent stopped at its turn limit (--max-turns)", retryable=False)
     if not isinstance(r, dict) or r.get("is_error") or r.get("subtype") != "success":
         msg = (r.get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"
