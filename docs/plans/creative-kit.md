@@ -84,45 +84,58 @@ The renderer ignores these fields in phase 1 and uses them in phase 2. The direc
 | `fact_check` | agent (web tool) if `agent` provider set, else llm | check | Lists the claims, flags unsourced, disputed or overstated ones, and proposes a safer wording. The llm-only mode can't browse, so it only flags claims. **On by default for non-fiction** (history, science, news, explainers) and **off for fiction**. `kit generate` sets `kit.yaml: fact_check: web \| flag \| off` from the niche and format, and the user can override it. |
 | `hook` (optional) | llm | check | Writes 3 alternative hooks and cliffhangers, then a blind score picks the best. Never blocks. |
 
-**Cost:** see §5.
+**Cost and quality:** see §5 and §5b.
 
 **Templates:**
 - `facts` gets `lint → cold_read → fact_check`.
 - `serial` gets `lint → cold_read` (plus `fact_check` when the niche is factual).
 - `longform` gets all of them.
 
-## 5. Cost (explicit budget for every new stage)
+## 5. Quality rule (comes before cost)
 
-The kit must not raise cost before we optimise. Every new stage declares a token budget in its pipeline entry:
+**Quality wins over cost whenever the two conflict.**
+
+1. **Models.** Writing, rewriting and gate readers never move to a cheaper model to save tokens.
+   - The writer (and `kit generate`) stays on the strongest model (`write`).
+   - The cold reader, the fact gate and the director run on Sonnet (`check`).
+   - Haiku (an add-only `llm.models.fast` tier) is used only for mechanical, low-judgement jobs: formatting, classification and blind scoring.
+2. **Budgets are observed ceilings, not cuts.** A budget never truncates output (no `max_tokens` set from it), never skips a step and never lowers a gate's verdict. Going over a budget writes a warning in the logs and the daily digest, nothing else.
+3. **Cost changes need proof.** Any later cost change (model, effort, fewer rounds, shorter prompts) ships only after a side-by-side test against the current version:
+   - same topics;
+   - judged blind;
+   - checked by the owner;
+   - no quality loss.
+
+## 5b. Cost (observed budget for every new stage)
+
+Every new stage declares its expected use in its pipeline entry. This is for alerts and tests only.
 
 ```yaml
-budget: {in: 3000, out: 600, web: 0}
+budget: {in: 3000, out: 600, web: 3}   # alert when exceeded; never a limit
 ```
 
-The worker passes `out` as `max_tokens` and caps tool uses at `web`. When a stage's measured usage goes over its budget, it logs a warning and its notes are treated as warnings, so the story never stalls.
+The cold reader's round cap and "copy gates never park a story" are existing never-stall rules, not cost rules.
 
-The add-only `llm.models.fast` tier defaults to Haiku. Its price goes in `prices_usd_per_mtok`.
-
-| Stage | Model | Runs | Input tokens per run | Output per run | Rule |
+| Stage | Model | Runs | Expected input per run | Expected output | Notes |
 |---|---|---|---|---|---|
-| `lint` | none (code) | every video | 0 | 0 | Free. Runs before any LLM gate, so cheap fixes never cost a model call. |
-| `cold_read` | `fast` (Haiku); Sonnet (`check`) only if the user sets it | every video, at most 2 rounds | ≤ 2,000 (this script plus the previous episode's script; no kit, no research) | ≤ 400 | Sees the script only. After 2 rounds its notes become warnings. |
-| `fact_check` | `check` (Sonnet) through the agent role | non-fiction only (`kit.yaml: fact_check`), one pass, no re-check loop | ≤ 12,000 including web results | ≤ 1,500 | At most 3 web uses. It returns fixes once. The writer applies them inside its normal review round. |
-| `shots` (director) | `check` | every video | ≤ 4,000 (script, `{kit_style}`, locked cast and sets) | ≤ 2,500 | One pass. In phase 1 a bad shot plan never blocks. |
-| `hook` (optional) | `fast` | off by default | ≤ 1,500 | ≤ 500 | Never blocks. |
-| `kit generate` | `write` (Opus) | once per channel, plus explicit `--update` | ≤ 4,000 | ≤ 8,000 | A one-time cost per channel, not per video. It is not counted in a story's budget; it is recorded in `costs` with `story_id` null. |
-| Writer and reviewer prompts | unchanged models | — | about 1,500 more (`{kit_rules}`, `{kit_cast}`) | unchanged | `rules.md` is kept to 600 words or fewer. `kit check` warns when it is longer. |
+| `lint` | none (code) | every video | 0 | 0 | Free. Runs before the LLM gates, so mechanical fixes never use a model. |
+| `cold_read` | `check` (Sonnet) | every video, at most 2 rounds | ~2,000 | ~400 | Sees only this script and the previous episode's, as a real viewer would. That narrow input is for quality, and it also happens to be cheap. |
+| `fact_check` | `check` (Sonnet), agent role with web | non-fiction only (`kit.yaml: fact_check`), one pass | ~12,000 including web results | ~1,500 | Expected web uses: 3 or fewer; more raises an alert. A runaway guard stops it at 10 and marks the gate incomplete for the owner. It never passes silently. |
+| `shots` (director) | `check` (Sonnet) | every video | ~4,000 | ~2,500 | One pass. In phase 1 a bad shot plan never blocks. |
+| `hook` (optional) | writes the alternatives on `write`, blind scoring on `fast` (Haiku) | off by default | ~1,500 | ~500 | Never blocks. |
+| `kit generate` | `write` (Opus) | once per channel, plus explicit `--update` | ~4,000 | ~8,000 | A one-time cost per channel. Recorded in `costs` with `story_id` null. |
+| Writer and reviewer prompts | unchanged | — | ~1,500 more (`{kit_rules}`, `{kit_cast}`) | unchanged | `kit check` warns when `rules.md` is over 600 words, for clarity. Nothing is cut automatically. |
 
 **Expected extra per short:**
 - fiction: about 9,000 input and 4,000 output tokens;
 - non-fiction: about 21,000 input and 5,500 output tokens.
 
-With today's `prices_usd_per_mtok` (Sonnet; Haiku is cheaper), that is at most about 10 US cents per video.
+With today's `prices_usd_per_mtok` (all on Sonnet), that is about 10 US cents per video.
 
 On the Claude subscription (`claude-code`), the amounts are the same; they are counted as usage, not dollars.
 
 **Verification in Phase B tests:**
-- Run a story through the FakeLLM, which reports fixed token counts per call. Read the `costs` rows per stage (`provider`, `model`, `input_tokens`, `output_tokens`) and assert each is within its declared `budget`.
+- Run a story through the FakeLLM, which reports fixed token counts per call. Read the `costs` rows per stage (`provider`, `model`, `input_tokens`, `output_tokens`) and assert each is within its declared `budget`. Then a run with an over-budget fake reply asserts that the stage still completes in full and that only an alert is raised.
 - A second test asserts that `fact_check` writes no rows for a fiction channel.
 - A third test asserts that `kit generate` writes exactly one row with `story_id` null.
 
