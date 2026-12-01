@@ -20,3 +20,4 @@ Dockerfile
 compose*.yaml
 compose*.yml
 .DS_Store
+postiz.env

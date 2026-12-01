@@ -1,0 +1,32 @@
+"""Publisher that posts nothing: for tests and dry runs."""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from studio.contracts import ProviderError, PublishRequest, PublishResult
+
+from .publish_postiz import utc_iso
+
+log = logging.getLogger(__name__)
+
+
+class FakePublisher:
+    def __init__(self, conf: dict[str, Any] | None = None):
+        conf = conf or {}
+        self.fail_times = int(conf.get("fail_times") or 0)
+        self.published: list[PublishRequest] = []
+
+    def check(self) -> str:
+        return "fake publisher (nothing is posted)"
+
+    def publish(self, req: PublishRequest) -> PublishResult:
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise ProviderError("fake publisher failure (fail_times)", retryable=True)
+        date = utc_iso(req.when)
+        platforms = [p.get("platform") for p in req.platforms]
+        log.info("fake publish story %s at %s on %s (nothing posted)", req.story_id, date, platforms)
+        self.published.append(req)
+        return PublishResult(ref=f"fake-{req.story_id}-{int(req.when.timestamp())}",
+                             detail={"platforms": platforms, "date": date})

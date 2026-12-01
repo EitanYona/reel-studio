@@ -1,7 +1,7 @@
 # reel-studio stack. Docker Compose v2 (tested with v2.2.1).
 #
-#   cp .env.example .env        # then set ANTHROPIC_API_KEY and the Postgres password
-#   docker compose up -d
+#   ./setup.sh                  # writes .env (generated passwords, your Claude token), starts the stack
+#   docker compose up -d --build
 #   docker compose up -d --scale worker-render=3   # more render workers
 #
 # Bundled Postgres runs under the "db" profile (COMPOSE_PROFILES=db in .env).
@@ -23,6 +23,30 @@ x-studio: &studio
     STORAGE_PATH: ${STORAGE_PATH:-/data}
     STUDIO_CONFIG: ${STUDIO_CONFIG:-studio.yaml}
     RENDER_FONT: ${RENDER_FONT:-/usr/share/fonts/opentype/inter/Inter-Bold.otf}
+    STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+    S3_ENDPOINT: ${S3_ENDPOINT:-}
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_PREFIX: ${S3_PREFIX:-}
+    S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
+    PUBLISH_PROVIDER: ${PUBLISH_PROVIDER:-none}
+    POSTIZ_URL: ${POSTIZ_URL:-}
+    POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
+    NOTIFY_PROVIDERS: ${NOTIFY_PROVIDERS:-}
+    TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-}
+    SMTP_TLS: ${SMTP_TLS:-starttls}
+    NOTIFY_EMAIL_TO: ${NOTIFY_EMAIL_TO:-}
+  # lets the stack reach services on the host, e.g. Postiz from compose.postiz.yml
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   restart: unless-stopped
   volumes:
     - studio-data:/data
@@ -96,6 +120,11 @@ services:
         condition: service_completed_successfully
       kokoro:
         condition: service_healthy
+
+  # Posts finished videos into the channel's next free slot (light: network only)
+  worker-publish:
+    <<: *studio
+    command: ["worker", "--role", "publish"]
 
   # Scale with: docker compose up -d --scale worker-render=3
   worker-render:

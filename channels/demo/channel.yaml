@@ -19,6 +19,20 @@ video:
   accent: "#FACC15"
   text: "#FFFFFF"
 
+budget:
+  daily_usd: 3               # this channel's LLM spend per day; the install-wide cap is limits.daily_budget_usd
+
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). Without a publisher the video
+# just stays in storage. A finished video takes the next free slot within days_ahead days.
+publish:
+  timezone: Europe/London
+  slots: ["10:30", "14:00", "17:00"]   # local times; quote them
+  days_ahead: 7
+  platforms:
+    - {platform: youtube}
+    - {platform: tiktok}
+    - {platform: instagram}
+
 review:
   max_rounds: 2              # review fails -> script is rewritten with the notes, at most this many times
 
@@ -28,3 +42,4 @@ pipeline:
   - {stage: review, role: llm, prompt: prompts/reviewer.md, model: check, on_fail: script}
   - {stage: voice,  role: tts}
   - {stage: render, role: render}
+  - {stage: publish, role: publish}

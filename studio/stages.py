@@ -2,11 +2,18 @@
 from __future__ import annotations
 
 import json
+import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from studio.contracts import ProviderError, StageContext
+from psycopg.types.json import Jsonb
+
+from studio import slots
+from studio.contracts import Defer, ProviderError, PublishRequest, StageContext
 from studio.pipeline import stage_entry
+
+log = logging.getLogger("studio.stages")
 
 SCRIPT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -138,8 +145,80 @@ def render(ctx: StageContext) -> None:
     post.write_text(f"{data.get('caption', '').strip()}\n\n{tags}".strip() + "\n")
     ctx.save_artifact("video", {"final.mp4": result.video, "cover.jpg": result.cover,
                                 "post.txt": post}, {"title": data.get("title")})
+    if ctx.notify:
+        ctx.notify("produced", f"🎬 {ctx.channel['name']}: \"{data.get('title')}\" is ready"
+                               f" (story #{ctx.story['id']})", video=result.video)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _take_slot(ctx: StageContext, conf: dict[str, Any], provider: str) -> dict[str, Any]:
+    """This story's slot: the one it already holds, else the next free one. Race-safe through
+    unique (channel, slot_at); raises Defer when the next days_ahead days are full."""
+    conn, story, slug = ctx.conn, ctx.story, ctx.channel["slug"]
+    now = _now()
+    row = conn.execute("select * from posts where story_id = %s", (story["id"],)).fetchone()
+    lead = float(conf.get("lead_minutes", 15))
+    if row and row["ref"] is None and (row["slot_at"] - now).total_seconds() < lead * 60:
+        conn.execute("delete from posts where id = %s", (row["id"],))   # missed it: take a later one
+        row = None
+    if row:
+        return row
+    for slot in slots.candidate_slots(now, conf):
+        row = conn.execute("insert into posts (story_id, channel, slot_at, provider) values (%s, %s, %s, %s)"
+                           " on conflict do nothing returning *", (story["id"], slug, slot, provider)).fetchone()
+        if row:
+            return row
+    until = slots.window_reopens(now, conf)
+    raise Defer(until, f"no free slot in the next {conf.get('days_ahead', 7)} days")
+
+
+def publish(ctx: StageContext) -> None:
+    """Schedule the finished video in the channel's next free posting slot."""
+    conf = ctx.channel.get("publish") or {}
+    found = _read_json(ctx, "script", "script.json")
+    video = ctx.load_artifact("video")
+    if found is None or video is None:
+        raise RuntimeError("publish: needs script and video artifacts")
+    if ctx.publisher is None or not conf.get("platforms"):
+        why = "no publisher configured" if ctx.publisher is None else "no platforms in channel.yaml publish:"
+        ctx.save_artifact("publish", {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
+                          {"posted": False, "reason": why})
+        return
+    provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
+    row = _take_slot(ctx, conf, provider)
+    if row["ref"] is None:
+        _, vfiles = video
+        script_data = found[1]
+        req = PublishRequest(story_id=ctx.story["id"], channel=ctx.channel["slug"],
+                             title=script_data.get("title") or ctx.story["topic"],
+                             caption=vfiles["post.txt"].read_text().strip() if "post.txt" in vfiles
+                             else script_data.get("caption", ""),
+                             video=vfiles["final.mp4"], cover=vfiles.get("cover.jpg"),
+                             when=row["slot_at"], platforms=conf["platforms"])
+        try:
+            result = ctx.publisher.publish(req)
+        except ProviderError as exc:
+            if not exc.retryable:      # give the slot back to the next video
+                ctx.conn.execute("delete from posts where id = %s and ref is null", (row["id"],))
+            raise
+        row = ctx.conn.execute("update posts set ref = %s, detail = %s, posted_at = now() where id = %s"
+                               " returning *", (result.ref, Jsonb(result.detail), row["id"])).fetchone()
+    when = row["slot_at"].astimezone(slots.ZoneInfo(conf["timezone"]))
+    out = {"posted": True, "provider": row["provider"], "ref": row["ref"], "slot": row["slot_at"].isoformat(),
+           "platforms": [p["platform"] for p in conf["platforms"]]}
+    ctx.save_artifact("publish", {"publish.json": _write_json(ctx, "publish.json", {**out, "detail": row["detail"]})}, out)
+    if ctx.notify:
+        ctx.notify("uploaded", f"📅 {ctx.channel['name']}: \"{req_title(found[1], ctx)}\" scheduled for "
+                               f"{when:%a %d %b %H:%M} ({conf['timezone']}) on {', '.join(out['platforms'])}")
+
+
+def req_title(script_data: dict[str, Any], ctx: StageContext) -> str:
+    return script_data.get("title") or ctx.story["topic"]
 
 
 HANDLERS: dict[str, Callable[[StageContext], None]] = {
-    "script": script, "review": review, "voice": voice, "render": render,
+    "script": script, "review": review, "voice": voice, "render": render, "publish": publish,
 }

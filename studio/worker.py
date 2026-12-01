@@ -13,7 +13,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from studio import db, pipeline, queue
-from studio.contracts import LLMResult, ProviderError, StageContext
+from studio.contracts import Defer, LLMResult, ProviderError, StageContext
 from studio.stages import HANDLERS
 
 log = logging.getLogger("studio.worker")
@@ -26,11 +26,14 @@ def _lazy_render(**kwargs):
 
 def build_providers(settings: dict[str, Any], role: str) -> dict[str, Any]:
     """Only what the role needs, so a tts worker never needs an LLM key."""
-    from studio.providers import make_llm, make_storage, make_tts
+    from studio.notify import make_notify
+    from studio.providers import make_llm, make_publisher, make_storage, make_tts
     return {"storage": make_storage(settings),
             "llm": make_llm(settings) if role == "llm" else None,
             "tts": make_tts(settings) if role == "tts" else None,
-            "render": _lazy_render}
+            "publisher": make_publisher(settings) if role == "publish" else None,
+            "render": _lazy_render,
+            "notify": make_notify(settings)}
 
 
 def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, workdir: Path,
@@ -76,9 +79,15 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
                 channels: dict[str, dict[str, Any]], providers: dict[str, Any]) -> bool:
     """Run one claimed job. Returns True when the stage succeeded."""
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
+    notify = providers.get("notify")
     try:
         channel = channels[story["channel"]]
-        handler = HANDLERS[job["stage"]]
+        entry = pipeline.stage_entry(channel, job["stage"])
+        handler = HANDLERS[entry.get("handler") or job["stage"]]
+        if job["role"] == "llm":           # budget is enforced right before any LLM work
+            why = pipeline.over_budget(conn, settings, channel)
+            if why:
+                raise Defer(pipeline.tomorrow(), why)
         with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp:
             workdir = Path(tmp)
             load, save, cost = _artifact_io(conn, story["id"], job["id"], providers["storage"],
@@ -86,8 +95,15 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
             ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
                                llm=providers.get("llm"), tts=providers.get("tts"),
                                storage=providers["storage"], render=providers.get("render"),
-                               load_artifact=load, save_artifact=save, add_cost=cost)
+                               publisher=providers.get("publisher"), stage=entry,
+                               load_artifact=load, save_artifact=save, add_cost=cost,
+                               notify=notify, conn=conn)
             handler(ctx)
+    except Defer as d:
+        queue.defer(conn, job["id"], d.until, d.reason)
+        log.info("job %s (%s story %s) waits until %s: %s",
+                 job["id"], job["stage"], job["story_id"], d.until, d.reason)
+        return False
     except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
         retryable = exc.retryable if isinstance(exc, ProviderError) else True
         status = queue.fail(conn, job["id"], traceback.format_exc(), retryable)
@@ -96,11 +112,14 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
         if status == "failed":
             conn.execute("update stories set status = 'failed', note = %s, updated_at = now()"
                          " where id = %s", (f"{job['stage']}: {exc}"[:500], job["story_id"]))
+            if notify:
+                notify("problem", f"❌ story #{job['story_id']} failed at {job['stage']}: {str(exc)[:300]}"
+                                  f"\n{story['topic'] if story else ''}")
         return False
     queue.complete(conn, job["id"])
     log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
     try:
-        pipeline.advance(conn, job["story_id"], channels, settings)
+        pipeline.advance(conn, job["story_id"], channels, settings, notify=notify)
     except Exception:  # the orchestrator retries advancing on its next tick
         log.exception("advance after job %s failed", job["id"])
     return True
@@ -143,7 +162,7 @@ def drive_story(conn: psycopg.Connection, settings: dict[str, Any],
     from studio.orchestrator import sync_channels
     sync_channels(conn, channels)
     story_id = pipeline.add_story(conn, channel, topic)
-    pipeline.advance(conn, story_id, channels, settings)
+    pipeline.advance(conn, story_id, channels, settings, notify=(providers or {}).get("notify"))
     built: dict[str, dict[str, Any]] = {}
     for _ in range(max_steps):
         story = conn.execute("select * from stories where id = %s", (story_id,)).fetchone()

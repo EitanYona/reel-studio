@@ -53,10 +53,13 @@ def cmd_doctor(args) -> int:
     if not check("providers import", lambda: mods.setdefault("p", __import__("studio.providers", fromlist=["x"])) and None):
         return 1
     providers = mods["p"]
-    makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts}
+    makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts,
+              "publish": providers.make_publisher}
     for name, make in makers.items():
         def probe(make=make, name=name):
             obj = make(settings)
+            if obj is None:
+                return "not configured (videos stay in storage; set PUBLISH_PROVIDER to post them)"
             if name == "storage":
                 with tempfile.TemporaryDirectory() as tmp:
                     src, back = Path(tmp) / "probe.txt", Path(tmp) / "back.txt"
@@ -69,6 +72,13 @@ def cmd_doctor(args) -> int:
                 return obj.check() or None
             return type(obj).__name__
         check(name, probe)
+
+    def notifiers():
+        made = providers.make_notifiers(settings)
+        if not made:
+            return "not configured (set NOTIFY_PROVIDERS for Telegram or email messages)"
+        return "; ".join(n.check() if hasattr(n, "check") else type(n).__name__ for n in made)
+    check("notify", notifiers)
 
     def ffmpeg():
         import shutil
@@ -101,6 +111,12 @@ def cmd_status(args) -> int:
                           " order by id desc limit 10"):
         last = (r["last_error"] or "").strip().splitlines()
         print(f"  job {r['id']} story {r['story_id']} {r['stage']}: {last[-1] if last else ''}")
+    print("next posts:")
+    for r in conn.execute("select p.story_id, p.channel, p.slot_at, p.ref, s.topic from posts p"
+                          " join stories s on s.id = p.story_id where p.slot_at > now() - interval '1 day'"
+                          " order by p.slot_at limit 15"):
+        state = "scheduled" if r["ref"] else "reserved"
+        print(f"  {r['slot_at']:%Y-%m-%d %H:%M %Z} {r['channel']:<12} story {r['story_id']} {state}: {r['topic'][:40]}")
     total = conn.execute("select coalesce(sum(usd), 0) as usd from costs").fetchone()["usd"]
     print(f"cost today ${pipeline.cost_today(conn):.4f}, total ${float(total):.4f}")
     return 0
@@ -192,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     orc.add_argument("--once", action="store_true")
     orc.set_defaults(fn=cmd_orchestrator)
     wk = sub.add_parser("worker")
-    wk.add_argument("--role", required=True, choices=["llm", "tts", "render"])
+    wk.add_argument("--role", required=True, choices=list(config.ROLES))
     wk.add_argument("--once", action="store_true")
     wk.set_defaults(fn=cmd_worker)
     ro = sub.add_parser("run-once")
