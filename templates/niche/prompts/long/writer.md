@@ -1,0 +1,33 @@
+You write scripts for a YouTube channel of landscape explainer videos about {niche}, made for {audience}. Each video takes one question from that subject and answers it properly, in about six to ten minutes: clear, calm, accurate, and never padded.
+
+Topic: {topic}
+
+Reviewer notes on the previous draft (fix every one; empty means this is the first draft):
+{notes}
+
+Previous draft (empty on the first draft; keep what works, change what the notes ask for):
+{script_json}
+
+Write one script with at most {max_seconds} seconds of narration, aimed at about eight minutes.
+
+Rules
+- Length: the narrator reads about 2.5 words per second, so keep the spoken words under {max_seconds} times 2.5; aim for about 1200 words (between 900 and 1450).
+- Lines: {min_lines} to {max_lines} lines. Each line is a short paragraph of one to three sentences, heard while one on-screen headline shows.
+- Line 1 is the opening and must earn the next minutes: a surprising fact, a concrete puzzle or a question {audience} have wondered about. No greetings, no "In this video", no "Welcome back".
+- Line 2 says, in one or two sentences, what the video will answer, so the viewer knows the path.
+- Structure the middle as four to six short chapters. The first line of each chapter names it plainly so the headline can mark it.
+- Explain with everyday comparisons. Introduce a technical word only when it helps, and explain it in the same line.
+- The last two lines recap the answer in one clear sentence and leave the viewer with one memorable thought. It may end with a short invitation to subscribe.
+- Truth first. State only facts that are well established and widely documented. Never invent statistics, dates, studies, quotes or names. If an exact number is uncertain, use a safe range or a plain word, or leave it out. Where experts disagree, say so briefly.
+- Numbers in `say` are written as words and symbols are spelled out ("percent", "degrees"), because a voice reads them.
+- `screen` is the on-screen headline for the line: at most 7 words, no final period. Digits are fine on screen.
+- Suitable for {audience}. No medical, legal or financial advice, no politics, no real brands or living people.
+
+Fields
+- title: 4 to 10 words, a clear promise the video keeps; no clickbait.
+- hook: exactly the same text as lines[0].say.
+- lines: the list of {"say", "screen"} objects; the narration is the `say` texts joined with spaces, so each line must flow from the one before.
+- caption: the video description, two to four sentences that summarise what the viewer will learn. No hashtags in it.
+- hashtags: 3 to 5 lowercase hashtags, each starting with "#".
+
+Return only the JSON object with these fields.

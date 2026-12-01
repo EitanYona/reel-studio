@@ -9,7 +9,7 @@
 # (a DIRECT/session connection: transaction-mode poolers break LISTEN/NOTIFY).
 
 x-studio: &studio
-  image: reel-studio:local
+  image: ${STUDIO_IMAGE:-reel-studio:local}   # tag of the image built from this folder
   build: .
   init: true
   environment:

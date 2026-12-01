@@ -42,6 +42,14 @@ class FakeLLM:
             data = {"series_title": t[:60], "logline": f"A short series about {t}.",
                     "episodes": [{"title": f"Part {i + 1}", "summary": f"Part {i + 1} of the story about {t}."}
                                  for i in range(n)]}
+        elif "topics" in props:            # studio/topics.py: numbered on from the existing ones
+            m = re.search(r"exactly (\d+) new topics", prompt)
+            n = int(m.group(1)) if m else 5
+            niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
+            niche = niche.group(1).strip() if niche else "the channel"
+            have = re.search(r"already has (\d+) existing topics", prompt)
+            start = int(have.group(1)) + 1 if have else 1
+            data = {"topics": [f"{niche}: idea {i}" for i in range(start, start + n)]}
         elif "passed" in props:
             data = {"passed": True, "notes": []}
         else:

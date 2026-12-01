@@ -77,64 +77,235 @@ def _publish_block(pub: Any, where: str) -> dict[str, Any]:
     return pub
 
 
-def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    root = Path(settings["channels_dir"])
-    channels: dict[str, dict[str, Any]] = {}
-    if not root.is_dir():
-        raise ValueError(f"channels_dir not found: {root}")
-    for file in sorted(root.glob("*/channel.yaml")):
-        where = str(file)
+FORMATS = ("shorts", "long")             # keys of a channel's `formats:` block
+# What each format kind looks like unless its block says otherwise.
+FORMAT_VIDEO = {"shorts": {"width": 1080, "height": 1920, "fps": 30, "max_seconds": 55},
+                "long": {"width": 1920, "height": 1080, "fps": 24, "max_seconds": 600}}
+FORMAT_LINES = {"shorts": [4, 7], "long": [35, 60]}      # script lines when a stage sets none
+FORMAT_KEYS = ("video", "publish", "pipeline", "voice", "budget", "review", "stories_in_flight",
+               "per_day", "per_week")                # what a format block may set
+_MERGED = ("video", "publish", "voice", "budget", "review")   # dict keys merged over the top level
+
+
+def _limit(value: Any, where: str) -> int | None:
+    """per_day / per_week / max_per_day / max_per_week: unset, or a whole number >= 1."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{where} must be a whole number of at least 1")
+    return value
+
+
+def _check_pipeline(ch: dict[str, Any], where: str, folder: Path) -> None:
+    """Validate and fill defaults of a pipeline channel (or one format view of it)."""
+    _require(ch, ["name", "topics_file", "pipeline", "voice", "video"], where)
+    if not isinstance(ch["pipeline"], list) or not ch["pipeline"]:
+        raise ValueError(f"{where}: pipeline must be a non-empty list")
+    seen: list[str] = []
+    for i, entry in enumerate(ch["pipeline"]):
+        at = f"{where}: pipeline[{i}]"
+        _require(entry, ["stage", "role"], at)
+        if entry["role"] not in ROLES:
+            raise ValueError(f"{at} role must be one of {', '.join(ROLES)}")
+        handler = entry.get("handler") or entry["stage"]
+        if handler not in HANDLERS:
+            raise ValueError(f"{at}: unknown handler {handler!r} (stage name or `handler:`);"
+                             f" valid: {', '.join(HANDLERS)}")
+        if handler in LLM_HANDLERS:
+            if not entry.get("prompt"):
+                raise ValueError(f"{at}: {handler} stages need a prompt file")
+            if not (folder / entry["prompt"]).is_file():
+                raise ValueError(f"{at}: prompt file {entry['prompt']} not found in {folder}")
+        if "on_fail" in entry and entry["on_fail"] not in seen:
+            raise ValueError(f"{at} on_fail must name an earlier stage")
+        if entry.get("lines") is not None:
+            lines = entry["lines"]
+            if not (isinstance(lines, list) and len(lines) == 2 and all(isinstance(n, int) for n in lines)
+                    and 1 <= lines[0] <= lines[1]):
+                raise ValueError(f"{at}: lines must be [min, max]")
+        if entry["stage"] in seen:
+            raise ValueError(f"{at}: stage {entry['stage']!r} appears twice")
+        seen.append(entry["stage"])
+    ch.setdefault("enabled", False)
+    ch.setdefault("stories_in_flight", 1)
+    ch.setdefault("review", {}).setdefault("max_rounds", 2)
+    ch["publish"] = _publish_block(ch.get("publish"), where)
+    budget = ch.get("budget") or {}
+    if budget.get("daily_usd") not in (None, ""):
+        budget["daily_usd"] = float(budget["daily_usd"])
+    ch["budget"] = budget
+
+
+def _format_block(top: dict[str, Any], fmt: str, block: Any, where: str, folder: Path) -> dict[str, Any]:
+    """One `formats.<fmt>` block, normalised: its own keys plus the effective video, publish and
+    pipeline. Validated as the view a story of this format runs with."""
+    from studio.looks import resolve
+    if not isinstance(block, dict):
+        raise ValueError(f"{where} must be a mapping")
+    unknown = sorted(set(block) - set(FORMAT_KEYS))
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}; allowed: {', '.join(FORMAT_KEYS)}")
+    view = {k: v for k, v in top.items() if k != "formats"}
+    for key, value in block.items():
+        if key in _MERGED:
+            view[key] = {**(top.get(key) or {}), **(value or {})}
+        else:
+            view[key] = value
+    # geometry: top-level video < the kind's defaults < the block's own video
+    view["video"] = resolve({**(top.get("video") or {}), **FORMAT_VIDEO[fmt], **(block.get("video") or {})},
+                            top.get("look"))
+    if isinstance(view.get("pipeline"), list):
+        view["pipeline"] = [dict(e, lines=list(FORMAT_LINES[fmt]))
+                            if isinstance(e, dict) and (e.get("handler") or e.get("stage")) == "script"
+                            and e.get("lines") is None else e for e in view["pipeline"]]
+    _check_pipeline(view, where, folder)
+    out = {k: view[k] for k in block if k in view}
+    out.update(video=view["video"], publish=view["publish"], pipeline=view["pipeline"],
+               per_day=_limit(block.get("per_day"), f"{where}.per_day"),
+               per_week=_limit(block.get("per_week"), f"{where}.per_week"))
+    return out
+
+
+def _slot_overlap(formats: dict[str, dict[str, Any]], where: str) -> None:
+    """posts has unique (channel, slot_at): two formats may not post at the same moment.
+    Compared in UTC on a winter and a summer day, so different time zones are covered too."""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from studio.slots import parse_time
+    taken: dict[tuple[int, str], str] = {}
+    year = date.today().year
+    for fmt, block in formats.items():
+        pub = block["publish"]
+        for day in (date(year, 1, 15), date(year, 7, 15)):
+            for t in pub["slots"]:
+                utc = datetime.combine(day, parse_time(t), tzinfo=ZoneInfo(pub["timezone"])).astimezone(
+                    ZoneInfo("UTC"))
+                key = (day.month, utc.strftime("%H:%M"))
+                if key in taken and taken[key] != fmt:
+                    raise ValueError(f"{where}: formats {taken[key]} and {fmt} both post at {t}"
+                                     f" ({pub['timezone']}); give each format its own publish.slots")
+                taken[key] = fmt
+
+
+def load_channel(file: Path) -> dict[str, Any]:
+    """Load and validate one channels/<slug>/channel.yaml. Raises ValueError."""
+    from studio.looks import resolve
+    file = Path(file)
+    where = str(file)
+    try:
         ch = _expand(yaml.safe_load(file.read_text()) or {})
-        if ch.get("planner") == "serial":       # a story of files and episodes (studio/serial.py)
-            from studio.serial import validate
-            _require(ch, ["name", "topics_file", "stages", "voice", "video"], where)
-            validate(ch, where)
-            ch.setdefault("enabled", False)
-            ch.setdefault("stories_in_flight", 1)
-            ch["slug"] = file.parent.name
-            ch["dir"] = file.parent
-            channels[ch["slug"]] = ch
-            continue
-        _require(ch, ["name", "topics_file", "pipeline", "voice", "video"], where)
-        if not isinstance(ch["pipeline"], list) or not ch["pipeline"]:
-            raise ValueError(f"{where}: pipeline must be a non-empty list")
-        seen: list[str] = []
-        for i, entry in enumerate(ch["pipeline"]):
-            at = f"{where}: pipeline[{i}]"
-            _require(entry, ["stage", "role"], at)
-            if entry["role"] not in ROLES:
-                raise ValueError(f"{at} role must be one of {', '.join(ROLES)}")
-            handler = entry.get("handler") or entry["stage"]
-            if handler not in HANDLERS:
-                raise ValueError(f"{at}: unknown handler {handler!r} (stage name or `handler:`);"
-                                 f" valid: {', '.join(HANDLERS)}")
-            if handler in LLM_HANDLERS:
-                if not entry.get("prompt"):
-                    raise ValueError(f"{at}: {handler} stages need a prompt file")
-                if not (file.parent / entry["prompt"]).is_file():
-                    raise ValueError(f"{at}: prompt file {entry['prompt']} not found in {file.parent}")
-            if "on_fail" in entry and entry["on_fail"] not in seen:
-                raise ValueError(f"{at} on_fail must name an earlier stage")
-            if entry.get("lines") is not None:
-                lines = entry["lines"]
-                if not (isinstance(lines, list) and len(lines) == 2 and all(isinstance(n, int) for n in lines)
-                        and 1 <= lines[0] <= lines[1]):
-                    raise ValueError(f"{at}: lines must be [min, max]")
-            if entry["stage"] in seen:
-                raise ValueError(f"{at}: stage {entry['stage']!r} appears twice")
-            seen.append(entry["stage"])
+    except yaml.YAMLError as e:
+        raise ValueError(f"{where}: not valid YAML: {e}") from None
+    if not isinstance(ch, dict):
+        raise ValueError(f"{where}: must be a mapping of keys")
+    if ch.get("planner") == "serial":       # a story of files and episodes (studio/serial.py)
+        from studio.serial import validate
+        if ch.get("formats"):
+            raise ValueError(f"{where}: formats: is not supported with planner: serial")
+        _require(ch, ["name", "topics_file", "stages", "voice", "video"], where)
+        validate(ch, where)
+        ch.setdefault("enabled", False)
+        ch.setdefault("stories_in_flight", 1)
+        ch["formats"] = {}
+        ch["slug"] = file.parent.name
+        ch["dir"] = file.parent
+        return ch
+    for key in ("niche", "audience"):
+        if ch.get(key) is not None and not isinstance(ch[key], str):
+            raise ValueError(f"{where}: {key} must be text")
+    raw_formats = ch.get("formats") or {}
+    if not isinstance(raw_formats, dict):
+        raise ValueError(f"{where}: formats must be a mapping of {', '.join(FORMATS)}")
+    if not raw_formats:                     # one pipeline for the whole channel, as before
+        if ch.get("video") is not None and ch.get("look"):
+            ch["video"] = resolve(ch["video"], ch["look"])
+        _check_pipeline(ch, where, file.parent)
+        ch["max_per_day"] = _limit(ch.get("max_per_day"), f"{where}: max_per_day")
+        ch["max_per_week"] = _limit(ch.get("max_per_week"), f"{where}: max_per_week")
+        if ch["max_per_day"] is None:
+            del ch["max_per_day"]
+        if ch["max_per_week"] is None:
+            del ch["max_per_week"]
+        ch["formats"] = {}
+    else:
+        unknown = sorted(set(raw_formats) - set(FORMATS))
+        if unknown:
+            raise ValueError(f"{where}: unknown format(s) {', '.join(unknown)}; use {', '.join(FORMATS)}")
+        for key in ("max_per_day", "max_per_week"):
+            if ch.get(key) is not None:
+                raise ValueError(f"{where}: {key} is for channels without formats;"
+                                 f" use formats.<format>.per_day / per_week")
+        _require(ch, ["name", "topics_file"], where)
+        formats = {fmt: _format_block(ch, fmt, block, f"{where}: formats.{fmt}", file.parent)
+                   for fmt, block in raw_formats.items()}
+        _slot_overlap(formats, where)
+        # the top level keeps what every format shares, normalised the same way
         ch.setdefault("enabled", False)
         ch.setdefault("stories_in_flight", 1)
         ch.setdefault("review", {}).setdefault("max_rounds", 2)
         ch["publish"] = _publish_block(ch.get("publish"), where)
+        ch["video"] = resolve(ch.get("video") or {}, ch.get("look"))
         budget = ch.get("budget") or {}
         if budget.get("daily_usd") not in (None, ""):
             budget["daily_usd"] = float(budget["daily_usd"])
         ch["budget"] = budget
-        ch["slug"] = file.parent.name
-        ch["dir"] = file.parent
+        ch["formats"] = formats
+    ch["slug"] = file.parent.name
+    ch["dir"] = file.parent
+    return ch
+
+
+def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    root = Path(settings["channels_dir"])
+    if not root.is_dir():
+        raise ValueError(f"channels_dir not found: {root}")
+    channels: dict[str, dict[str, Any]] = {}
+    for file in sorted(root.glob("*/channel.yaml")):
+        ch = load_channel(file)
         channels[ch["slug"]] = ch
     return channels
+
+
+def reload_channels(settings: dict[str, Any], last: dict[str, dict[str, Any]],
+                    logger: Any = None) -> dict[str, dict[str, Any]]:
+    """Channels as they are on disk now, for long-running loops (edits need no restart).
+    A channel whose file fails to load keeps its last good config, and the error is logged;
+    a channel whose folder is gone is dropped."""
+    import logging
+    log = logger or logging.getLogger("studio.config")
+    root = Path(settings["channels_dir"])
+    if not root.is_dir():
+        log.error("channels_dir %s not found; keeping the last good channel config", root)
+        return last
+    channels: dict[str, dict[str, Any]] = {}
+    for file in sorted(root.glob("*/channel.yaml")):
+        slug = file.parent.name
+        try:
+            channels[slug] = load_channel(file)
+        except Exception as exc:  # noqa: BLE001 - a broken edit must not stop the studio
+            if slug in last:
+                log.error("%s; keeping the last good config of %s", exc, slug)
+                channels[slug] = last[slug]
+            else:
+                log.error("%s; channel %s skipped until fixed", exc, slug)
+    return channels
+
+
+def channel_view(channel: dict[str, Any], fmt: str | None) -> dict[str, Any]:
+    """The config a story of format `fmt` runs with: the channel with the format block over it.
+    fmt None -> the channel unchanged. Raises ValueError for a format the channel lacks."""
+    if fmt is None:
+        return channel
+    formats = channel.get("formats") or {}
+    if fmt not in formats:
+        have = ", ".join(formats) or "none"
+        raise ValueError(f"channel {channel.get('slug')}: no format {fmt!r} (has: {have})")
+    view = {k: v for k, v in channel.items() if k != "formats"}
+    view.update(formats[fmt])
+    view["format"] = fmt
+    view["formats"] = {}
+    return view
 
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -153,7 +324,7 @@ def new_channel(settings: dict[str, Any], slug: str, template: str, dest_root: s
     if dest.exists():
         raise ValueError(f"{dest} already exists")
     shutil.copytree(src, dest, ignore=shutil.ignore_patterns("README.md"))
-    load_channels({**settings, "channels_dir": str(dest.parent)})     # validate the copy
+    load_channel(dest / "channel.yaml")      # validate the copy
     return dest
 
 

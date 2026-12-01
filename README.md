@@ -31,6 +31,24 @@ A story moves through the channel's pipeline (`script → review → voice → r
 
 Needs Docker with Compose v2 and about 4 GB of disk. Full walkthrough: [docs/install.md](docs/install.md).
 
+### With Claude Code: `/onboard`
+
+```sh
+git clone <this repo> reel-studio && cd reel-studio
+claude
+```
+
+Then type `/onboard`. Claude asks five short questions (what the channel is about and for whom, Shorts or
+long videos or both, how often, which look, preview first or post right away), sets everything up through
+`./studio.sh` and makes your first real video, unposted, so you can watch it before anything goes live.
+Your Claude token never goes in the chat: Claude asks you to run `./studio.sh auth claude` in your own
+terminal, which reads it from a hidden prompt. Publishing is set up only after you like the preview.
+
+Everything `/onboard` does is a plain command you can run yourself: see [docs/cli.md](docs/cli.md), and
+[AGENTS.md](AGENTS.md) for how Claude or an advanced user operates reel-studio from the command line.
+
+### Without Claude Code
+
 ```sh
 git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh

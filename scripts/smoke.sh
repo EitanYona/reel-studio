@@ -32,6 +32,11 @@ step "setup.sh with fake LLM, TTS and publisher"
 [ -f .env ] || fail "setup.sh did not write .env"
 pass "setup.sh wrote .env"
 
+step "studio.sh plain commands (no stack needed)"
+./studio.sh auth status --json | tr -d '\r' | grep -q '"ready": true' || fail "auth status: not ready"
+./studio.sh help --json | tr -d '\r' | grep -q '"command": "channel create"' || fail "help --json"
+pass "auth status ready, help --json lists commands"
+
 step "docker build"
 docker build -t reel-studio:local . || fail "docker build"
 pass "image reel-studio:local built"

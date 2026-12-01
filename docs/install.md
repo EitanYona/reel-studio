@@ -1,6 +1,6 @@
 # Install
 
-reel-studio runs as a Docker Compose stack on one machine. `./setup.sh` writes the config, builds the image and starts everything.
+reel-studio runs as a Docker Compose stack on one machine. `./setup.sh` (or `./studio.sh init`, `auth`, `up`) writes the config, builds the image and starts everything.
 
 ## No prebuilt images
 
@@ -26,22 +26,32 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` first checks that Docker is running and that Compose v2 is installed. It then asks the questions below, in this order. Every answer has a default in `[brackets]`; press Enter to accept it.
+`setup.sh` is a guided wrapper over `./studio.sh`. It checks that Docker is running and that Compose v2 is installed, asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret you need to paste. Every answer has a default in `[brackets]`; press Enter to accept it.
 
-| # | Question | Answers | What it writes |
+| # | Question | Answers | What it runs |
 |---|---|---|---|
-| 0 | `A .env already exists` (asked only when there is one) | `1` keep it, `2` change publishing, storage or notifications only, `3` replace it | nothing, the optional questions, or a new `.env` |
-| 1 | Database | `1` bundled Postgres (default), `2` your own | `COMPOSE_PROFILES=db` and a generated password, or your `DATABASE_URL` |
-| 2 | Claude | `1` subscription through Claude Code (default), `2` Anthropic API key, `3` no LLM yet (canned scripts) | `LLM_PROVIDER`, plus `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` |
-| 3 | Voice | `1` Kokoro, bundled and free (default), `2` OpenAI-compatible TTS (asks for a base URL and a key) | `TTS_PROVIDER` and its key. See [providers/tts.md](providers/tts.md). |
-| 4 | Post videos through Postiz? `(y/N)` | If yes: run Postiz on this machine too? Then the Postiz API key, which you can leave empty and add later. | `POSTIZ_URL`, and `postiz.env` when Postiz runs here. Once a key is given: `POSTIZ_API_KEY` and `PUBLISH_PROVIDER=postiz`. |
-| 5 | Use an S3-compatible bucket? `(y/N)` | If yes: endpoint, bucket, region, access key id, secret key | `STORAGE_PROVIDER=s3`, `S3_*` |
-| 6 | Set up Telegram? `(y/N)` | If yes: bot token, chat id | `NOTIFY_PROVIDERS=telegram`, `TELEGRAM_*` |
-| 7 | Start reel-studio now? `(Y/n)` | | runs `docker compose up -d --build`, then `doctor` |
+| 0 | `A .env already exists` (asked only when there is one) | `1` keep it and add only what is missing, `2` change publishing, storage or notifications only, `3` replace the provider choices (passwords and keys are kept) | `init`, the optional questions, or `init --force` |
+| 1 | Database | `1` bundled Postgres (default), `2` your own | `init` (or `init --database-url URL`) |
+| 2 | Claude | `1` subscription through Claude Code (default), `2` Anthropic API key, `3` no LLM yet (canned scripts) | `init --llm ...`, then `auth claude` or `auth key` |
+| 3 | Voice | `1` Kokoro, bundled and free (default), `2` OpenAI-compatible TTS (asks for a base URL and a key) | `init --tts ...`, then `auth openai`. See [providers/tts.md](providers/tts.md). |
+| 4 | Post videos through Postiz? `(y/N)` | If yes: run Postiz on this machine too? Then the Postiz API key, which you can add later. | `publish connect [--bundled]`, then `auth postiz` |
+| 5 | Use an S3-compatible bucket? `(y/N)` | If yes: endpoint, bucket, region, access key id, secret key | `auth s3` |
+| 6 | Set up Telegram? `(y/N)` | If yes: chat id, bot token | `auth telegram --chat-id ID` |
+| 7 | Start reel-studio now? `(Y/n)` | | `./studio.sh up` (builds, starts, waits for `doctor`) |
 
 Questions 4 to 6 are optional, and `--yes` skips them. Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
 
-Pasting a secret: the input is hidden. You may paste a token that has been wrapped over several lines. Press Enter on an empty line to finish. Spaces, quotes and a leading `#` are removed. Setup warns you if a subscription token (`sk-ant-oat...`) and an API key (`sk-ant-api...`) look swapped.
+You can also skip `setup.sh` and run the same steps yourself:
+
+```sh
+./studio.sh init                 # writes .env (mode 600), tells you which secrets are missing
+./studio.sh auth claude          # paste the token from `claude setup-token` (hidden)
+./studio.sh up                   # build, start, wait for doctor
+```
+
+`init` never changes or prints a value that is already in `.env`; it only adds missing keys (unless `--force`). Every command takes `--json`; the full list is in [cli.md](cli.md).
+
+Pasting a secret: `./studio.sh auth ...` reads it through a hidden prompt. You may paste a token that has been wrapped over several lines. Press Enter on an empty line to finish. Spaces, quotes and a leading `#` are removed. It warns you if a subscription token (`sk-ant-oat...`) and an API key (`sk-ant-api...`) look swapped. It refuses to read from a pipe; scripts use `--from-env VAR`.
 
 To create a subscription token, run this on any machine where you are logged in to Claude Code:
 
@@ -51,15 +61,15 @@ claude setup-token
 
 ### What is generated and what you paste
 
-| Generated by `setup.sh` | Pasted by you |
+| Generated by `./studio.sh init` / `publish connect --bundled` | Pasted by you (`./studio.sh auth ...`) |
 |---|---|
-| `POSTGRES_PASSWORD` (48 random hex characters) | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` |
-| `DATABASE_URL` for the bundled Postgres | `DATABASE_URL`, if you use your own Postgres |
-| `COMPOSE_PROFILES`, `LLM_PROVIDER`, `TTS_PROVIDER`, `PUBLISH_PROVIDER` | The OpenAI-compatible TTS key and base URL, if you choose that voice |
-| `postiz.env`: `POSTIZ_JWT_SECRET`, `POSTIZ_DB_PASSWORD`, `POSTIZ_PUBLIC_URL` | `POSTIZ_API_KEY`, or `POSTIZ_URL` when Postiz runs somewhere else |
-| `POSTIZ_URL=http://host.docker.internal:4007/api` when Postiz runs on this machine | `S3_*` and `TELEGRAM_*` |
+| `POSTGRES_PASSWORD` (48 random hex characters) | `CLAUDE_CODE_OAUTH_TOKEN` (`auth claude`) or `ANTHROPIC_API_KEY` (`auth key`) |
+| `DATABASE_URL` for the bundled Postgres | `DATABASE_URL`, if you use your own Postgres (`init --database-url`) |
+| `COMPOSE_PROFILES`, `LLM_PROVIDER`, `TTS_PROVIDER`, `PUBLISH_PROVIDER` | The OpenAI-compatible TTS key and base URL (`auth openai`) |
+| `postiz.env`: `POSTIZ_JWT_SECRET`, `POSTIZ_DB_PASSWORD`, `POSTIZ_PUBLIC_URL` | `POSTIZ_API_KEY`, and `POSTIZ_URL` when Postiz runs somewhere else (`auth postiz`) |
+| `POSTIZ_URL=http://host.docker.internal:4007/api` when Postiz runs on this machine | `S3_*` (`auth s3`) and `TELEGRAM_*` (`auth telegram`) |
 
-Setup writes `.env` and `postiz.env` with mode `600`, so only you can read them. Neither file is committed to git.
+`.env` and `postiz.env` are written with mode `600`, so only you can read them. Neither file is committed to git. `./studio.sh auth status` shows which secrets are set (never their values).
 
 ### Options
 
@@ -67,27 +77,27 @@ Setup writes `.env` and `postiz.env` with mode `600`, so only you can read them.
 |---|---|
 | `--llm claude-code\|anthropic\|fake` | Skips the Claude question. |
 | `--tts kokoro\|openai\|fake` | Skips the voice question. |
-| `--publish none\|fake` | Sets `PUBLISH_PROVIDER`. The default is `none`. |
+| `--publish none\|fake\|postiz` | Sets `PUBLISH_PROVIDER`. The default is `none`. |
 | `--database-url URL` | Uses your own Postgres and skips the database question. |
 | `--yes`, `-y` | Accepts every default and skips the optional questions. Without `--llm`, the default is `claude-code`, so it still needs a token from `STUDIO_LLM_TOKEN` or from a paste. |
 | `--services` | Asks only the optional questions (Postiz, S3, Telegram) and keeps the rest of `.env`. |
 | `--no-start` | Writes `.env` without starting the stack. |
-| `--force` | Replaces an existing `.env` without asking. |
+| `--force` | Replaces the provider choices in an existing `.env` (the database password and pasted keys are kept). |
 
-For scripts and CI, set `STUDIO_LLM_TOKEN` (the token or the key) in the environment:
+For scripts and CI, set `STUDIO_LLM_TOKEN` (the token or the key) and, for `--tts openai`, `STUDIO_TTS_KEY` in the environment:
 
 ```sh
 ./setup.sh --llm fake --yes                                   # no key: canned scripts, real voice and video
 STUDIO_LLM_TOKEN=sk-ant-oat... ./setup.sh --llm claude-code --yes
 ```
 
-Run `./setup.sh` again at any time to change your choices.
+Run `./setup.sh` again at any time to change your choices, or use `./studio.sh auth ...` for a single secret. After a secret changes, `./studio.sh auth` recreates the running containers for you (`docker compose up -d`).
 
 ## First start
 
 The first start builds the image and pulls Kokoro, which takes a few minutes. Kokoro then needs a minute or two to load its model. Its healthcheck allows up to 120 seconds before it counts failures. `worker-tts` waits until Kokoro is healthy.
 
-`setup.sh` runs `studio doctor` every 5 seconds for up to 5 minutes, then prints the `OK` and `FAIL` lines. Run it again yourself at any time:
+`./studio.sh up` runs `studio doctor` every 5 seconds for up to 5 minutes, then prints the `OK` and `FAIL` lines (each FAIL with a `fix:` line). Run it again yourself at any time:
 
 ```sh
 ./studio.sh doctor
@@ -95,18 +105,18 @@ The first start builds the image and pulls Kokoro, which takes a few minutes. Ko
 
 ## First video
 
-The demo channel (`channels/demo`) ships with `enabled: true`. The orchestrator starts its first topic by itself. To watch the story move:
+Nothing is made until you switch a channel on. The demo channel (`channels/demo`) ships with `enabled: false`. Make your own channel, give it topics, look at one video, then switch it on:
 
 ```sh
+./studio.sh looks list                                   # pick a look (./studio.sh looks preview renders samples)
+./studio.sh channel create space --niche "surprising space facts" --audience "curious teens and adults"
+./studio.sh topics generate space --count 20             # or: ./studio.sh topics add space "Why Saturn has rings"
+./studio.sh preview space                                # one video, never posted: previews/space-<id>.mp4
+./studio.sh channel on space
 ./studio.sh status
-docker compose logs -f worker-llm worker-tts worker-render worker-publish
 ```
 
-To add a topic of your own:
-
-```sh
-./studio.sh story add demo "Why octopuses have three hearts"
-```
+Channel and topic changes need no restart. To try the demo instead: `./studio.sh channel on demo`. To start one topic right away: `./studio.sh story add demo "Why octopuses have three hearts"`. Worker logs: `docker compose logs -f worker-llm worker-tts worker-render worker-publish`.
 
 ## Where files land
 
@@ -125,11 +135,11 @@ docker compose cp orchestrator:/data/stories ./out
 
 ## `./studio.sh`
 
-`./studio.sh <command>` runs any `studio` command in the stack's image. It is the same as `docker compose run --rm orchestrator <command>`, with one exception: for `channel new`, it mounts `./channels` writable and runs as your user, so the new channel folder is created on the host.
+`./studio.sh <command>` runs any `studio` command in the reel-studio image; [cli.md](cli.md) lists them all. Commands that need no database (`init`, `auth`, `help`, `looks`, `channel create|new|templates|show`, `topics add|list`, `publish connect`) run with a plain `docker run` as your user, with the repo mounted, so they work before `.env` exists and write files on the host. `topics generate` and `export` run in the stack's environment as your user, with `channels/` and `previews/` writable. Everything else runs like `docker compose run --rm orchestrator <command>`. `up`, `down` and `detect` run on the host. The image is built first if it is missing.
 
 ```sh
 ./studio.sh status
-./studio.sh channel new space-facts --from facts
+./studio.sh detect --json
 ```
 
 ## Troubleshooting
@@ -139,10 +149,10 @@ docker compose cp orchestrator:/data/stories ./out
 | Line | Fix |
 |---|---|
 | `FAIL  settings: settings file not found: ...` | Run the command from the repo folder, or fix `STUDIO_CONFIG`. |
-| `FAIL  database: database_url is empty: set DATABASE_URL` | Set `DATABASE_URL` in `.env`. |
+| `FAIL  database: database_url is empty: set DATABASE_URL` | Run `./studio.sh init`. |
 | `FAIL  database: ... connection refused` / `... password authentication failed` | Bundled Postgres: check `docker compose ps postgres`. The password in `DATABASE_URL` must match `POSTGRES_PASSWORD`. Postgres sets that password only when its volume is first created, so changing it later in `.env` does not change the database. |
-| ``FAIL  llm: set CLAUDE_CODE_OAUTH_TOKEN in .env (create it with `claude setup-token`)`` | Add the token to `.env`, or run `./setup.sh` again. |
-| `FAIL  llm: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment` | Add the key to `.env`. |
+| ``FAIL  llm: set CLAUDE_CODE_OAUTH_TOKEN in .env (create it with `claude setup-token`)`` | `./studio.sh auth claude`. |
+| `FAIL  llm: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment` | `./studio.sh auth key`. |
 | `FAIL  llm: 'claude' not found on PATH (install Claude Code)` | This happens only outside Docker. Install Claude Code, or set `llm.claude_binary`. |
 | `FAIL  tts: kokoro unreachable at http://kokoro:8880: ...` | Kokoro is still loading. Wait until `docker compose ps kokoro` shows `healthy`. See also [providers/tts.md](providers/tts.md). |
 | `FAIL  storage: ...` (`bucket ... does not exist`, `access denied`, `no S3 credentials`) | See [providers/s3.md](providers/s3.md). |
@@ -168,7 +178,7 @@ docker compose logs -f kokoro
 ! this looks like a transaction pooler; workers need a DIRECT/session connection (LISTEN/NOTIFY)
 ```
 
-`setup.sh` prints this when your `DATABASE_URL` contains `:6543/`, `-pooler.` or `pgbouncer`. Workers use `LISTEN/NOTIFY`, which needs a session that stays open. Use the direct connection (for Supabase, port 5432) or a session-mode pooler.
+`./studio.sh init` prints this when your `DATABASE_URL` contains `:6543/`, `-pooler.` or `pgbouncer`. Workers use `LISTEN/NOTIFY`, which needs a session that stays open. Use the direct connection (for Supabase, port 5432) or a session-mode pooler.
 
 ### Health
 

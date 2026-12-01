@@ -107,6 +107,8 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
         """Episode 1 becomes the series root; queue a story for each later episode (idempotent)."""
         root = conn.execute("update stories set series_id = id, episode = 1 where id = %s returning *",
                             (story_id,)).fetchone()
+        if pipeline.is_preview(root):          # a preview shows episode 1 only
+            return []
         have = {r["episode"] for r in conn.execute("select episode from stories where series_id = %s",
                                                    (story_id,))}
         made = []
@@ -114,8 +116,8 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
             if n in have:
                 continue
             title = f"{outline.get('series_title') or root['topic']}, episode {n}: {ep.get('title', '')}"
-            made.append(pipeline.add_story(conn, root["channel"], title[:300], series_id=story_id,
-                                           episode=n, meta={"outline": outline}))
+            made.append(pipeline.add_story(conn, root["channel"], title[:300], format=root.get("format"),
+                                           series_id=story_id, episode=n, meta={"outline": outline}))
         return made
 
     def add_cost(result: LLMResult) -> None:
@@ -133,7 +135,11 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
     notify = providers.get("notify")
     try:
-        channel = channels[story["channel"]]
+        channel = pipeline.story_channel(channels, story)
+        if channel is None:      # removed from the config (or not loading): wait, as advance does
+            from datetime import datetime, timedelta, timezone
+            raise Defer(datetime.now(timezone.utc) + timedelta(minutes=10),
+                        f"channel {story['channel']} (format {story.get('format')}) is not in the config")
         serial = channel.get("planner") == "serial"
         entry = {} if serial else pipeline.stage_entry(channel, job["stage"])
         handler = _handler(channel, entry.get("handler") or job["stage"])
@@ -189,8 +195,9 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
                conn: psycopg.Connection | None = None, providers: dict[str, Any] | None = None,
                worker_id: str | None = None) -> bool:
     """Process jobs for a role. once=True handles at most one job; returns whether it ran one."""
-    from studio.config import load_channels, load_settings
+    from studio.config import load_channels, load_settings, reload_channels
     settings = settings or load_settings(os.environ.get("STUDIO_CONFIG", "studio.yaml"))
+    reload = channels is None and not once    # read from disk: pick up edits before every job
     channels = channels if channels is not None else load_channels(settings)
     conn = conn or db.connect(settings)
     providers = providers or build_providers(settings, role)
@@ -211,6 +218,8 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
     while True:
         job = queue.claim(conn, role, worker_id)
         if job:
+            if reload:
+                channels = reload_channels(settings, channels, log)
             process_job(conn, job, settings, channels, providers)
         else:
             queue.wait(listener, role, poll)
@@ -218,11 +227,32 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
 
 def drive_story(conn: psycopg.Connection, settings: dict[str, Any],
                 channels: dict[str, dict[str, Any]], channel: str, topic: str,
-                providers: dict[str, Any] | None = None, max_steps: int = 40) -> dict[str, Any]:
-    """Dev helper: create a story and run it to done/parked in this process."""
+                providers: dict[str, Any] | None = None, max_steps: int = 40, *,
+                format: str | None = None, publish: bool = True,
+                preview_seconds: float | None = None) -> dict[str, Any]:
+    """Create a story and run it to done/parked in this process (run-once, preview).
+
+    format: which of the channel's formats (default: its first; None for a channel without
+    `formats:`). publish=False makes a preview: the story is marked meta.preview, its view has
+    no publish stages (it cannot post, whoever runs it) and it counts for no limits.
+    preview_seconds: narrate only the leading script lines that fit in about that many seconds."""
+    import time
+
+    from studio.config import channel_view
     from studio.orchestrator import sync_channels
+    if channel not in channels:
+        raise ValueError(f"no channel {channel!r}; have: {', '.join(channels) or 'none'}")
+    formats = channels[channel].get("formats") or {}
+    if format is None and formats:
+        format = next(iter(formats))
+    channel_view(channels[channel], format)        # ValueError for a format the channel lacks
+    meta: dict[str, Any] = {}
+    if not publish:
+        meta["preview"] = True
+    if preview_seconds is not None:
+        meta["preview_seconds"] = float(preview_seconds)
     sync_channels(conn, channels)
-    story_id = pipeline.add_story(conn, channel, topic)
+    story_id = pipeline.add_story(conn, channel, topic, format=format, meta=meta)
     pipeline.advance(conn, story_id, channels, settings, notify=(providers or {}).get("notify"))
     built: dict[str, dict[str, Any]] = {}
     for _ in range(max_steps):
@@ -232,7 +262,16 @@ def drive_story(conn: psycopg.Connection, settings: dict[str, Any],
         job = conn.execute("select * from jobs where story_id = %s and status = 'queued'"
                            " and run_after <= now() order by id limit 1", (story_id,)).fetchone()
         if job is None:
-            break
+            # a worker of the running stack may hold this story's job: wait for it (bounded)
+            deadline = time.monotonic() + 60 * float(settings.get("workers", {}).get("job_timeout_minutes", 30))
+            while time.monotonic() < deadline and conn.execute(
+                    "select 1 from jobs where story_id = %s and status = 'running'", (story_id,)).fetchone():
+                time.sleep(2)
+            if not conn.execute("select 1 from jobs where story_id = %s and status = 'queued'"
+                                " and run_after <= now()", (story_id,)).fetchone() and \
+                    conn.execute("select status from stories where id = %s", (story_id,)).fetchone()["status"] == "active":
+                break
+            continue
         role = job["role"]
         if providers is None and role not in built:
             built[role] = build_providers(settings, role)

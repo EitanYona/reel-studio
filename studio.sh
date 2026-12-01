@@ -1,14 +1,260 @@
 #!/usr/bin/env bash
-# Run a `studio` command in the stack's image, from the repo folder:
-#   ./studio.sh status
-#   ./studio.sh channel new space-facts --from facts      (writes channels/space-facts on this machine)
-# Same as `docker compose run --rm orchestrator ...` (other commands need the stack up), except that
-# `channel new` can write to ./channels (the stack itself mounts channels/ read-only) and
-# `channel new|templates` work with the stack down.
+# Run reel-studio commands from the repo folder:
+#   ./studio.sh init                 write .env (generated passwords), build the image, start
+#   ./studio.sh auth claude          paste your Claude token (hidden)
+#   ./studio.sh channel create space --niche "surprising space facts" --audience "curious teens"
+#   ./studio.sh preview space        make one video without posting it -> previews/space-<id>.mp4
+#   ./studio.sh status | doctor | help        (every command takes --json; see docs/cli.md)
+#
+# Each command runs the `studio` CLI in the reel-studio image, in one of three ways:
+#   plain        docker run, repo mounted at /repo, as your user: works before .env exists
+#   stack-write  docker compose run --no-deps as your user, channels/ and previews/ writable
+#   stack        docker compose run --rm orchestrator (the stack's environment and database)
+# up, down and detect run here on the host. STUDIO_IMAGE overrides the image tag (plain and compose;
+# compose.yaml reads it too). Default reel-studio:local.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [ "${1:-}" = channel ] && { [ "${2:-}" = new ] || [ "${2:-}" = templates ]; }; then   # no database needed
-  exec docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
-    -v "$PWD/channels:/app/channels" -v "$PWD/templates:/app/templates:ro" orchestrator "$@"
-fi
-exec docker compose run --rm orchestrator "$@"
+
+IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
+# Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show topics:add topics:list publish:connect"
+STACK_WRITE="topics:generate export"
+HOST="up down detect"
+
+JSON=0
+for a in "$@"; do [ "$a" = "--json" ] && JSON=1; done
+if [ -t 0 ] && [ -t 1 ]; then INTERACTIVE=1; else INTERACTIVE=0; fi
+
+say() { printf '%s\n' "$*" >&2; }
+in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+has_flag() { local f="$1" a; shift; for a in "$@"; do [ "$a" = "$f" ] && return 0; done; return 1; }
+json_str() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+fail() { # fail "message" "hint": one JSON object with --json, else text on stderr
+  if [ "$JSON" = 1 ]; then
+    printf '{"ok": false, "error": %s, "hint": %s}\n' "$(json_str "$1")" "$(json_str "${2:-}")"
+  else
+    say "error: $1"; [ -z "${2:-}" ] || say "hint: $2"
+  fi
+  exit 1
+}
+
+transport_of() { # transport_of CMD [SUB]
+  if in_list "$1" "$HOST"; then echo host
+  elif in_list "$1:${2:-}" "$PLAIN" || in_list "$1" "$PLAIN"; then echo plain
+  elif in_list "$1:${2:-}" "$STACK_WRITE" || in_list "$1" "$STACK_WRITE"; then echo stack-write
+  else echo stack; fi
+}
+
+need_docker() {
+  command -v docker >/dev/null 2>&1 || fail "Docker is not installed" "https://docs.docker.com/get-docker/"
+  docker info >/dev/null 2>&1 || fail "Docker is installed but not running" "start Docker, then run this again"
+}
+
+ensure_image() {
+  need_docker
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    say "building $IMAGE (the first time takes a few minutes)"
+    docker build -t "$IMAGE" . 1>&2 || fail "docker build failed" "see the build output above"
+  fi
+}
+
+need_env() {
+  [ -f .env ] || fail "no .env yet" "run ./studio.sh init first"
+  need_docker
+}
+
+project_name() { # compose's default project name: the folder name, normalised
+  local p="${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}"
+  printf '%s' "$p" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-'
+}
+
+stack_running() {
+  [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$(project_name)" \
+    --filter label=com.docker.compose.service=orchestrator 2>/dev/null)" ]
+}
+
+run_plain() {
+  ensure_image
+  local tty=(-i) envs=() prev="" a
+  [ "$INTERACTIVE" = 1 ] && tty=(-i -t)
+  for a in "$@"; do   # --from-env VAR: pass the variable into the container by name, never its value
+    [ "$prev" = "--from-env" ] && envs+=(-e "$a")
+    case "$a" in --from-env=*) envs+=(-e "${a#--from-env=}") ;; esac
+    prev="$a"
+  done
+  docker run --rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    --add-host host.docker.internal:host-gateway \
+    -v "$PWD:/repo" -w /repo -e STUDIO_CONFIG=/repo/studio.yaml \
+    ${envs[@]+"${envs[@]}"} "$IMAGE" "$@"
+}
+
+compose_tty() { # -T unless interactive and not capturing the output (CAPTURE=1)
+  if [ "$INTERACTIVE" = 0 ] || [ "${CAPTURE:-0}" = 1 ]; then echo "-T"; fi
+}
+
+run_stack_write() {
+  need_env
+  mkdir -p channels previews     # created by you, not by Docker as root
+  local t; t="$(compose_tty)"
+  mkdir -p "${OUT_DIR:-previews}"
+  docker compose run --rm --no-deps ${t:+"$t"} --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/channels:/app/channels" -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
+}
+
+cmd_export() { # export ID [--out DIR]: DIR (default previews) is mounted at /out
+  local args=() out=previews prev="" a
+  for a in "$@"; do
+    if [ "$prev" = "--out" ]; then out="$a"; args+=(/out); prev=""; continue; fi
+    case "$a" in --out=*) out="${a#--out=}"; args+=(--out=/out); prev=""; continue ;; esac
+    args+=("$a"); prev="$a"
+  done
+  if ! has_flag --out "$@" && ! printf '%s\n' "$@" | grep -q '^--out='; then args+=(--out /out); fi
+  OUT_DIR="$out" CAPTURE=1 run_stack_write export "${args[@]}" | sed "s#/out/#${out%/}/#g"
+}
+
+run_stack() {
+  need_env
+  local t; t="$(compose_tty)"
+  docker compose run --rm ${t:+"$t"} orchestrator "$@"
+}
+
+# ---------- host verbs ----------
+
+host_detect() {
+  local present=false running=false compose="" mem="" cpus="" claude=false envf=false image=false stack=false gb=null
+  if command -v docker >/dev/null 2>&1; then
+    present=true
+    if docker info >/dev/null 2>&1; then
+      running=true
+      mem="$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)"
+      cpus="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
+      if docker image inspect "$IMAGE" >/dev/null 2>&1; then image=true; fi
+      if stack_running; then stack=true; fi
+    fi
+    compose="$(docker compose version --short 2>/dev/null || true)"
+  fi
+  if [ -z "$mem" ]; then
+    if [ -r /proc/meminfo ]; then mem="$(awk '/^MemTotal:/ {print $2 * 1024}' /proc/meminfo)"
+    else mem="$(sysctl -n hw.memsize 2>/dev/null || true)"; fi
+  fi
+  [ -n "$cpus" ] || cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || true)"
+  [ -z "$mem" ] || gb="$(awk -v m="$mem" 'BEGIN {printf "%.1f", m / 1073741824}')"
+  [ -n "$cpus" ] || cpus=null
+  if command -v claude >/dev/null 2>&1; then claude=true; fi
+  if [ -f .env ]; then envf=true; fi
+  if [ "$JSON" = 1 ]; then
+    printf '{"ok": true, "docker": %s, "docker_running": %s, "compose_version": %s, "ram_gb": %s, "cpus": %s, "claude_on_path": %s, "env_file": %s, "image": %s, "image_built": %s, "stack_running": %s}\n' \
+      "$present" "$running" "$(json_str "$compose")" "$gb" "$cpus" "$claude" "$envf" "$(json_str "$IMAGE")" "$image" "$stack"
+  else
+    echo "docker:          $present (running: $running)"
+    echo "compose:         ${compose:-missing}"
+    echo "memory:          $gb GB, cpus: $cpus (Docker's share when it runs)"
+    echo "claude on PATH:  $claude (make a token with: claude setup-token)"
+    echo ".env:            $envf"
+    echo "image built:     $image ($IMAGE)"
+    echo "stack running:   $stack"
+  fi
+}
+
+host_up() {
+  need_env
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
+  say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
+  docker compose up -d --build 1>&2 || fail "docker compose up failed" "see the output above"
+  say "waiting for doctor (up to 5 minutes)..."
+  local tmp i rc=1 flag=""
+  tmp="$(mktemp)"
+  [ "$JSON" = 0 ] || flag="--json"
+  for i in $(seq 1 60); do
+    if docker compose run --rm -T orchestrator doctor ${flag:+"$flag"} >"$tmp" 2>/dev/null; then rc=0; break; fi
+    [ "$i" = 60 ] || sleep 5
+  done
+  if [ "$JSON" = 1 ]; then tail -n 1 "$tmp"
+  else grep -E '^(OK|FAIL|      fix)' "$tmp" | sed 's/^/  /' || cat "$tmp"; fi
+  rm -f "$tmp"
+  if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; fi
+  return "$rc"
+}
+
+host_down() {
+  need_env
+  docker compose down 1>&2
+  if [ "$JSON" = 1 ]; then echo '{"ok": true}'; else echo "stopped (volumes kept)"; fi
+}
+
+# ---------- composite verbs: one JSON object per call ----------
+
+cmd_init() {
+  local start=1 out="" rc=0 ready up=""
+  if has_flag --no-start "$@"; then start=0; fi
+  if [ "$start" = 0 ] || [ "$JSON" = 0 ]; then
+    run_plain init "$@" || return $?
+    [ "$start" = 1 ] || return 0
+  else
+    out="$(INTERACTIVE=0 run_plain init "$@" | tr -d '\r' | grep '^{' | tail -n 1)" || { rc=$?; printf '%s\n' "$out"; return "$rc"; }
+  fi
+  ready="$(INTERACTIVE=0 run_plain auth status --json | tr -d '\r')" || true
+  case "$ready" in
+    *'"ready": true'*) ;;
+    *) [ "$JSON" = 0 ] || printf '%s\n' "$out"
+       say "not starting yet: add the missing secret(s) above, then run ./studio.sh up"
+       return 0 ;;
+  esac
+  if [ "$JSON" = 0 ]; then host_up; return $?; fi
+  up="$(host_up)" || rc=$?
+  printf '{"ok": %s, "init": %s, "up": %s}\n' "$([ "$rc" = 0 ] && echo true || echo false)" "$out" "${up:-null}"
+  return "$rc"
+}
+
+cmd_auth() {
+  run_plain auth "$@" || return $?
+  [ "${1:-}" != status ] || return 0
+  if stack_running; then
+    say "applying the new settings to the running stack (docker compose up -d)"
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+  fi
+}
+
+cmd_preview() { # preview in the stack, then export final.mp4 to previews/ as your user
+  local out="" rc=0 id file exp="" erc=0
+  out="$(CAPTURE=1 run_stack preview "$@" | tr -d '\r')" || rc=$?
+  id="$(printf '%s\n' "$out" | sed -n -e 's/.*"story_id": \([0-9][0-9]*\).*/\1/p' -e 's/^story \([0-9][0-9]*\): .*/\1/p' | head -n 1)"
+  if [ "$rc" != 0 ] || [ -z "$id" ]; then
+    printf '%s\n' "$out"
+    [ "$rc" != 0 ] || rc=1
+    return "$rc"
+  fi
+  exp="$(CAPTURE=1 run_stack_write export "$id" --out /out --json | tr -d '\r' | grep '^{' | tail -n 1)" || erc=$?
+  file="$(printf '%s\n' "$exp" | grep -o '"/out/[^"]*\.mp4"' | head -n 1 | tr -d '"' | sed 's#^/out/#previews/#')"
+  if [ "$JSON" = 1 ]; then
+    printf '{"ok": %s, "preview": %s, "export": %s, "file": %s}\n' "$([ "$erc" = 0 ] && echo true || echo false)" \
+      "$(printf '%s\n' "$out" | grep '^{' | tail -n 1)" "${exp:-null}" "$(json_str "$file")"
+  else
+    printf '%s\n' "$out"
+    if [ "$erc" = 0 ]; then echo "file: $file"; else printf '%s\n' "$exp" >&2; fi
+  fi
+  return "$erc"
+}
+
+# ---------- dispatch ----------
+
+[ $# -gt 0 ] || set -- help
+if has_flag --help "$@" || has_flag -h "$@"; then run_plain "$@"; exit $?; fi   # usage needs no stack
+case "$(transport_of "$1" "${2:-}")" in
+  host)
+    case "$1" in
+      detect) host_detect ;;
+      up) host_up ;;
+      down) host_down ;;
+    esac ;;
+  plain)
+    case "$1" in
+      init) shift; cmd_init "$@" ;;
+      auth) shift; cmd_auth "$@" ;;
+      *) run_plain "$@" ;;
+    esac ;;
+  stack-write)
+    if [ "$1" = export ]; then shift; cmd_export "$@"; else run_stack_write "$@"; fi ;;
+  *)
+    if [ "$1" = preview ]; then shift; cmd_preview "$@"; else run_stack "$@"; fi ;;
+esac

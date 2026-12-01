@@ -1,0 +1,346 @@
+"""`studio init`, `studio auth ...` and the host-only verbs (up, down, detect)."""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import sys
+from datetime import datetime
+
+from studio import envfile
+from studio.cli_common import CliError, Out, env_path
+
+LLMS = ("claude-code", "anthropic", "fake")
+TTSS = ("kokoro", "openai", "fake")
+PUBLISHERS = ("none", "fake", "postiz")
+POSTIZ_LOCAL_URL = "http://host.docker.internal:4007/api"
+
+# every secret `auth status` reports on (as booleans only)
+SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
+               "POSTIZ_API_KEY", "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
+               "POSTGRES_PASSWORD", "DATABASE_URL")
+
+
+def missing(env: dict[str, str]) -> list[dict[str, str]]:
+    """What the chosen providers still need, each with the command that sets it."""
+    out: list[dict[str, str]] = []
+
+    def need(key: str, command: str, why: str) -> None:
+        if not envfile.is_set(env, key):
+            out.append({"key": key, "command": command, "why": why})
+
+    need("DATABASE_URL", "./studio.sh init", "database connection")
+    need("POSTGRES_PASSWORD", "./studio.sh init", "compose needs it even with your own Postgres")
+    llm = env.get("LLM_PROVIDER") or "anthropic"
+    if llm == "claude-code":
+        need("CLAUDE_CODE_OAUTH_TOKEN", "./studio.sh auth claude",
+             "Claude subscription token: create it with `claude setup-token`")
+    elif llm == "anthropic" and not envfile.is_set(env, "ANTHROPIC_AUTH_TOKEN"):
+        need("ANTHROPIC_API_KEY", "./studio.sh auth key", "Anthropic API key")
+    if env.get("TTS_PROVIDER") == "openai":
+        need("OPENAI_API_KEY", "./studio.sh auth openai", "key for the OpenAI-compatible voice")
+    if env.get("PUBLISH_PROVIDER") == "postiz":
+        need("POSTIZ_API_KEY", "./studio.sh auth postiz", "Postiz Settings > Developers > Public API")
+        need("POSTIZ_URL", "./studio.sh auth postiz --url URL", "Postiz backend URL including /api")
+    if "telegram" in (env.get("NOTIFY_PROVIDERS") or ""):
+        need("TELEGRAM_BOT_TOKEN", "./studio.sh auth telegram --chat-id ID", "bot token from @BotFather")
+        need("TELEGRAM_CHAT_ID", "./studio.sh auth telegram --chat-id ID", "your chat id")
+    if env.get("STORAGE_PROVIDER") == "s3":
+        need("S3_BUCKET", "./studio.sh auth s3 --bucket NAME --access-key-id ID", "bucket name")
+        need("S3_ACCESS_KEY_ID", "./studio.sh auth s3 --bucket NAME --access-key-id ID", "access key id")
+        need("S3_SECRET_ACCESS_KEY", "./studio.sh auth s3 --bucket NAME --access-key-id ID", "secret key")
+    return out
+
+
+def _next(env: dict[str, str]) -> str:
+    gaps = missing(env)
+    return gaps[0]["command"] if gaps else "./studio.sh up"
+
+
+def _report_missing(out: Out, env: dict[str, str]) -> None:
+    gaps = missing(env)
+    out.set(missing=gaps, next=_next(env))
+    if gaps:
+        out.say("still missing:")
+        for g in gaps:
+            out.say(f"  {g['key']:<24} {g['why']}  ->  {g['command']}")
+    out.say(f"next: {_next(env)}")
+
+
+# ---------- init ----------
+
+def cmd_init(args, out: Out) -> int:
+    path = env_path(args)
+    if args.database_url:
+        if not re.match(r"^postgres(ql)?://", args.database_url):
+            raise CliError("--database-url must start with postgresql://",
+                           "e.g. postgresql://user:pass@host:5432/db (a direct/session connection)")
+        if re.search(r":6543/|-pooler\.|pgbouncer", args.database_url):
+            out.warn("this looks like a transaction pooler; workers need a DIRECT/session connection "
+                     "(LISTEN/NOTIFY)")
+    env = envfile.read(path)
+    created = not path.is_file()
+    # never rotate an existing password: a bundled Postgres keeps the one its volume was made with
+    password = env.get("POSTGRES_PASSWORD") or secrets.token_hex(24)
+    wanted = {"POSTGRES_PASSWORD": password}
+    # the database keys change only when asked (--database-url) or when there is no database yet:
+    # --force never swaps your own Postgres for the bundled one
+    if args.database_url:
+        wanted.update(COMPOSE_PROFILES="", DATABASE_URL=args.database_url)
+    elif not envfile.is_set(env, "DATABASE_URL"):
+        wanted.update(COMPOSE_PROFILES="db", DATABASE_URL=f"postgresql://studio:{password}@postgres:5432/studio")
+    wanted.update(LLM_PROVIDER=args.llm, TTS_PROVIDER=args.tts, PUBLISH_PROVIDER=args.publish)
+    if created:
+        envfile.write_text(path, f"# Written by `studio init` on {datetime.now():%Y-%m-%d %H:%M}. "
+                                 "Secrets: ./studio.sh auth ... (never commit this file)\n")
+    # COMPOSE_PROFILES may be legitimately empty: treat "present" as set for it
+    present = {k for k in wanted if envfile.is_set(env, k) or (k == "COMPOSE_PROFILES" and k in env)}
+    if args.force:
+        written = envfile.set_keys(path, wanted)
+    else:
+        written = envfile.set_keys(path, {k: v for k, v in wanted.items() if k not in present})
+    kept = sorted(k for k in present if k not in written and env.get(k) != wanted[k])
+    env = envfile.read(path)
+    out.set(env_file=str(path), created=created, written=sorted(written), kept=kept)
+    out.say(f"{'created' if created else 'updated'} {path} (mode 600)"
+            + (f": set {', '.join(sorted(written))}" if written else ": nothing to add"))
+    if kept:
+        out.say(f"kept existing {', '.join(kept)} (use --force to replace them, or ./studio.sh auth ...)")
+    _report_missing(out, env)
+    return 0
+
+
+# ---------- auth ----------
+
+def _clean_secret(raw: str) -> str:
+    s = re.sub(r"[\s\"']", "", raw)
+    return s.lstrip("#")
+
+
+def _read_hidden(label: str) -> str:
+    """Hidden input that accepts a paste wrapped over several lines; ends on an empty line.
+    One echo-off window for the whole read (repeated getpass() calls would flush queued lines)."""
+    print(f"{label}\n  Paste it, then press Enter on an empty line (input is hidden):",
+          file=sys.stderr, flush=True)
+    try:
+        import termios
+    except ImportError:                                   # no termios: plain getpass, one line
+        import getpass
+        return getpass.getpass("  > ", stream=sys.stderr)
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    new = termios.tcgetattr(fd)
+    new[3] &= ~termios.ECHO
+    parts: list[str] = []
+    try:
+        termios.tcsetattr(fd, termios.TCSADRAIN, new)
+        while True:
+            line = sys.stdin.readline()
+            if not line:                                   # EOF (Ctrl-D)
+                break
+            if not line.strip():
+                if parts:
+                    break
+                continue
+            parts.append(line)
+    except KeyboardInterrupt:
+        raise CliError("cancelled") from None
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        print(file=sys.stderr, flush=True)
+    return "".join(parts)
+
+
+def read_secret(args, label: str) -> str:
+    if getattr(args, "from_env", None):
+        var = args.from_env
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
+            raise CliError("--from-env takes the NAME of an environment variable (not the secret itself)",
+                           "e.g. export MY_TOKEN=...; ./studio.sh auth claude --from-env MY_TOKEN")
+        raw = os.environ.get(var, "")
+        if not raw.strip():
+            raise CliError(f"environment variable {var} is empty or not set",
+                           f"export {var}=... first (./studio.sh passes it into the container by name)")
+    elif not sys.stdin.isatty():
+        raise CliError("auth reads secrets from a terminal only (hidden prompt); stdin is not a terminal",
+                       "run it in a terminal, or put the secret in an environment variable and pass "
+                       "--from-env VAR")
+    else:
+        raw = _read_hidden(label)
+    value = _clean_secret(raw)
+    if not value:
+        raise CliError("nothing was pasted", "run the command again and paste the secret")
+    return value
+
+
+def _need_env(path) -> dict[str, str]:
+    if not path.is_file():
+        raise CliError(f"no {path} yet", "run ./studio.sh init first")
+    return envfile.read(path)
+
+
+def _save(out: Out, path, values: dict[str, str], secret_keys: tuple[str, ...]) -> int:
+    changed = envfile.set_keys(path, values)
+    shown = [k if k in secret_keys else f"{k}={values[k]}" for k in values]
+    out.set(saved=sorted(values), changed=sorted(changed))
+    out.say(f"saved in {path}: {', '.join(shown)}" + ("" if changed else " (unchanged)"))
+    env = envfile.read(path)
+    out.set(next=_next(env))
+    out.say("./studio.sh applies it to a running stack (docker compose up -d); next: " + _next(env))
+    return 0
+
+
+def _http_url(url: str, flag: str) -> str:
+    url = url.strip().rstrip("/")
+    if not re.match(r"^https?://[^\s/]+", url):
+        raise CliError(f"{flag} must be an http(s) URL, got {url!r}")
+    return url
+
+
+def cmd_auth(args, out: Out) -> int:
+    path = env_path(args)
+    which = args.auth_cmd
+    if which == "status":
+        env = envfile.read(path)
+        out.set(env_file=path.is_file(),
+                secrets={k: envfile.is_set(env, k) for k in SECRET_KEYS},
+                providers={"llm": env.get("LLM_PROVIDER", ""), "tts": env.get("TTS_PROVIDER", ""),
+                           "publish": env.get("PUBLISH_PROVIDER", ""),
+                           "storage": env.get("STORAGE_PROVIDER", "") or "local",
+                           "notify": env.get("NOTIFY_PROVIDERS", "")})
+        if not path.is_file():
+            out.set(ready=False, missing=[], next="./studio.sh init")
+            out.say(f"no {path} yet; next: ./studio.sh init")
+            return 0
+        gaps = missing(env)
+        out.set(ready=not gaps)
+        for k in SECRET_KEYS:
+            out.say(f"  {k:<24} {'set' if envfile.is_set(env, k) else '-'}")
+        _report_missing(out, env)
+        return 0
+
+    env = _need_env(path)
+    if which == "claude":
+        tok = read_secret(args, "Claude subscription token (create it with `claude setup-token`)")
+        if tok.startswith("sk-ant-api"):
+            out.warn("this looks like an API key, not a subscription token: use ./studio.sh auth key")
+        elif not tok.startswith("sk-ant-oat"):
+            out.warn("this doesn't look like a Claude subscription token (sk-ant-oat...); check it if doctor fails")
+        return _save(out, path, {"CLAUDE_CODE_OAUTH_TOKEN": tok, "LLM_PROVIDER": "claude-code"},
+                     ("CLAUDE_CODE_OAUTH_TOKEN",))
+    if which == "key":
+        key = read_secret(args, "Anthropic API key (https://console.anthropic.com/settings/keys)")
+        if key.startswith("sk-ant-oat"):
+            out.warn("this looks like a subscription token: use ./studio.sh auth claude")
+        elif not key.startswith("sk-ant-api"):
+            out.warn("this doesn't look like an Anthropic API key (sk-ant-api...)")
+        return _save(out, path, {"ANTHROPIC_API_KEY": key, "LLM_PROVIDER": "anthropic"}, ("ANTHROPIC_API_KEY",))
+    if which == "openai":
+        values = {"TTS_PROVIDER": "openai"}
+        if args.base_url:
+            values["OPENAI_BASE_URL"] = _http_url(args.base_url, "--base-url")
+        key = read_secret(args, "API key for the OpenAI-compatible voice")
+        if len(key) < 20:
+            out.warn("this key looks short; check it if doctor fails")
+        return _save(out, path, {"OPENAI_API_KEY": key, **values}, ("OPENAI_API_KEY",))
+    if which == "postiz":
+        values = {"PUBLISH_PROVIDER": "postiz"}
+        if args.url:
+            values["POSTIZ_URL"] = _http_url(args.url, "--url")
+        elif not envfile.is_set(env, "POSTIZ_URL"):
+            values["POSTIZ_URL"] = POSTIZ_LOCAL_URL
+            out.warn(f"no --url: using {POSTIZ_LOCAL_URL} (Postiz from compose.postiz.yml on this machine)")
+        key = read_secret(args, "Postiz API key (Postiz Settings > Developers > Public API)")
+        if len(key) < 10:
+            out.warn("this key looks short; check it if `./studio.sh publish status` fails")
+        return _save(out, path, {"POSTIZ_API_KEY": key, **values}, ("POSTIZ_API_KEY",))
+    if which == "telegram":
+        chat = (args.chat_id or env.get("TELEGRAM_CHAT_ID") or "").strip()
+        if not re.fullmatch(r"-?\d{3,20}|@[A-Za-z0-9_]{4,}", chat):
+            raise CliError("--chat-id is needed: a number like 123456789 (or -100... for a group)",
+                           "message your bot, then ask @userinfobot for your id (docs/providers/notifications.md)")
+        tok = read_secret(args, "Telegram bot token (from @BotFather)")
+        if not re.fullmatch(r"\d+:[A-Za-z0-9_-]{30,}", tok):
+            out.warn("this doesn't look like a bot token (123456:ABC...); check it if doctor fails")
+        names = [n.strip() for n in (env.get("NOTIFY_PROVIDERS") or "").split(",") if n.strip()]
+        if "telegram" not in names:
+            names.append("telegram")
+        return _save(out, path, {"TELEGRAM_BOT_TOKEN": tok, "TELEGRAM_CHAT_ID": chat,
+                                 "NOTIFY_PROVIDERS": ",".join(names)}, ("TELEGRAM_BOT_TOKEN",))
+    if which == "s3":
+        values = {"STORAGE_PROVIDER": "s3"}
+        for flag, key in (("bucket", "S3_BUCKET"), ("access_key_id", "S3_ACCESS_KEY_ID")):
+            v = (getattr(args, flag) or "").strip()
+            if v:
+                values[key] = v
+            elif not envfile.is_set(env, key):
+                raise CliError(f"--{flag.replace('_', '-')} is needed", "docs/providers/s3.md")
+        if args.endpoint:
+            values["S3_ENDPOINT"] = _http_url(args.endpoint, "--endpoint")
+        if args.region:
+            values["S3_REGION"] = args.region.strip()
+        key = read_secret(args, "S3 secret access key")
+        return _save(out, path, {"S3_SECRET_ACCESS_KEY": key, **values}, ("S3_SECRET_ACCESS_KEY",))
+    raise CliError(f"unknown auth command {which}")
+
+
+# ---------- host-only verbs ----------
+
+def cmd_host_only(args, out: Out) -> int:
+    raise CliError(f"`{args.cmd}` runs on the host", f"run ./studio.sh {args.cmd} on the host", code=2)
+
+
+def add_parsers(sub, leaf) -> None:
+    p = leaf(sub, "init", cmd_init, "Write .env: generated database password and URL, provider choices",
+             "Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and never "
+             "printed unless --force. Reports which secrets are still missing and the command for each.")
+    p.add_argument("--llm", choices=LLMS, default="claude-code", help="LLM provider")
+    p.add_argument("--tts", choices=TTSS, default="kokoro", help="voice provider")
+    p.add_argument("--publish", choices=PUBLISHERS, default="none", help="publishing provider")
+    p.add_argument("--database-url", help="your own Postgres (direct/session URL); default: bundled Postgres")
+    p.add_argument("--force", action="store_true", help="replace the values init manages (the database "
+                   "password is kept)")
+    p.add_argument("--no-start", action="store_true", help="./studio.sh only: do not run `up` afterwards")
+    p.add_argument("--env-file", default=".env", help="the .env file to write")
+
+    auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
+                          description="Save a secret in .env through a hidden prompt (a paste wrapped "
+                          "over lines is fine; end with an empty line). Scripts: --from-env VAR.")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,postiz,telegram,s3,status}")
+
+    def auth_leaf(name, summary, desc):
+        a = leaf(asub, name, cmd_auth, summary, desc)
+        a.add_argument("--env-file", default=".env", help="the .env file to update")
+        if name != "status":
+            a.add_argument("--from-env", metavar="VAR", help="read the secret from this environment "
+                           "variable instead of a prompt (scripts, CI)")
+        return a
+
+    auth_leaf("claude", "Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code",
+              "Make the token with `claude setup-token` on a machine where you are logged in to Claude Code.")
+    auth_leaf("key", "Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic",
+              "Create a key at https://console.anthropic.com/settings/keys.")
+    a = auth_leaf("openai", "OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai",
+                  "Any OpenAI-compatible speech API (docs/providers/tts.md).")
+    a.add_argument("--base-url", help="API base URL (default https://api.openai.com/v1)")
+    a = auth_leaf("postiz", "Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz",
+                  "The key is in Postiz under Settings > Developers > Public API. See `publish connect`.")
+    a.add_argument("--url", help=f"Postiz backend URL including /api (default when unset: {POSTIZ_LOCAL_URL})")
+    a = auth_leaf("telegram", "Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram",
+                  "Create a bot with @BotFather; the chat id is given in plain text.")
+    a.add_argument("--chat-id", help="your Telegram chat id (needed unless already in .env)")
+    a = auth_leaf("s3", "S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3",
+                  "Any S3-compatible bucket (docs/providers/s3.md).")
+    a.add_argument("--bucket", help="bucket name")
+    a.add_argument("--access-key-id", help="access key id")
+    a.add_argument("--endpoint", help="endpoint URL (empty for AWS)")
+    a.add_argument("--region", help="region (empty = auto)")
+    auth_leaf("status", "Which secrets are set (booleans only) and what is still missing",
+              "Never prints a secret value.")
+
+    leaf(sub, "up", cmd_host_only, "Host only: build and start the stack, wait for doctor",
+         "docker compose up -d --build, then waits until `doctor` passes (up to 5 minutes).")
+    leaf(sub, "down", cmd_host_only, "Host only: stop the stack (keeps volumes)", "docker compose down.")
+    leaf(sub, "detect", cmd_host_only, "Host only: what this machine has (Docker, Compose, RAM, claude, .env)",
+         "Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH, .env "
+         "exists, image built, stack running.")

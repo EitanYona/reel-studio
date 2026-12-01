@@ -1,7 +1,7 @@
 # A channel is config, not code. Copy this folder to start a new one.
 name: Tiny Facts
 language: en
-enabled: true
+enabled: false              # switch on with `./studio.sh channel on demo`; a new install makes nothing until you do
 
 topics_file: topics.txt      # one topic per line; the orchestrator starts the next unused one
 stories_in_flight: 1         # how many stories this channel works on at once

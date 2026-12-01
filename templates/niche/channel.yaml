@@ -1,0 +1,56 @@
+# Template: one niche, two formats. Short vertical videos (shorts) and long landscape explainers (long)
+# share the topic bank, voice and look; each format has its own prompts, slots and limits.
+# Create a channel from it with:  ./studio.sh channel create <slug> --niche "..." --audience "..."
+# (or copy it as is with:  ./studio.sh channel new <slug> --from niche, then edit the lines below).
+name: My Niche Channel
+language: en
+enabled: false               # a new channel starts off; switch it on with `studio channel on <slug>`
+
+niche: "surprising everyday science"     # CHANGE ME: what the channel is about ({niche} in the prompts)
+audience: "curious adults and teenagers"  # CHANGE ME: who it is for ({audience} in the prompts)
+look: midnight               # built-in colours: midnight, ocean, ember, forest, paper (video.palette etc. win)
+
+topics_file: topics.txt      # one topic per line, shared by both formats
+stories_in_flight: 1         # per format
+
+voice:
+  name: af_heart             # Kokoro voice id
+  speed: 1.0
+
+budget:
+  daily_usd: 4               # this channel's LLM spend per day, all formats together
+
+publish:
+  timezone: UTC              # shared by both formats; each format has its own slots
+  days_ahead: 7
+
+review:
+  max_rounds: 2
+
+formats:
+  shorts:                    # 1080x1920, 30 fps, at most 55 s unless video: says otherwise
+    per_day: 3               # at most this many shorts start per day (local midnight, publish.timezone)
+    publish:
+      slots: ["10:00", "14:00", "18:00"]
+      platforms:
+        - {platform: youtube}
+        - {platform: tiktok}
+        - {platform: instagram}
+    pipeline:
+      - {stage: script,  role: llm, prompt: prompts/shorts/writer.md,   model: write, lines: [4, 7]}
+      - {stage: review,  role: llm, prompt: prompts/shorts/reviewer.md, model: check, on_fail: script}
+      - {stage: voice,   role: tts}
+      - {stage: render,  role: render}
+      - {stage: publish, role: publish}
+  long:                      # 1920x1080, 24 fps, at most 600 s (about 6 to 10 minutes)
+    per_week: 2              # at most this many long videos start in any 7 days
+    publish:
+      slots: ["16:30"]       # must not share a time with another format
+      platforms:
+        - {platform: youtube}
+    pipeline:
+      - {stage: script,  role: llm, prompt: prompts/long/writer.md,   model: write, lines: [35, 60]}
+      - {stage: review,  role: llm, prompt: prompts/long/reviewer.md, model: check, on_fail: script}
+      - {stage: voice,   role: tts}
+      - {stage: render,  role: render}
+      - {stage: publish, role: publish}
