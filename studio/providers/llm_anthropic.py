@@ -60,7 +60,8 @@ class AnthropicLLM:
                 fallbacks="default",
                 system=system,
                 messages=[{"role": "user", "content": prompt}],
-                output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+                output_config={"effort": effort,
+                               "format": {"type": "json_schema", "schema": strict_schema(schema)}},
             )
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError,
                 anthropic.BadRequestError, anthropic.NotFoundError) as e:

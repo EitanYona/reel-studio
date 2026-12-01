@@ -19,6 +19,9 @@ x-studio: &studio
     LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
     TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
     KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880}
+    STORAGE_PATH: ${STORAGE_PATH:-/data}
+    STUDIO_CONFIG: ${STUDIO_CONFIG:-studio.yaml}
+    RENDER_FONT: ${RENDER_FONT:-/usr/share/fonts/opentype/inter/Inter-Bold.otf}
   restart: unless-stopped
   volumes:
     - studio-data:/data

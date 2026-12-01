@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from studio.contracts import StageContext
+from studio.contracts import ProviderError, StageContext
 from studio.pipeline import stage_entry
 
 SCRIPT_SCHEMA: dict[str, Any] = {
@@ -15,7 +15,9 @@ SCRIPT_SCHEMA: dict[str, Any] = {
     "properties": {
         "title": {"type": "string"},
         "hook": {"type": "string"},
-        "lines": {"type": "array", "minItems": 4, "maxItems": 8, "items": {
+        # line count (4-8) is asked for in the prompt and checked in write_script: structured outputs
+        # don't accept arbitrary minItems/maxItems
+        "lines": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["say", "screen"],
             "properties": {"say": {"type": "string"}, "screen": {"type": "string"}}}},
         "caption": {"type": "string"},
@@ -85,6 +87,8 @@ def script(ctx: StageContext) -> None:
         if previous:
             values["script_json"] = json.dumps(previous[1], ensure_ascii=False, indent=2)
     data = _llm_call(ctx, "script", values, SCRIPT_SCHEMA)
+    if not 2 <= len(data.get("lines", [])) <= 10:
+        raise ProviderError(f"script has {len(data.get('lines', []))} lines, expected 4-8")
     ctx.save_artifact("script", {"script.json": _write_json(ctx, "script.json", data)},
                       {"title": data.get("title"), "lines": len(data.get("lines", [])),
                        "rewrite": bool(values["notes"])})
