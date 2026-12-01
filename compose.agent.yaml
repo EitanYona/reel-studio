@@ -1,0 +1,37 @@
+# Agent workers: jobs that run an agent with tools (claude -p) or a channel's own scripts in a
+# per-job workspace (channels with `planner: serial`). Add this file to the stack:
+#
+#   docker build -t reel-studio:local . && docker build -f Dockerfile.agent -t reel-studio-agent:local .
+#   docker compose -f compose.yaml -f compose.agent.yaml up -d
+#   docker compose -f compose.yaml -f compose.agent.yaml up -d --scale worker-agent=3
+#
+# A channel that needs its own source checkout, fonts or a fixed workspace path adds them in its
+# own override file (see docs/stories.md).
+services:
+  worker-agent:
+    image: reel-studio-agent:local
+    init: true
+    restart: unless-stopped
+    command: ["worker", "--role", "agent"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
+      KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880}
+      STORAGE_PATH: ${STORAGE_PATH:-/data}
+      STUDIO_CONFIG: ${STUDIO_CONFIG:-studio.yaml}
+      HOME: /home/agent
+    tmpfs:
+      - /home/agent:uid=10001,gid=10001,mode=0755
+    volumes:
+      - studio-data:/data
+      - ./studio.yaml:/app/studio.yaml:ro
+      - ./channels:/app/channels:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

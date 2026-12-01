@@ -65,7 +65,7 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
                          " where id = %s and status = 'active'", (job["story_id"],))
 
     if pipeline.over_budget(conn, settings):
-        moved = conn.execute("update jobs set run_after = %s where status = 'queued' and role = 'llm'"
+        moved = conn.execute("update jobs set run_after = %s where status = 'queued' and role in ('llm', 'agent')"
                              " and run_after < %s returning id",
                              (pipeline.tomorrow(), pipeline.tomorrow())).fetchall()
         if moved:

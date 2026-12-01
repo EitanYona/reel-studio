@@ -168,3 +168,15 @@ def test_claude_code_garbage_output_is_retryable():
     with pytest.raises(ProviderError) as e:
         parse_result("not json", "boom", 1, "m")
     assert e.value.retryable is True
+
+
+def test_agent_result_parses_claude_json():
+    import json as _json
+    from studio.providers.agent_claude_code import parse_agent_result
+    out = _json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done",
+                       "session_id": "abc", "total_cost_usd": 0.5,
+                       "usage": {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 7},
+                       "modelUsage": {"claude-opus-5-5": {}}})
+    r = parse_agent_result(out, "", 0, "opus")
+    assert (r.text, r.session_id, r.model, r.input_tokens, r.output_tokens, r.usd) == \
+        ("done", "abc", "claude-opus-5-5", 15, 7, 0.5)

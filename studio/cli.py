@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     orc.add_argument("--once", action="store_true")
     orc.set_defaults(fn=cmd_orchestrator)
     wk = sub.add_parser("worker")
-    wk.add_argument("--role", required=True, choices=["llm", "tts", "render"])
+    wk.add_argument("--role", required=True, choices=["llm", "tts", "render", "agent"])
     wk.add_argument("--once", action="store_true")
     wk.set_defaults(fn=cmd_worker)
     ro = sub.add_parser("run-once")

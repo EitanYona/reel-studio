@@ -5,6 +5,7 @@ import logging
 import os
 import socket
 import tempfile
+import threading
 import traceback
 from pathlib import Path
 from typing import Any
@@ -26,11 +27,47 @@ def _lazy_render(**kwargs):
 
 def build_providers(settings: dict[str, Any], role: str) -> dict[str, Any]:
     """Only what the role needs, so a tts worker never needs an LLM key."""
-    from studio.providers import make_llm, make_storage, make_tts
+    from studio.providers import make_agent, make_llm, make_storage, make_tts
     return {"storage": make_storage(settings),
             "llm": make_llm(settings) if role == "llm" else None,
             "tts": make_tts(settings) if role == "tts" else None,
+            "agent": make_agent(settings) if role == "agent" else None,
             "render": _lazy_render}
+
+
+def _handler(channel: dict[str, Any], stage: str):
+    if channel.get("planner") == "serial":
+        from studio.serial_run import run_job
+        return run_job
+    return HANDLERS[stage]
+
+
+class _Heartbeat:
+    """Keeps a running job's locked_at fresh, so only a dead worker's job counts as stale
+    (agent jobs can run for hours). Uses its own connection; a no-op without database_url."""
+
+    def __init__(self, settings: dict[str, Any], job_id: int, every: float = 60.0):
+        self.settings, self.job_id, self.every = settings, job_id, every
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        try:
+            conn = db.connect(self.settings)
+        except Exception:  # noqa: BLE001 - no heartbeat is not fatal
+            return
+        with conn:
+            while not self.stop.wait(self.every):
+                conn.execute("update jobs set locked_at = now() where id = %s and status = 'running'",
+                             (self.job_id,))
+
+    def __enter__(self):
+        if self.settings.get("database_url"):
+            self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
 
 
 def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, workdir: Path,
@@ -78,15 +115,17 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
     try:
         channel = channels[story["channel"]]
-        handler = HANDLERS[job["stage"]]
-        with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp:
+        handler = _handler(channel, job["stage"])
+        with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp, \
+                _Heartbeat(settings, job["id"]):
             workdir = Path(tmp)
             load, save, cost = _artifact_io(conn, story["id"], job["id"], providers["storage"],
                                             workdir, settings)
             ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
                                llm=providers.get("llm"), tts=providers.get("tts"),
                                storage=providers["storage"], render=providers.get("render"),
-                               load_artifact=load, save_artifact=save, add_cost=cost)
+                               load_artifact=load, save_artifact=save, add_cost=cost,
+                               extra={"job": job, "conn": conn, "agent": providers.get("agent")})
             handler(ctx)
     except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
         retryable = exc.retryable if isinstance(exc, ProviderError) else True

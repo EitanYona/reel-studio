@@ -94,6 +94,9 @@ def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[st
     if channel is None:
         log.warning("story %s: channel %s not in config", story_id, story["channel"])
         return "active"
+    if channel.get("planner") == "serial":
+        from studio import serial
+        return serial.advance(conn, story, channel, settings)
     stage, detail = next_stage(story, load_artifacts(conn, story_id), channel)
     if stage in ("done", "parked"):
         conn.execute("update stories set status = %s, stage = %s, note = %s, updated_at = now()"
@@ -102,7 +105,7 @@ def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[st
         return stage
     role = stage_entry(channel, stage)["role"]
     run_after = None
-    if role == "llm" and over_budget(conn, settings):
+    if role in ("llm", "agent") and over_budget(conn, settings):
         run_after = tomorrow()
         log.warning("story %s: daily budget reached, %s waits until %s", story_id, stage, run_after)
     conn.execute("update stories set stage = %s, note = %s, updated_at = now() where id = %s",

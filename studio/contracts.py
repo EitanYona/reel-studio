@@ -47,6 +47,17 @@ class LLMResult:
 
 
 @dataclass
+class AgentResult:
+    """One agent run with tools (see Agent)."""
+    text: str              # the agent's final report
+    session_id: str        # resume the same agent with Agent.run(resume=session_id)
+    model: str
+    input_tokens: int
+    output_tokens: int
+    usd: float
+
+
+@dataclass
 class RenderResult:
     video: Path   # final.mp4, 9:16, H.264 + AAC
     cover: Path   # cover.jpg
@@ -58,6 +69,14 @@ class LLM(Protocol):
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
                       model: str, effort: str) -> LLMResult:
         """One call, structured JSON out. Raises ProviderError on failure or refusal."""
+
+
+class Agent(Protocol):
+    def run(self, *, prompt: str, cwd: Path, model: str, effort: str, tools: list[str],
+            timeout: float, resume: str | None = None, system: str | None = None,
+            env: dict[str, str] | None = None) -> AgentResult:
+        """An agent that may use tools (read/write files in cwd, run commands, search the web)
+        until it reports. tools = built-in tool names ([] = none). Raises ProviderError."""
 
 
 class TTS(Protocol):
