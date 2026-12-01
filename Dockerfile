@@ -16,6 +16,13 @@ COPY studio ./studio
 RUN pip install --upgrade pip setuptools wheel \
  && pip install .
 
+# ---------- Claude Code CLI (for llm.provider: claude-code) ----------
+# npm installs a single native binary for this platform; only that file is copied below.
+FROM node:22.12-bookworm-slim AS claude
+ARG CLAUDE_CODE_VERSION=2.1.323
+RUN npm install -g --silent "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && cp "$(readlink -f /usr/local/bin/claude)" /claude
+
 # ---------- runtime ----------
 FROM python:3.12-slim-bookworm
 
@@ -30,6 +37,7 @@ RUN groupadd --system --gid 10001 studio \
  && chown -R studio:studio /app /data
 
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=claude /claude /usr/local/bin/claude
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

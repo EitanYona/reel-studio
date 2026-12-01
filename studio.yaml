@@ -8,7 +8,7 @@ storage:
   path: ${STORAGE_PATH:-/data}
 
 llm:
-  provider: ${LLM_PROVIDER:-anthropic}   # anthropic | fake (fake needs no key, for tests and dry runs)
+  provider: ${LLM_PROVIDER:-anthropic}   # anthropic (API key) | claude-code (Claude subscription) | fake (no key)
   models:
     write: claude-opus-5-5
     check: claude-sonnet-5-5

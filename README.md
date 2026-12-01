@@ -16,7 +16,7 @@ flowchart LR
     L --> S[(storage<br/>/data)]
     V --> S
     R --> S
-    L -.-> A[[LLM provider<br/>anthropic or fake]]
+    L -.-> A[[LLM provider<br/>anthropic, claude-code or fake]]
     V -.-> K[[TTS provider<br/>kokoro or fake]]
     L & V & R -->|job done, advance story| PG
 ```
@@ -30,7 +30,7 @@ Needs Docker with Compose v2.
 ```sh
 git clone <this repo> reel-studio && cd reel-studio
 cp .env.example .env
-# edit .env: set ANTHROPIC_API_KEY, and change POSTGRES_PASSWORD (same value inside DATABASE_URL)
+# edit .env: pick the LLM (API key or your Claude subscription, see below), and change POSTGRES_PASSWORD (same value inside DATABASE_URL)
 docker compose up -d --build
 ```
 
@@ -55,6 +55,14 @@ Finished videos land in the `studio-data` volume under `stories/<id>/video/<vers
 docker compose cp orchestrator:/data/stories ./out
 ```
 
+## Which Claude: API key or subscription
+
+| `LLM_PROVIDER` | Needs | Notes |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | Calls the Anthropic API directly. Fastest; billed per token. |
+| `claude-code` | `CLAUDE_CODE_OAUTH_TOKEN` | Runs `claude -p` (Claude Code, bundled in the image) on your Claude plan. Create the token once with `claude setup-token`. The `$` in `studio status` is then a usage gauge, not money. |
+| `fake` | nothing | Canned script, for a first run. |
+
 ## Run without any key
 
 For a dry run with no accounts, set the LLM provider to `fake` in `.env`. You still get a real voice from the bundled Kokoro server, and a real video:
@@ -74,7 +82,7 @@ docker compose run --rm orchestrator status    # the demo channel starts its fir
 
 ## Configuration
 
-- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, optional `KOKORO_URL`, `STORAGE_PATH`, `RENDER_FONT`). See [.env.example](.env.example).
+- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, optional `KOKORO_URL`, `STORAGE_PATH`, `RENDER_FONT`). See [.env.example](.env.example).
 - `studio.yaml`: providers, models, worker timing, daily budget. `${VAR}` and `${VAR:-default}` are expanded from the environment.
 - `channels/<slug>/channel.yaml`: one folder per channel, with its voice, look, topics and pipeline.
 

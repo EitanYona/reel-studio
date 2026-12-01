@@ -18,6 +18,8 @@ Defaults below are the values shipped in the repo files.
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | with `llm.provider: anthropic` | none | Anthropic API key. |
 | `ANTHROPIC_AUTH_TOKEN` | alternative to the key | none | Bearer token instead of an API key. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | with `llm.provider: claude-code` | none | Claude subscription token from `claude setup-token`. |
+| `LLM_PROVIDER` / `TTS_PROVIDER` | no | `anthropic` / `kokoro` | Pick providers without editing `studio.yaml`. |
 | `DATABASE_URL` | yes | `postgresql://studio:change-me@postgres:5432/studio` | Postgres connection. Must be a direct or session-mode connection (see below). |
 | `POSTGRES_PASSWORD` | with the bundled Postgres | `change-me` | Password for the bundled `postgres` service. Must match the one in `DATABASE_URL`. |
 | `COMPOSE_PROFILES` | no | `db` | `db` starts the bundled Postgres. Empty = use your own. |
@@ -40,7 +42,7 @@ Leave optional variables commented out rather than empty: an empty value overrid
 | `channels_dir` | `channels` | Folder that holds one sub-folder per channel. |
 | `storage.provider` | `local` | `local`. (`s3` is planned.) |
 | `storage.path` | `${STORAGE_PATH:-/data}` | Root folder for `local` storage. |
-| `llm.provider` | `anthropic` | `anthropic` or `fake` (no key, canned output, for tests and dry runs). |
+| `llm.provider` | `anthropic` | `anthropic` (API key), `claude-code` (Claude subscription via `claude -p`; tools and MCP servers off) or `fake` (no key, canned output). |
 | `llm.models.write` | `claude-opus-5-5` | Model used by stages with `model: write`. |
 | `llm.models.check` | `claude-sonnet-5-5` | Model used by stages with `model: check`. |
 | `llm.effort.write` | `high` | Effort level for `write` calls. |

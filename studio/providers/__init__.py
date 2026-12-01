@@ -8,7 +8,7 @@ from typing import Any
 
 from studio.contracts import LLM, TTS, Storage
 
-LLM_PROVIDERS = ("anthropic", "fake")
+LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
 TTS_PROVIDERS = ("kokoro", "fake")
 STORAGE_PROVIDERS = ("local",)
 
@@ -26,6 +26,9 @@ def make_llm(settings: dict[str, Any]) -> LLM:
     if name == "anthropic":
         from .llm_anthropic import AnthropicLLM
         return AnthropicLLM(conf)
+    if name == "claude-code":
+        from .llm_claude_code import ClaudeCodeLLM
+        return ClaudeCodeLLM(conf)
     from .llm_fake import FakeLLM
     return FakeLLM()
 

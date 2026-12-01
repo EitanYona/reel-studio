@@ -1,6 +1,7 @@
 import subprocess
 from types import SimpleNamespace
 
+import json
 import pytest
 
 from studio.contracts import ProviderError
@@ -21,7 +22,7 @@ REVIEW_SCHEMA = {"type": "object", "properties": {
 
 
 def test_factories_reject_unknown():
-    with pytest.raises(ValueError, match="anthropic, fake"):
+    with pytest.raises(ValueError, match="anthropic, claude-code, fake"):
         make_llm({"llm": {"provider": "nope"}})
     assert isinstance(make_llm({"llm": {"provider": "fake"}}), FakeLLM)
     assert isinstance(make_tts({"tts": {"provider": "fake"}}), FakeTTS)
@@ -136,3 +137,34 @@ def test_kokoro_glues_punctuation_to_previous_word():
     words = normalize_timestamps(raw)
     assert [w["word"] for w in words] == ["Hello,", "world."]
     assert words[-1]["end"] == 1.0
+
+
+def test_claude_code_parses_structured_output():
+    from studio.providers.llm_claude_code import parse_result
+    out = json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                      "structured_output": {"passed": True, "notes": []},
+                      "usage": {"input_tokens": 10, "output_tokens": 20},
+                      "modelUsage": {"claude-sonnet-5-5": {}}, "total_cost_usd": 0.01})
+    r = parse_result(out, "", 0, "claude-sonnet-5-5")
+    assert r.data == {"passed": True, "notes": []}
+    assert (r.model, r.input_tokens, r.output_tokens, r.usd) == ("claude-sonnet-5-5", 10, 20, 0.01)
+
+
+def test_claude_code_login_error_is_not_retryable():
+    import pytest
+    from studio.contracts import ProviderError
+    from studio.providers.llm_claude_code import parse_result
+    out = json.dumps({"type": "result", "subtype": "error", "is_error": True,
+                      "result": "Invalid API key · Please run /login"})
+    with pytest.raises(ProviderError) as e:
+        parse_result(out, "", 1, "m")
+    assert e.value.retryable is False
+
+
+def test_claude_code_garbage_output_is_retryable():
+    import pytest
+    from studio.contracts import ProviderError
+    from studio.providers.llm_claude_code import parse_result
+    with pytest.raises(ProviderError) as e:
+        parse_result("not json", "boom", 1, "m")
+    assert e.value.retryable is True
