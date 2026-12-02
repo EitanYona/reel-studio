@@ -82,6 +82,10 @@ def _iso(when: datetime | None) -> str | None:
     return when.isoformat() if when else None
 
 
+def _secs(start: datetime | None, end: datetime | None) -> int | None:
+    return max(0, round((end - start).total_seconds())) if start and end else None
+
+
 def platform_label(identifier: str | None) -> str:
     ident = (identifier or "").lower()
     if ident in PLATFORMS:
@@ -495,6 +499,11 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "select * from jobs where story_id = %s and status in ('queued', 'running') order by id desc limit 1",
         (story_id,)).fetchone()) else None)
 
+    # the latest job of each stage: when it was queued, picked up by a worker and finished
+    timing = {r["stage"]: dict(r) for r in conn.execute(
+        "select distinct on (stage) stage, status, attempts, last_error, created_at, locked_at, finished_at"
+        " from jobs where story_id = %s order by stage, id desc", (story_id,))}
+
     view = ch
     try:
         view = channel_view(ch, s["format"]) if ch else None
@@ -511,9 +520,19 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
             state = "done"
         else:
             state = "todo"
+        t = timing.get(stage) or {}
+        started, finished = t.get("locked_at"), t.get("finished_at")
+        if t.get("status") == "queued":
+            started = None                 # a retry waits again: the old lock time is not this run's
         steps.append({"stage": stage, "state": state, "at": _iso(art["created_at"]) if art else None,
                       "version": art["version"] if art else None, "meta": (art or {}).get("meta") or {},
-                      "cost": round(stage_costs.get(stage, 0.0), 4)})
+                      "cost": round(stage_costs.get(stage, 0.0), 4),
+                      "queued_at": _iso(t.get("created_at")), "started_at": _iso(started),
+                      "finished_at": _iso(finished) if t.get("status") in ("done", "failed") else None,
+                      "wait_s": _secs(t.get("created_at"), started or (now if t.get("status") == "queued" else None)),
+                      "run_s": _secs(started, finished if t.get("status") in ("done", "failed") else
+                                     (now if t.get("status") == "running" else None)),
+                      "attempts": t.get("attempts") or 0, "error": t.get("last_error") or None})
 
     snap = postiz.snapshot(s["slot_at"], s["slot_at"]) if s["ref"] else postiz.snapshot(None, None)
     plats = _platforms(s, snap) if s["ref"] else []
@@ -542,14 +561,20 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "slot_at": _iso(s["slot_at"]), "reserved_at": _iso(s.get("reserved_at")), "posted_at": _iso(s["posted_at"]),
         "platforms": plats, "postiz": {k: snap[k] for k in ("enabled", "ok", "checked_at", "error")},
         "steps": steps, "job": job, "cost": round(sum(stage_costs.values()), 4),
+        "script": {"hook": script.get("hook"), "lines": [
+            {k: str(ln.get(k) or "") for k in ("speaker", "say", "screen")}
+            for ln in script.get("lines") or [] if isinstance(ln, dict)]} if script.get("lines") else None,
+        "voice": f"/media/{s['id']}/voice.mp3" if any(
+            "voice.mp3" in (a.get("files") or []) for a in arts.values()) else None,
     }
 
 
 def media_key(conn: psycopg.Connection, story_id: int, name: str) -> str | None:
-    """Storage key of a finished video's final.mp4 or cover.jpg, or None."""
-    if name not in ("final.mp4", "cover.jpg"):
+    """Storage key of a finished video's final.mp4 or cover.jpg, or of its voice.mp3; else None."""
+    if name not in ("final.mp4", "cover.jpg", "voice.mp3"):
         return None
     for a in conn.execute("select key_prefix, files from artifacts where story_id = %s", (story_id,)):
-        if name in (a["files"] or []) and "final.mp4" in (a["files"] or []):
+        files = a["files"] or []
+        if name in files and (name == "voice.mp3" or "final.mp4" in files):
             return a["key_prefix"] + name
     return None

@@ -15,7 +15,7 @@ const PLAT_WORDS = { published: "posted", queued: "queued", failed: "failed", mi
 const BUCKET = { production: ["In production", "var(--prod)"], ready: ["Ready", "var(--ready)"], scheduled: ["Scheduled", "var(--sched)"],
   live: ["Posted", "var(--live)"], attention: ["Needs you", "var(--bad)"] };
 
-const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null };
+const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null };
 
 // ---------- tiny DOM helper ----------
 function h(tag, attrs, ...kids) {
@@ -51,6 +51,13 @@ function ago(iso, now = Date.now()) {
 }
 const money = (x) => `$${(+x || 0).toFixed(2)}`;
 function secs(n) { if (n == null) return ""; return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60 ? (n % 60) + " s" : ""}`.trim(); }
+function dur(n) {
+  if (n == null) return "";
+  if (n < 60) return `${n} s`;
+  const m = Math.floor(n / 60);
+  if (n < 3600) return m < 5 && n % 60 ? `${m} min ${n % 60} s` : `${m} min`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
 function chColor(slug) {
   let x = 0; for (const c of slug) x = (x * 31 + c.charCodeAt(0)) % 360;
   return { a: `hsl(${x} 62% 50%)`, b: `hsl(${(x + 40) % 360} 58% 18%)` };
@@ -128,14 +135,16 @@ function nextCell(d, c) {
   if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Turn it on with"), h("code", {}, `./studio.sh channel on ${c.slug}`));
   if (c.season) {
     const nx = c.season.episodes.find((e) => e.state === "todo");
-    return h("div", { class: "nx" }, h("b", {}, nx ? `Ep ${nx.n}` : "Season done"), h("span", {}, nx ? nx.title : `Season ${c.season.n} is all made`),
-      h("span", { class: "dim" }, `Season ${c.season.n} · ${c.season.posted}/${c.season.total} posted`));
+    return h("button", { class: "nx", onclick: () => go(`#/next/${c.slug}`), title: "See the season's episodes" },
+      h("b", {}, nx ? `Ep ${nx.n}` : "Season done"), h("span", {}, nx ? nx.title : `Season ${c.season.n} is all made`),
+      h("span", { class: "dim" }, `Season ${c.season.n} · ${c.season.posted}/${c.season.total} posted`), h("span", { class: "more" }, "See them →"));
   }
   const g = (d.upnext || []).filter((x) => x.channel === c.slug);
   const first = g.flatMap((x) => x.topics)[0];
   const left = g.reduce((a, x) => a + x.left, 0);
-  return h("div", { class: `nx ${left < 3 ? "low" : ""}` }, h("b", {}, `${left} topic${left === 1 ? "" : "s"}`), first ? h("span", {}, first) : null,
-    g[0] ? h("span", { class: "dim" }, g[0].why) : null);
+  return h("button", { class: `nx ${left < 3 ? "low" : ""}`, onclick: () => go(`#/next/${c.slug}`), title: "See the ideas waiting" },
+    h("b", {}, `${left} idea${left === 1 ? "" : "s"}`), first ? h("span", {}, first) : null,
+    g[0] ? h("span", { class: "dim" }, g[0].why) : null, left ? h("span", { class: "more" }, "See them →") : null);
 }
 function floor(d) {
   const st = stationList(d), all = placed(d);
@@ -150,7 +159,7 @@ function floor(d) {
     grid.append(h("div", { class: `stn ${busy ? "busy" : ""}`, style: `--k:${s.color}` },
       h("span", { class: "sn" }, h("span", { class: "idx mono" }, String(i).padStart(2, "0")), s.label),
       h("b", { class: "mono" }, String(n)),
-      h("span", { class: "sl" }, s.key === "next" ? "topics waiting" : busy ? "working now" : s.work ? "idle" : ""),
+      h("span", { class: "sl" }, s.key === "next" ? "ideas waiting" : busy ? "working now" : s.work ? "idle" : ""),
       i < st.length - 1 ? h("span", { class: "arrow", "aria-hidden": "true" }) : null));
   });
   // one row per channel
@@ -168,7 +177,7 @@ function floor(d) {
     st.forEach((s) => {
       const here = mine.filter((v) => v.at === s.key);
       grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""}` },
-        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : h("span", { class: "none" }, "·")));
+        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : passed(d, c, s) || h("span", { class: "none" }, "·")));
     });
   }
   const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
@@ -215,6 +224,16 @@ function roccoSays(d, lines, all, totals) {
   if (off.length) parts.push(`${off.join(" and ")} ${off.length === 1 ? "is" : "are"} off.`);
   return { text: parts.join(" "), pose };
 }
+// a station's last finished job on this line (factory log, last 24 h): steps take seconds, so the
+// floor keeps the last video that went through, faded, to show the line moved
+function passed(d, c, s) {
+  if (!s.work) return null;
+  const a = (d.activity || []).find((x) => x.channel === c.slug && x.stage === s.key && x.status === "done");
+  if (!a) return null;
+  return h("button", { class: "card past", title: `${a.title}: ${STAGE_WORDS[a.stage] || a.stage} done at ${clock(a.at)}`, onclick: () => go(`#/video/${a.id}`) },
+    h("span", { class: "cb" }, h("span", { class: "ct" }, a.title),
+      h("span", { class: "cm" }, h("span", { class: "tick", "aria-hidden": "true" }, "✓"), `${clock(a.at)}${a.seconds ? ` · ${dur(a.seconds)}` : ""}`)));
+}
 // what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
 function lineState(d, c, mine) {
   if (!c.enabled) return { cls: "", text: "Off", why: null };
@@ -251,8 +270,34 @@ function factoryLog(d) {
 }
 
 // ---------- one video: side drawer ----------
+function closeHash() { return state.ch ? `#/channel/${state.ch}` : "#/"; }
+function nextDrawer(el) {
+  const d = state.data, c = d && d.channels.find((x) => x.slug === state.next);
+  if (!c) { el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
+  const key = `next|${c.slug}|${JSON.stringify(d.upnext)}|${JSON.stringify(c.season)}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  const g = (d.upnext || []).filter((x) => x.channel === c.slug);
+  const topics = g.flatMap((x) => x.topics), left = g.reduce((a, x) => a + x.left, 0);
+  const eps = c.season ? c.season.episodes : null;
+  el.replaceChildren(
+    h("div", { class: "dhead" }, h("span", { class: "pill", style: "--k:var(--brand)" }, "Up next"), h("span", { class: "dim" }, c.name),
+      h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
+    h("div", { class: "dbody" },
+      h("div", { class: "hello inset" }, h("img", { class: "pose think", src: "/static/rocco-think.png", alt: "" }),
+        h("div", { class: "say" }, h("span", { class: "who" }, "Rocco"),
+          h("p", {}, eps ? `Season ${c.season.n}: ${c.season.posted} of ${c.season.total} episodes posted. The script of each one is written when it starts, and you can read it in its card.`
+            : left ? `${left} idea${left === 1 ? " is" : "s are"} waiting. ${g[0] ? g[0].why + "." : ""} Each one becomes a script when it starts; click a video on the floor to read its script.`
+            : "No ideas left. Add some with ./studio.sh topics generate."))),
+      eps ? sec("Episodes", h("ol", { class: "ideas" }, eps.map((e) => h("li", { class: e.state },
+        h("span", { class: "num" }, String(e.n)), h("span", {}, e.title), h("span", { class: "dim small" }, { todo: "to make", made: "made", posted: "posted" }[e.state] || e.state)))))
+        : sec(left > topics.length ? `Next ${topics.length} of ${left} ideas` : "Ideas waiting", topics.length
+          ? h("ol", { class: "ideas" }, topics.map((t, i) => h("li", {}, h("span", { class: "num" }, String(i + 1)), h("span", {}, t), i === 0 ? h("span", { class: "dim small" }, "next") : null)))
+          : h("p", { class: "dim" }, "None."))));
+}
 function drawer() {
   const el = $("drawer");
+  if (state.next) { el.hidden = false; nextDrawer(el); return; }
   if (!state.sel) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
   el.hidden = false;
   const v = state.video;
@@ -260,16 +305,65 @@ function drawer() {
   const key = `${v.id}|${v.video}|${v.cover}`;
   const media = el.querySelector(".dmedia");
   const body = videoBody(v);
-  if (el.dataset.key === key && media) { el.querySelector(".dbody").replaceWith(body); return; }   // keep the player playing
+  if (el.dataset.key === key && media) {          // keep the player playing, the voice playing and open sections open
+    const old = el.querySelector(".dbody");
+    if ([...old.querySelectorAll("audio")].some((a) => !a.paused)) return;
+    const open = new Set([...old.querySelectorAll("details[open]")].map((x) => x.dataset.k));
+    const shut = new Set([...old.querySelectorAll("details:not([open])")].map((x) => x.dataset.k));
+    body.querySelectorAll("details").forEach((x) => { if (open.has(x.dataset.k)) x.open = true; else if (shut.has(x.dataset.k)) x.open = false; });
+    old.replaceWith(body); return;
+  }
   el.dataset.key = key;
   const col = chColor(v.channel), wide = v.format === "long";
   el.replaceChildren(
     h("div", { class: "dhead" }, h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
-      h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(state.ch ? `#/channel/${state.ch}` : "#/"), "aria-label": "Close" }, "✕")),
+      h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
     h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
       v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
         : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file")),
     body);
+}
+// every step of the video: when it waited, when it worked, and what it made (script, review, voice)
+function timeline(v) {
+  const steps = v.steps || [];
+  const work = steps.reduce((a, s) => a + (s.run_s || 0), 0), wait = steps.reduce((a, s) => a + (s.wait_s || 0), 0);
+  const last = steps.map((s) => s.finished_at).filter(Boolean).sort().pop();
+  const total = last && v.created_at ? Math.round((new Date(last) - new Date(v.created_at)) / 1000) : null;
+  const items = [h("li", { class: "done start" }, h("span", { class: "dot" }), h("span", { class: "sname" }, "Started"),
+    h("span", { class: "dim" }, v.created_at ? clock(v.created_at) : ""), h("span", {}))];
+  for (const s of steps) {
+    const name = STAGE_WORDS[s.stage] || s.stage, cur = s.state === "current", stopped = cur && v.status !== "active";
+    const running = cur && v.job && v.job.status === "running";
+    if (s.wait_s >= 60 || (cur && !running && s.wait_s != null))
+      items.push(h("li", { class: "gap" }, h("span", { class: "dot" }), h("span", { class: "dim" },
+        `${cur && !running && !stopped ? "Waiting" : "Waited"} ${dur(s.wait_s)} for a free ${name.toLowerCase()} worker`), h("span", {}), h("span", {})));
+    const right = s.state === "done" ? [s.finished_at ? clock(s.finished_at) : s.at ? clock(s.at) : "done", s.run_s != null ? ` · ${dur(s.run_s)}` : ""].join("")
+      : running ? `working · ${dur(s.run_s)}` : stopped ? "stopped here" : cur ? "queued" : "";
+    items.push(h("li", { class: stopped ? "stop" : cur ? "cur" : s.state },
+      h("span", { class: "dot" }), h("span", { class: "sname" }, name, s.attempts > 1 ? h("span", { class: "dim small" }, ` · try ${s.attempts}`) : null),
+      h("span", { class: "dim" }, right), h("span", { class: "dim small" }, s.cost ? money(s.cost) : "")));
+    const out = stepOutput(v, s);
+    if (out) items.push(h("li", { class: "out" }, h("span", {}), out));
+    if (s.error && (stopped || s.state !== "done")) items.push(h("li", { class: "out" }, h("span", {}), h("span", { class: "err" }, s.error)));
+  }
+  return sec("Timeline",
+    total != null && v.bucket !== "production" ? h("p", { class: "sum" }, `Made in ${dur(total)}: ${dur(work)} of work, ${dur(wait)} waiting for workers.`) : null,
+    h("ol", { class: "steps" }, items));
+}
+function stepOutput(v, s) {
+  const m = s.meta || {};
+  const box = (k, label, ...kids) => h("details", { class: "outp", "data-k": k }, h("summary", {}, label), h("div", { class: "outb" }, ...kids));
+  if (s.stage === "script" && v.script) return box("script", `Read the script · ${v.script.lines.length} lines`,
+    h("ol", { class: "script" }, v.script.lines.map((ln) => h("li", {},
+      ln.speaker ? h("b", {}, ln.speaker) : null, h("span", {}, ln.say), ln.screen ? h("span", { class: "scr" }, `On screen: ${ln.screen}`) : null))));
+  if (s.stage === "review" && s.state === "done") return box("review", `Review notes · ${m.passed === false ? "sent back" : "passed"}`,
+    (m.notes || []).length ? h("ul", { class: "notes" }, m.notes.map((n) => h("li", {}, n))) : h("p", { class: "dim" }, "No notes."));
+  if (s.stage === "voice" && v.voice) return box("voice", `Listen to the voice${m.seconds ? ` · ${Math.round(m.seconds)} s` : ""}`,
+    h("audio", { src: v.voice, controls: true, preload: "none" }),
+    m.voices ? h("p", { class: "dim small" }, Object.entries(m.voices).map(([who, id]) => `${who}: ${id}`).join(" · ")) : null);
+  if (s.stage === "render" && s.state === "done" && m.skill) return h("span", { class: "dim small" }, `Made with ${m.skill}${m.captions ? `, captions ${m.captions}` : ""}`);
+  if (s.stage === "publish" && s.state === "done") return h("span", { class: "dim small" }, m.posted ? "Sent to Postiz" : m.reason ? `Not posted: ${m.reason}` : "");
+  return null;
 }
 function sec(title, ...kids) { return h("div", { class: "sec" }, h("h4", {}, title), ...kids); }
 function videoBody(v) {
@@ -278,10 +372,7 @@ function videoBody(v) {
     h("h2", {}, v.title),
     v.title !== v.topic ? h("p", { class: "dim" }, `Topic: ${v.topic}`) : null,
     issue ? h("div", { class: "alert" }, issue) : null,
-    sec("Stations", h("ol", { class: "steps" }, (v.steps || []).map((s) => h("li", { class: s.state === "current" ? (v.status === "active" ? "cur" : "stop") : s.state },
-      h("span", { class: "dot" }), h("span", { class: "sname" }, STAGE_WORDS[s.stage] || s.stage),
-      h("span", { class: "dim" }, s.state === "done" ? (s.at ? clock(s.at) : "done") : s.state === "current" ? (v.status === "active" ? "here now" : "stopped here") : ""),
-      h("span", { class: "mono dim" }, s.cost ? money(s.cost) : ""))))),
+    timeline(v),
     sec("Details", h("div", { class: "kv" }, [["Channel", v.channel_name], v.episode ? ["Episode", String(v.episode)] : null,
       v.slot_at ? ["Slot", when(v.slot_at)] : null, v.seconds ? ["Length", `${Math.round(v.seconds)} s`] : null, ["AI cost", money(v.cost)]]
       .filter(Boolean).map(([k, x]) => [h("span", {}, k), h("span", {}, x)]))),
@@ -295,10 +386,13 @@ function videoBody(v) {
 // ---------- render, fetch, tick ----------
 function route() {
   const v = location.hash.match(/^#\/video\/(\d+)$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
+  const n = location.hash.match(/^#\/next\/([\w-]+)$/);
+  state.next = n ? n[1] : null;
+  if (n) delete $("drawer").dataset.key;
   const sel = v ? +v[1] : null;
   if (sel !== state.sel) state.video = null;
   state.sel = sel;
-  if (c) state.ch = c[1]; else if (!v) state.ch = null;
+  if (c) state.ch = c[1]; else if (!v && !n) state.ch = null;
   render(); load();
 }
 function render() {
@@ -341,7 +435,7 @@ function tick() {
 
 document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("hashchange", route);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.sel) go(state.ch ? `#/channel/${state.ch}` : "#/"); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (state.sel || state.next)) go(closeHash()); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   route();
   setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);

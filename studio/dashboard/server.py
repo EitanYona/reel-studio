@@ -5,6 +5,7 @@
   GET /api/videos/<id>        one video (status.video)
   GET /media/<id>/final.mp4   the finished video (Range requests, so players can seek)
   GET /media/<id>/cover.jpg   its cover
+  GET /media/<id>/voice.mp3   its narration, once the voice step is done
   GET /healthz                "ok"
 
 There is no login (phase 1, docs/dashboard.md): bind it to 127.0.0.1 on the host. The database
@@ -41,7 +42,7 @@ CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src '
        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
-MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg)$")
+MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHANNELS_TTL = 10.0
 KOKORO_TTL = 30.0
