@@ -372,7 +372,7 @@ function drawer() {
 }
 // every step of the video: when it waited, when it worked, and what it made (script, review, voice)
 function timeline(v) {
-  const steps = v.steps || [];
+  const steps = (v.steps || []).filter((s) => !v.script_only || s.state !== "todo");   // a script preview runs the writing steps only
   const work = steps.reduce((a, s) => a + (s.run_s || 0), 0), wait = steps.reduce((a, s) => a + (s.wait_s || 0), 0);
   const last = steps.map((s) => s.finished_at).filter(Boolean).sort().pop();
   const total = last && v.created_at ? Math.round((new Date(last) - new Date(v.created_at)) / 1000) : null;

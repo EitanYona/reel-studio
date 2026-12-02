@@ -274,3 +274,6 @@ button.nx:hover { border-color: var(--brand); transform: translateY(-1px); box-s
 /* a waiting idea: its title on the first line, its buttons under it (they no longer squeeze the title) */
 .ideas:not(.gone) li { grid-template-columns: 26px minmax(0, 1fr); row-gap: 8px; }
 .ideas:not(.gone) li .itools { grid-column: 2; justify-content: flex-start; }
+/* review notes sit inside a timeline row: plain list items, not the row's 14px-first-column grid */
+.steps .notes li { display: list-item; padding: 0 0 6px; border-bottom: 0; line-height: 1.45; color: var(--ink2); }
+.steps .notes li::marker { color: var(--brand); }
