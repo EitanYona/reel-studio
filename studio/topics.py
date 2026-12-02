@@ -142,10 +142,17 @@ RESEARCH_TIMEOUT = 240.0      # seconds a web research may take before topics co
 
 RESEARCH_SCHEMA = {
     "type": "object",
-    "properties": {"brief": {"type": "string"},
-                   "sources": {"type": "array", "items": {"type": "string"}}},
-    "required": ["brief", "sources"],
+    "properties": {
+        "trending": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"what": {"type": "string"}, "when": {"type": "string"},
+                           "why": {"type": "string"}, "url": {"type": "string"}},
+            "required": ["what", "when", "why", "url"]}},
+        "brief": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}}},
+    "required": ["trending", "brief", "sources"],
 }
+TREND_DAYS = 30               # "trending" means found in the last this many days
 PROPOSE_SCHEMA = {
     "type": "object",
     "properties": {"topics": {"type": "array", "items": {
@@ -156,21 +163,34 @@ PROPOSE_SCHEMA = {
 
 RESEARCH_SYSTEM = (
     "You research a niche for a new faceless narrated video channel before anyone picks topics. "
-    "Search the web: what videos in this niche get watched and shared now, what people search for "
-    "and ask about, timely angles (anniversaries, news, new findings, trends of the last months), "
-    "the kinds of stories that hold viewers (a problem, a surprising turn, a real person, a number), "
-    "and what is overdone or risky. Prefer primary and recent sources. Write the brief for the "
-    "channel's writers: plain bullet points under short headings, concrete (names, events, findings, "
-    "dates), at most 400 words. List the URLs you relied on in `sources`.")
+    "Use web search and fetch pages; never rely on memory for what is current. "
+    "First find what is trending in this niche right now, in the last thirty days before today's date "
+    "(given in the prompt): news and stories people are talking about, new findings or releases, "
+    "videos and sounds taking off on YouTube Shorts, TikTok and Instagram Reels, rising searches "
+    "(Google Trends), busy threads on Reddit and forums, anniversaries and events in the coming weeks. "
+    "Search several of these places, with the month and year in your queries. Put five to eight items in "
+    "`trending`, newest and strongest first: `what` (one specific thing, at most 15 words), `when` "
+    "(its date or the date of the source, YYYY-MM-DD or YYYY-MM), `why` (why this channel's viewers "
+    "would care now, one sentence) and `url` (the page you found it on). Only items you actually found "
+    "on a page with a date in that window; nothing older, nothing invented; each item a different story "
+    "(the same story from two sites is one item). "
+    "Then write `brief` for the channel's writers: what videos in this niche get watched and shared, "
+    "what people search for and ask about, the kinds of stories that hold viewers (a problem, a "
+    "surprising turn, a real person, a number), and what is overdone or risky. Plain bullet points "
+    "under short headings, concrete (names, events, findings, dates), at most 400 words. "
+    "List every URL you relied on in `sources`.")
 RESEARCH_SYSTEM_OFFLINE = (
     "You prepare a niche brief for a new faceless narrated video channel before anyone picks topics. "
     "You have no web access: say so in the first line of the brief and work from what you know. "
     "Cover what videos in this niche get watched and shared, what people ask about, the kinds of "
     "stories that hold viewers, and what is overdone or risky. Plain bullet points under short "
-    "headings, concrete, at most 300 words. `sources` stays empty.")
+    "headings, concrete, at most 300 words. `trending` and `sources` stay empty: without the web you "
+    "cannot know what is trending now.")
 PROPOSE_SYSTEM = (
     "You pick the first topics for a new faceless narrated video channel, using the creator's own "
-    "description and a research brief. Each topic is one specific, true, concrete story or question a "
+    "description and a research brief with a list of what is trending in the niche now. At least two "
+    "of the topics ride a trending item: the story behind it, or an older true story it makes timely "
+    "again; name the item and its date in `why`. The rest may be evergreen. Each topic is one specific, true, concrete story or question a "
     "single video can carry: a problem or a surprise first, a real person, place or number inside, "
     "and a turn the viewer does not see coming. Avoid listicles, generic tips and anything the brief "
     "calls overdone. `topic` is a short title (at most 12 words; for a series, the premise of the "
@@ -224,7 +244,12 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None) -> dic
         llm = make_llm(settings)
     model, effort = _models(settings)
     timeout = float((settings.get("llm") or {}).get("research_timeout_seconds") or RESEARCH_TIMEOUT)
-    prompt = "\n".join(describe(channel) + ["Research this niche for the channel above."])
+    import datetime
+    today = datetime.date.today()
+    prompt = "\n".join(describe(channel) + [
+        f"Today's date: {today.isoformat()}. Trending means since "
+        f"{(today - datetime.timedelta(days=TREND_DAYS)).isoformat()}.",
+        "Research this niche for the channel above."])
     data, web = None, False
     if hasattr(llm, "research_json"):
         try:
@@ -239,13 +264,23 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None) -> dic
                                  model=model, effort=effort).data
     brief = str(data.get("brief") or "").strip()
     sources = [str(s).strip() for s in data.get("sources") or [] if str(s).strip()]
+    trending = []
+    for t in (data.get("trending") or []) if web else []:   # without the web nothing is "now"
+        if isinstance(t, dict) and str(t.get("what") or "").strip():
+            trending.append({k: re.sub(r"\s+", " ", str(t.get(k) or "")).strip()
+                             for k in ("what", "when", "why", "url")})
     text = (f"# Research for {channel.get('name') or channel.get('slug')}\n\n"
-            f"{'Researched on the web' if web else 'Written without web access'} when the channel was made. "
-            "Topic ideas and the sample script use it; edit it freely.\n\n" + brief + "\n")
+            f"{'Researched on the web' if web else 'Written without web access'} on "
+            f"{today.isoformat()}. Topic ideas and the sample script use it; edit it freely, or run "
+            f"`./studio.sh topics research {channel.get('slug')}` again for what is trending then.\n\n")
+    if trending:
+        text += "## Trending now\n\n" + "".join(
+            f"- {t['what']} ({t['when']}): {t['why']}{' ' + t['url'] if t['url'] else ''}\n" for t in trending) + "\n"
+    text += "## Brief\n\n" + brief + "\n"
     if sources:
         text += "\n## Sources\n\n" + "".join(f"- {s}\n" for s in sources)
     research_path(channel).write_text(text)
-    return {"brief": brief, "sources": sources, "web": web}
+    return {"brief": brief, "trending": trending, "sources": sources, "web": web}
 
 
 def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
@@ -257,7 +292,10 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if llm is None:
         from studio.providers import make_llm
         llm = make_llm(settings)
-    brief = read_research(channel) or research(settings, channel, llm)["brief"]
+    brief = read_research(channel)
+    if not brief:
+        research(settings, channel, llm)
+        brief = read_research(channel)
     model, effort = _models(settings)
     existing = read(channel)
     seen = list(existing) + [str(a) for a in avoid]

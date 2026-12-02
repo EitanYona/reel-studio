@@ -46,7 +46,7 @@ never appear in any output.
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
 | [`topics list`](#topics-list) | Print a channel's topics | plain |
 | [`topics add`](#topics-add) | Append topics (case-insensitive dedupe) | plain |
-| [`topics research`](#topics-research) | Research the channel's niche on the web and write research.md | stack-write |
+| [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
 | [`preview`](#preview) | Make one video now without posting it | stack |
@@ -404,9 +404,9 @@ Each argument is one topic.
 
 ### topics research
 
-Research the channel's niche on the web and write research.md.
+Find what is trending in the channel's niche now; write research.md.
 
-What works in the niche, what people search and watch, timely angles, what is overdone. Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); without web access it writes the brief from Claude's own knowledge. Topic ideas and `topics generate` read it.
+Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, Reddit, coming anniversaries; each with its date and link), plus what works in the niche and what is overdone. Run it again any time for what is trending then. Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); without web access it writes the brief from Claude's own knowledge. Topic ideas and `topics generate` read it.
 
 ```sh
 ./studio.sh topics research <channel>

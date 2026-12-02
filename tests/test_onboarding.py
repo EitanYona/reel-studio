@@ -1,4 +1,5 @@
 """Onboarding a new channel: research the niche, propose topics, write a sample script."""
+import datetime
 import json
 import stat
 from pathlib import Path
@@ -28,19 +29,21 @@ def _result(data):
 
 class WebLLM:
     """An LLM with research_json; `fail` makes the web call raise."""
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, trending=()):
         self.fail, self.research_calls, self.calls = fail, [], []
+        self.trending = list(trending)
 
     def research_json(self, **kw):
         self.research_calls.append(kw)
         if self.fail:
             raise ProviderError("research timed out after 7s")
-        return _result({"brief": "- Web brief", "sources": ["https://example.org/a", "  "]})
+        return _result({"brief": "- Web brief", "sources": ["https://example.org/a", "  "],
+                        "trending": self.trending})
 
     def complete_json(self, **kw):
         self.calls.append(kw)
         if "brief" in kw["schema"]["properties"]:
-            return _result({"brief": "- Offline brief", "sources": []})
+            return _result({"brief": "- Offline brief", "sources": [], "trending": self.trending})
         return _result({"topics": self.topics})
 
     topics = []
@@ -64,7 +67,7 @@ def test_research_on_the_web_writes_research_md(tmp_path):
     ch = channel(tmp_path, idea="calm true stories about the planets")
     llm = WebLLM()
     r = topics.research(SETTINGS, ch, llm=llm)
-    assert r == {"brief": "- Web brief", "sources": ["https://example.org/a"], "web": True}
+    assert r == {"brief": "- Web brief", "trending": [], "sources": ["https://example.org/a"], "web": True}
     call = llm.research_calls[0]
     assert call["system"] == topics.RESEARCH_SYSTEM and call["timeout"] == 7.0
     assert call["model"] == "m" and call["effort"] == "low"
@@ -79,10 +82,46 @@ def test_research_falls_back_without_web_when_research_json_fails(tmp_path):
     ch = channel(tmp_path)
     llm = WebLLM(fail=True)
     r = topics.research(SETTINGS, ch, llm=llm)
-    assert r == {"brief": "- Offline brief", "sources": [], "web": False}
+    assert r == {"brief": "- Offline brief", "trending": [], "sources": [], "web": False}
     assert len(llm.research_calls) == 1 and llm.calls[0]["system"] == topics.RESEARCH_SYSTEM_OFFLINE
     text = (tmp_path / "research.md").read_text()
     assert "Written without web access" in text and "## Sources" not in text
+
+
+TRENDS = [{"what": "  Comet   flyby ", "when": "2026-11-20", "why": "everyone filmed it",
+           "url": "https://example.org/comet"},
+          {"what": "Moon dust find", "when": "2026-11", "why": "new paper", "url": ""},
+          {"what": "  ", "when": "2026-11", "why": "no what: dropped", "url": ""}, "not a dict"]
+
+
+def test_research_on_the_web_keeps_trending(tmp_path):
+    ch = channel(tmp_path)
+    r = topics.research(SETTINGS, ch, llm=WebLLM(trending=TRENDS))
+    assert r["web"] is True and r["trending"] == [
+        {"what": "Comet flyby", "when": "2026-11-20", "why": "everyone filmed it", "url": "https://example.org/comet"},
+        {"what": "Moon dust find", "when": "2026-11", "why": "new paper", "url": ""}]
+    text = (tmp_path / "research.md").read_text()
+    assert "## Trending now" in text and text.index("## Trending now") < text.index("## Brief")
+    assert "- Comet flyby (2026-11-20): everyone filmed it https://example.org/comet\n" in text
+    assert "- Moon dust find (2026-11): new paper\n" in text
+    assert datetime.date.today().isoformat() in text
+
+
+def test_research_offline_fallback_drops_trending(tmp_path):
+    ch = channel(tmp_path)
+    llm = WebLLM(fail=True, trending=TRENDS)          # complete_json returns items too
+    r = topics.research(SETTINGS, ch, llm=llm)
+    assert r["web"] is False and r["trending"] == []
+    assert "## Trending now" not in (tmp_path / "research.md").read_text()
+
+
+def test_research_prompt_has_todays_date_and_window(tmp_path):
+    llm = WebLLM()
+    topics.research(SETTINGS, channel(tmp_path), llm=llm)
+    today = datetime.date.today()
+    prompt = llm.research_calls[0]["prompt"]
+    assert f"Today's date: {today.isoformat()}" in prompt
+    assert (today - datetime.timedelta(days=topics.TREND_DAYS)).isoformat() in prompt
 
 
 def test_research_with_an_llm_lacking_research_json(tmp_path):
@@ -127,6 +166,17 @@ def test_propose_uses_existing_research_and_checks_count(tmp_path):
     for bad in (0, 21):
         with pytest.raises(ValueError):
             topics.propose(SETTINGS, ch, bad, llm=llm)
+
+
+def test_propose_prompt_has_the_trending_section(tmp_path):
+    ch = channel(tmp_path)
+    topics.research(SETTINGS, ch, llm=WebLLM(trending=TRENDS))
+    llm = PlainLLM([{"topic": "Comet flyby story", "why": "trend"}])
+    topics.propose(SETTINGS, ch, 1, llm=llm)
+    assert len(llm.calls) == 1 and llm.calls[0]["system"] == topics.PROPOSE_SYSTEM
+    prompt = llm.calls[0]["prompt"]
+    assert "## Trending now" in prompt and "- Comet flyby (2026-11-20): everyone filmed it" in prompt
+    assert "two" in topics.PROPOSE_SYSTEM and "trending item" in topics.PROPOSE_SYSTEM
 
 
 def test_generate_prompt_has_idea_and_research(tmp_path):
@@ -322,6 +372,21 @@ def test_cli_topics_research_propose_sample(repo, capsys):  # noqa: F811
     assert "Topic: Why Venus spins" in (repo / "channels/space/sample-script.md").read_text()
     rc, _, cap = run(capsys, "topics", "sample", "space", "Comets")
     assert rc == 0 and cap.out.startswith("# Sample script:")
+
+
+def test_cli_topics_research_prints_trends(repo, capsys, monkeypatch):  # noqa: F811
+    _make(capsys, "space", "--niche", "space facts", "--audience", "teens")
+    import studio.providers
+    monkeypatch.setattr(studio.providers, "make_llm", lambda settings: WebLLM(trending=TRENDS))
+    rc, _, cap = run(capsys, "topics", "research", "space")
+    assert rc == 0, cap.err
+    lines = cap.out.splitlines()
+    assert "web research" in lines[0]
+    assert [ln for ln in lines if ln.startswith("trend: ")] == [
+        "trend: Comet flyby (2026-11-20)", "trend: Moon dust find (2026-11)"]
+    rc, data, _ = run(capsys, "topics", "research", "space", "--json")
+    assert rc == 0 and data["web"] is True
+    assert [t["what"] for t in data["trending"]] == ["Comet flyby", "Moon dust find"]
 
 
 def test_new_topic_commands_are_stack_write(repo, capsys):  # noqa: F811

@@ -391,9 +391,19 @@ channel_go() {
     || { ui_warn "the channel was not created; fix the error above and run ./setup.sh again"; CH_SLUG=""; return 0; }
 
   ui_step "Topics"
-  ui_note "Claude first looks at what works in this niche: what people watch and search, timely angles."
-  ui_run "Researching $CH_NICHE on the web (a few minutes)" "$LOGDIR/research.log" ./studio.sh topics research "$CH_SLUG" \
-    || ui_warn "no research this time; the topics come from Claude's own knowledge"
+  ui_note "Claude first searches the web for what is trending in this niche now (news, Shorts and"
+  ui_note "TikTok trends, searches, Reddit) and what works in it, then picks topics from that."
+  if ui_run "Researching what is trending in $CH_NICHE (a few minutes)" "$LOGDIR/research.log" \
+       ./studio.sh topics research "$CH_SLUG"; then
+    if grep -q '^trend: ' "$LOGDIR/research.log"; then
+      ui_note "trending now:"
+      tr -d '\r' <"$LOGDIR/research.log" | grep '^trend: ' | head -n 3 | sed 's/^trend: /      · /'
+    else
+      ui_warn "no web access this time, so nothing trending; the topics come from Claude's own knowledge"
+    fi
+  else
+    ui_warn "no research this time; the topics come from Claude's own knowledge"
+  fi
   if propose_ideas 3; then
     ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown=("${NEW_T[@]}")
     while :; do

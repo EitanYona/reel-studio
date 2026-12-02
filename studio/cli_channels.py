@@ -296,9 +296,11 @@ def cmd_topics(args, out: Out) -> int:
     if args.topics_cmd == "research":
         r = topics.research(settings, ch)
         out.set(channel=ch["slug"], file=rel(topics.research_path(ch)), web=r["web"], sources=r["sources"],
-                brief=r["brief"])
+                brief=r["brief"], trending=r["trending"])
         out.say(f"wrote {rel(topics.research_path(ch))} ({'web research' if r['web'] else 'no web access'}, "
                 f"{len(r['sources'])} source(s))")
+        for t in r["trending"]:                 # setup.sh shows the first lines of this shape
+            out.say(f"trend: {t['what']} ({t['when']})")
         out.say(r["brief"])
         return 0
     if args.topics_cmd == "propose":
@@ -489,8 +491,10 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(tsub, "add", cmd_topics, "Append topics (case-insensitive dedupe)", "Each argument is one topic.")
     p.add_argument("channel", help="channel")
     p.add_argument("topics", nargs="+", metavar="TOPIC", help="topic text")
-    p = leaf(tsub, "research", cmd_topics, "Research the channel's niche on the web and write research.md",
-             "What works in the niche, what people search and watch, timely angles, what is overdone. "
+    p = leaf(tsub, "research", cmd_topics, "Find what is trending in the channel's niche now; write research.md",
+             "Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, "
+             "Reddit, coming anniversaries; each with its date and link), plus what works in the niche and "
+             "what is overdone. Run it again any time for what is trending then. "
              "Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); "
              "without web access it writes the brief from Claude's own knowledge. Topic ideas and "
              "`topics generate` read it.")

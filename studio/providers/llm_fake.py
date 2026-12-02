@@ -46,7 +46,9 @@ class FakeLLM:
             niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
             niche = niche.group(1).strip() if niche else "the channel"
             data = {"brief": f"- What works in {niche}: real stories with a turn.\n- Overdone: listicles.",
-                    "sources": []}
+                    "sources": [],
+                    "trending": [{"what": f"A new find in {niche}", "when": "2026-11",
+                                  "why": "People are talking about it.", "url": "https://example.com/news"}]}
         elif "topics" in props and (props["topics"].get("items") or {}).get("type") == "object":
             m = re.search(r"exactly (\d+) topic ideas", prompt)        # studio/topics.py propose
             n = int(m.group(1)) if m else 3
