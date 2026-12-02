@@ -30,6 +30,8 @@ git clone <this repo> reel-studio && cd reel-studio
 
 **Connecting Claude.** With a Claude subscription and Claude Code installed on this machine, pick *Sign in with the browser*: setup runs `claude setup-token`, you approve in the browser, and setup reads the token from its output and saves it. You don't copy anything. Afterwards setup clears the screen and the scrollback, so the token is not left on screen. Without Claude Code here (or if you prefer), pick *Paste a token*: run `claude setup-token` wherever you use Claude Code and paste the token. The prompt shows a dot for each character so you can see the paste arrived. Press Enter once to finish. A token wrapped over two lines is fine, and a value with the wrong prefix (an API key where a token belongs) is refused and asked again.
 
+Esc (or the left arrow) goes back one question, in the menus and in the typed answers; the screen is redrawn from there. Ctrl-C quits.
+
 | # | Question | Answers | What it runs |
 |---|---|---|---|
 | 0 | `reel-studio is already set up here` (asked only when there is a `.env`) | keep it and add only what is missing; add publishing, storage or alerts only; change Claude, voice or database (passwords and keys are kept) | `init`, the optional questions, or `init --force` |
