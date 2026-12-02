@@ -234,10 +234,33 @@ host_tz() {
   printf '%s' "${t:-UTC}"
 }
 
-CH_SLUG=""; CH_SUMMARY=""; CH_LOOK=""; CH_ON=0; CH_ARGS=()
+CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
+
+# choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
+choose_skill() {
+  local src="" mine
+  ui_note "Any Claude Code skill that makes videos or animation can be the look of your channel."
+  ui_note "Claude uses it to make every video: slower, and it uses much more of your Claude plan."
+  ui_note "Ideas: Lemo-Opuscar, about 100 film styles: https://github.com/lemomo-ai/lemo-opuscar"
+  ui_note "Check a skill's license before you use it on a channel that earns money."
+  mine="$(for d in "$HOME"/.claude/skills/*/; do [ -f "$d/SKILL.md" ] && basename "$d"; done 2>/dev/null | head -8 | tr '\n' ' ' || true)"
+  [ -z "$mine" ] || ui_note "Skills on this computer (~/.claude/skills): $mine"
+  while :; do
+    ui_input src "Skill folder or GitHub link" ""
+    case "$src" in "~/"*) src="$HOME/${src#??}" ;; esac
+    case "$src" in
+      "") ui_note "paste a GitHub link (https://github.com/...) or a folder path" ;;
+      https://*|git@*) break ;;
+      *) if [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break
+         elif [ -d "$HOME/.claude/skills/$src" ]; then src="$HOME/.claude/skills/$src"; break
+         else ui_note "there is no folder $src; try again"; fi ;;
+    esac
+  done
+  CH_SKILL="$src"; CH_LOOK="skill: $(basename "${src%.git}")"
+}
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
 channel_questions() {
-  local niche="" audience kind pace weekly eps lk look slug def existing
+  local niche="" audience kind pace weekly eps style lk look slug existing
   local -a looks=() opts=()
   existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
   if [ -n "$existing" ]; then
@@ -269,7 +292,7 @@ channel_questions() {
     2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
   esac
   case "$kind" in
-    1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reels a day" ;;
+    1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
     2) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
     3) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
     4)
@@ -279,38 +302,39 @@ channel_questions() {
       CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day" ;;
   esac
 
-  ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
-  if ls previews/looks/*.png >/dev/null 2>&1; then
-    if command -v open >/dev/null 2>&1; then
-      open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
-    else
-      ui_note "the samples are in previews/looks/"
-    fi
-  fi
-  while IFS= read -r line; do
-    looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
-    opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
-  done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
-  if [ "${#looks[@]}" -gt 0 ]; then
-    ui_select lk "Which look?" 1 "${opts[@]}"; look="${looks[$((lk - 1))]}"
-  else
+  ui_select style "How should the videos look?" 1 \
+    "A built-in look|5 colour styles, fast and cheapest" \
+    "A skill you choose|any Claude skill: a folder or a GitHub link"
+  if [ "$style" = 2 ]; then
+    choose_skill
     look=midnight
+  else
+    ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
+    if ls previews/looks/*.png >/dev/null 2>&1; then
+      if command -v open >/dev/null 2>&1; then
+        open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
+      else
+        ui_note "the samples are in previews/looks/"
+      fi
+    fi
+    while IFS= read -r line; do
+      looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
+      opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
+    done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
+    if [ "${#looks[@]}" -gt 0 ]; then
+      ui_select lk "Which look?" 1 "${opts[@]}"; look="${looks[$((lk - 1))]}"
+    else
+      look=midnight
+    fi
+    CH_LOOK="$look look"
   fi
 
-  def="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$def" ] || def=my-channel
-  while [ -e "channels/$def" ]; do def="$def-2"; done
-  while :; do
-    ui_input slug "Short name (letters, digits, -)" "$def"
-    if ! printf '%s' "$slug" | grep -Eq '^[a-z0-9][a-z0-9-]{0,39}$'; then
-      ui_note "use lowercase letters, digits and - only"
-    elif [ -e "channels/$slug" ]; then
-      ui_note "there is already a channel called $slug: pick another name"
-    else
-      break
-    fi
-  done
-  CH_SLUG="$slug"; CH_LOOK="$look"
+  # the channel's ID (its folder, and the name in commands) comes from the topic; shown at the end
+  slug="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$slug" ] || slug=my-channel
+  while [ -e "channels/$slug" ]; do slug="$slug-2"; done
+  CH_SLUG="$slug"; CH_NICHE="$niche"
   CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+  [ -z "$CH_SKILL" ] || CH_ARGS+=(--skill "$CH_SKILL")
 }
 
 # channel_go: create the channel, write its first topics, switch it on (videos start right away)
@@ -426,8 +450,9 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
   printf '\n'
   if [ "$CH_ON" = 1 ]; then
     ui_box "✓ reel-studio is making videos" "" \
-      "Channel:  $CH_SLUG" \
-      "Makes:    $CH_SUMMARY, $CH_LOOK look" \
+      "Channel:  $CH_NICHE" \
+      "Makes:    $CH_SUMMARY, $CH_LOOK" \
+      "ID:       $CH_SLUG (used in the commands below)" \
       "Videos:   $posting" \
       "The first video is being made now." "" \
       "Follow it:     ./studio.sh status" \
@@ -435,7 +460,7 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
       "Pause:         ./studio.sh channel off $CH_SLUG"
   elif [ -n "$CH_SLUG" ]; then
     ui_box "✓ reel-studio is running" "" \
-      "Channel $CH_SLUG is ready but off." \
+      "Channel $CH_NICHE (ID: $CH_SLUG) is ready but off." \
       "Try one video:   ./studio.sh preview $CH_SLUG" \
       "Start it:        ./studio.sh channel on $CH_SLUG"
   elif [ "$started" = 1 ]; then

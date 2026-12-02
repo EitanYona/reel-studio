@@ -114,6 +114,10 @@ def _fix(name: str, settings: dict[str, Any], error: str) -> str:
         return "./studio.sh publish connect, then ./studio.sh auth postiz"
     if name == "notify":
         return "./studio.sh auth telegram --chat-id ID (docs/providers/notifications.md)"
+    if name == "agent workers":
+        return ("./studio.sh up (it adds compose.agent.yaml when a channel uses a skill), or: docker build -f"
+                " Dockerfile.agent -t reel-studio-agent:local . && docker compose -f compose.yaml -f"
+                " compose.agent.yaml up -d")
     if name == "ffmpeg":
         return "run doctor inside the image: ./studio.sh doctor"
     if name == "font":
@@ -151,8 +155,21 @@ def cmd_doctor(args, out: Out) -> int:
         return finish()
     from studio import db
     os.environ.setdefault("PGCONNECT_TIMEOUT", "5")
-    check("database", lambda: db.connect(settings).execute("select version() as v").fetchone()["v"][:40])
-    check("channels", lambda: ", ".join(config.load_channels(settings)) or "none found")
+    db_ok = check("database", lambda: db.connect(settings).execute("select version() as v").fetchone()["v"][:40])
+    loaded: dict[str, Any] = {}
+    check("channels", lambda: ", ".join(loaded.update(config.load_channels(settings)) or loaded) or "none found")
+    from studio.skills import channel_skills
+    skilled = [slug for slug, ch in loaded.items() if channel_skills(ch)]
+    if skilled and db_ok:
+        def agent_workers():
+            from studio.worker import WORKER_APP
+            n = db.connect(settings).execute(
+                "select count(*) as n from pg_stat_activity where application_name = %s",
+                (WORKER_APP + "agent",)).fetchone()["n"]
+            if not n:
+                raise RuntimeError(f"channel {', '.join(skilled)} uses a skill but no agent worker is running")
+            return f"{n} running, for {', '.join(skilled)}"
+        check("agent workers", agent_workers)
 
     mods: dict[str, Any] = {}
     if not check("providers import",

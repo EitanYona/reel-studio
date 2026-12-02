@@ -247,6 +247,8 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--timezone` |  | `UTC` |  | posting time zone, e.g. Europe/London |
 | `--language` |  | `en` |  | language code of the narration |
 | `--update` |  |  |  | rewrite channel.yaml of an existing channel |
+| `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
+| `--no-skill` |  |  |  | with --update: drop the channel's skill, back to the built-in look |
 
 ### channel show
 

@@ -18,6 +18,7 @@ from studio.contracts import Defer, LLMResult, ProviderError, StageContext
 from studio.stages import HANDLERS
 
 log = logging.getLogger("studio.worker")
+WORKER_APP = "studio-worker-"          # + role: application_name of a worker's listening connection
 
 
 def _lazy_render(**kwargs):
@@ -212,6 +213,8 @@ def run_worker(role: str, once: bool = False, *, settings: dict[str, Any] | None
     from studio import health
     health.start(settings)
     listener = db.connect(settings)
+    # named, so `studio doctor` can see which roles have a worker (pg_stat_activity)
+    listener.execute("select set_config('application_name', %s, false)", (f"{WORKER_APP}{role}",))
     queue.listen(listener, role)
     poll = float(settings.get("workers", {}).get("poll_seconds", 5))
     log.info("worker %s waiting for %s jobs", worker_id, role)

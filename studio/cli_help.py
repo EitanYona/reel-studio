@@ -48,7 +48,8 @@ def walk(parser: argparse.ArgumentParser, prefix: str = "") -> list[dict[str, An
             continue
         t = transport(path)
         out.append({"command": path, "summary": helps.get(name, ""), "description": child.description or "",
-                    "args": [_arg(a) for a in child._actions if a.dest not in SKIP],  # noqa: SLF001
+                    "args": [_arg(a) for a in child._actions  # noqa: SLF001
+                             if a.dest not in SKIP and a.help is not argparse.SUPPRESS],
                     "host_only": t == "host", "transport": t})
     return out
 

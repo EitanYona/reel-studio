@@ -347,3 +347,18 @@ def test_from_env_with_the_secret_itself_does_not_echo_it(repo, capsys):
     run(capsys, "init")
     rc, data, cap = run(capsys, "auth", "claude", "--from-env", CLAUDE_TOKEN, "--json")
     assert rc == 1 and CLAUDE_TOKEN not in cap.out + cap.err
+
+
+def test_channel_create_with_a_skill(repo, capsys):
+    skill = repo / "looks" / "neon"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: neon\n---\nMake videos.\n")
+    argv = ["channel", "create", "space", "--niche", "space facts", "--audience", "teens", "--json"]
+    rc, data, _ = run(capsys, *argv, "--skill", str(repo / "looks"))
+    assert rc == 0 and data["skill"] == {"path": "channels/space/skill", "source": str(repo / "looks"), "name": "neon"}
+    rc, data, _ = run(capsys, *argv, "--skill", str(repo / "nowhere"), "--update")
+    assert rc == 1 and "not found" in data["error"] and data["hint"]
+    rc, data, _ = run(capsys, *argv, "--skill", "x", "--no-skill", "--update")
+    assert rc == 1 and "--no-skill" in data["error"]
+    rc, _, cap = run(capsys, "channel", "show", "space")
+    assert rc == 0 and "look: skill skill/ from" in cap.out

@@ -28,6 +28,7 @@ GUI. The full reference is [docs/cli.md](docs/cli.md) (generated from the code; 
 | Is everything working? | `./studio.sh doctor --json` (each failed check has a `fix`) |
 | New channel from a niche | `./studio.sh channel create <slug> --niche "..." --audience "..." --format shorts --per-day 3 --look midnight --json` |
 | Change a channel | the same `channel create` with `--update` |
+| Videos made by the user's own Claude Code skill | `channel create <slug> ... --skill <folder-or-git-URL[#subdir]> --json` (any skill the user brings, a folder with SKILL.md; renders on agent workers, which `up` adds; see docs/configuration.md#videos-made-by-your-own-skill) |
 | Pick a look | `./studio.sh looks list --json`, `./studio.sh looks preview --json` (PNGs in `previews/looks/`) |
 | Fill the topic bank | `./studio.sh topics generate <slug> --count 20 --json` |
 | Add or list topics | `./studio.sh topics add <slug> "topic" --json`, `./studio.sh topics list <slug> --json` |

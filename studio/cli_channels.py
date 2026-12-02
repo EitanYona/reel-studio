@@ -1,6 +1,7 @@
 """`studio channel ...`, `looks ...`, `topics ...`, `preview` and `export`."""
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import shutil
@@ -116,13 +117,31 @@ def cmd_channel_create(args, out: Out) -> int:
     from studio import channelgen
     settings = _settings(args)
     existed = (Path(settings["channels_dir"]) / args.slug / "channel.yaml").is_file()
-    dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
-                                     audience=args.audience.strip(), formats=formats, look=args.look,
-                                     name=args.name, language=args.language, timezone=args.timezone,
-                                     update=args.update)
-    out.set(channel=args.slug, path=rel(dest), formats=formats, existed=existed, enabled=False)
+    from studio import skills
+    skill = (args.skill or "").strip() or None
+    if skill and args.no_skill:
+        raise CliError("--skill and --no-skill together", "pick one")
+    if args.skill_from and not skill:
+        raise CliError("--skill-from needs --skill")
+    try:
+        dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
+                                         audience=args.audience.strip(), formats=formats, look=args.look,
+                                         name=args.name, language=args.language, timezone=args.timezone,
+                                         update=args.update, skill_source=skill, skill_from=args.skill_from,
+                                         no_skill=args.no_skill)
+    except skills.SkillError as e:
+        raise CliError(str(e), e.hint) from None
+    look = config.load_channel(dest / "channel.yaml").get("look")
+    uses = isinstance(look, dict) and look.get("skill")
+    out.set(channel=args.slug, path=rel(dest), formats=formats, existed=existed, enabled=False,
+            skill=({"path": rel(dest / look["skill"]), "source": look.get("source"),
+                    "name": skills.skill_name(dest / look["skill"])} if uses else None))
     verb = "updated" if existed and args.update else ("already set up" if existed else "created")
     out.say(f"{verb} {rel(dest)} (off): {', '.join(f'{k} {v}' for k, v in formats.items())}")
+    if uses:
+        out.say(f"videos are made by the skill {skills.skill_name(dest / look['skill'])!r}"
+                f" ({rel(dest / look['skill'])}, from {look.get('source')}) on agent workers;"
+                " ./studio.sh up starts them")
     nxt = [f"./studio.sh topics generate {args.slug} --count 20",
            f"./studio.sh preview {args.slug}", f"./studio.sh channel on {args.slug}"]
     out.set(next=nxt)
@@ -173,7 +192,10 @@ def cmd_channel_show(args, out: Out) -> int:
         out.set(database=True, produced_counts=counts, enabled=bool(row and row["enabled"]),
                 unused_topics={f or "default": len(unused_topics(conn, ch, f))
                                for f in (list(_formats_of(ch)) or [None])})
-    out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {summary['look'] or '-'}")
+    lk = summary["look"]
+    shown = (f"skill {lk.get('skill')}/ from {lk.get('source')} (colors {lk.get('colors') or '-'})"
+             if isinstance(lk, dict) else (lk or "-"))
+    out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {shown}")
     out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}")
     if summary["series_episodes"]:
         out.say(f"  series: {summary['series_episodes']} episodes per premise, posted in order")
@@ -394,6 +416,12 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")
     p.add_argument("--language", default="en", help="language code of the narration")
     p.add_argument("--update", action="store_true", help="rewrite channel.yaml of an existing channel")
+    p.add_argument("--skill", metavar="FOLDER_OR_URL",
+                   help="make the videos with your own Claude Code skill instead of a built-in look: a folder"
+                        " with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to"
+                        " channels/<slug>/skill/ (replaced with --update); renders run on agent workers")
+    p.add_argument("--no-skill", action="store_true", help="with --update: drop the channel's skill, back to the built-in look")
+    p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
     p = leaf(csub, "show", cmd_channel_show, "A channel's config summary (+ produced counts when the DB is reachable)",
              "Formats, limits, slots, platforms, look and topic count.")
     p.add_argument("slug", help="channel")
