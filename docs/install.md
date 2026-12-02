@@ -26,20 +26,23 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` is a guided wrapper over `./studio.sh`. It checks that Docker is running and that Compose v2 is installed, asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret you need to paste. Every answer has a default in `[brackets]`; press Enter to accept it.
+`setup.sh` is a guided wrapper over `./studio.sh`. It checks that Docker is running and that Compose v2 is installed, asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret. Choose with the arrow keys and Enter, or press an option's number. The first option is the default. Long steps show a spinner; their full output goes to `.setup-logs/`.
+
+**Connecting Claude.** With a Claude subscription and Claude Code installed on this machine, pick *Sign in with the browser*: setup runs `claude setup-token`, you approve in the browser, and setup reads the token from its output and saves it. You don't copy anything. Without Claude Code here (or if you prefer), pick *Paste a token*: run `claude setup-token` wherever you use Claude Code and paste the token. The prompt shows a dot for each character so you can see the paste arrived. Press Enter once to finish. A token wrapped over two lines is fine, and a value with the wrong prefix (an API key where a token belongs) is refused and asked again.
 
 | # | Question | Answers | What it runs |
 |---|---|---|---|
-| 0 | `A .env already exists` (asked only when there is one) | `1` keep it and add only what is missing, `2` change publishing, storage or notifications only, `3` replace the provider choices (passwords and keys are kept) | `init`, the optional questions, or `init --force` |
-| 1 | Database | `1` bundled Postgres (default), `2` your own | `init` (or `init --database-url URL`) |
-| 2 | Claude | `1` subscription through Claude Code (default), `2` Anthropic API key, `3` no LLM yet (canned scripts) | `init --llm ...`, then `auth claude` or `auth key` |
-| 3 | Voice | `1` Kokoro, bundled and free (default), `2` OpenAI-compatible TTS (asks for a base URL and a key) | `init --tts ...`, then `auth openai`. See [providers/tts.md](providers/tts.md). |
-| 4 | Post videos through Postiz? `(y/N)` | If yes: run Postiz on this machine too? Then the Postiz API key, which you can add later. | `publish connect [--bundled]`, then `auth postiz` |
-| 5 | Use an S3-compatible bucket? `(y/N)` | If yes: endpoint, bucket, region, access key id, secret key | `auth s3` |
-| 6 | Set up Telegram? `(y/N)` | If yes: chat id, bot token | `auth telegram --chat-id ID` |
-| 7 | Start reel-studio now? `(Y/n)` | | `./studio.sh up` (builds, starts, waits for `doctor`) |
+| 0 | `reel-studio is already set up here` (asked only when there is a `.env`) | keep it and add only what is missing; add publishing, storage or alerts only; change Claude, voice or database (passwords and keys are kept) | `init`, the optional questions, or `init --force` |
+| 1 | Which Claude | subscription (default), Anthropic API key, skip for now (canned scripts) | `init --llm ...` |
+| 2 | Voice | Kokoro, bundled and free (default), OpenAI-compatible TTS (asks for a base URL and a key) | `init --tts ...`, then `auth openai`. See [providers/tts.md](providers/tts.md). |
+| 3 | Database | bundled Postgres (default), your own | `init` (or `init --database-url URL`) |
+| 4 | Connect Claude | sign in with the browser (automatic) or paste a token; for an API key, paste it | `auth claude` or `auth key` (through `--from-env`, never on the command line) |
+| 5 | Post videos through Postiz? | If yes: run Postiz on this machine too? Then the Postiz API key, which you can add later. | `publish connect [--bundled]`, then `auth postiz` |
+| 6 | Store videos in an S3 bucket? | If yes: endpoint, bucket, region, access key id, secret key | `auth s3` |
+| 7 | Telegram message when a video is ready? | If yes: chat id, bot token | `auth telegram --chat-id ID` |
+| 8 | Start reel-studio now? | | `./studio.sh up` (builds, starts, waits for `doctor`) |
 
-Questions 4 to 6 are optional, and `--yes` skips them. Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
+Questions 5 to 7 are optional, and `--yes` skips them. Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
 
 You can also skip `setup.sh` and run the same steps yourself:
 
@@ -51,7 +54,7 @@ You can also skip `setup.sh` and run the same steps yourself:
 
 `init` never changes or prints a value that is already in `.env`; it only adds missing keys (unless `--force`). Every command takes `--json`; the full list is in [cli.md](cli.md).
 
-Pasting a secret: `./studio.sh auth ...` reads it through a hidden prompt. You may paste a token that has been wrapped over several lines. Press Enter on an empty line to finish. Spaces, quotes and a leading `#` are removed. It warns you if a subscription token (`sk-ant-oat...`) and an API key (`sk-ant-api...`) look swapped. It refuses to read from a pipe; scripts use `--from-env VAR`.
+Pasting a secret: `./studio.sh auth ...` reads it through a hidden prompt. You may paste a token that has been wrapped over several lines. Press Enter once to finish. Spaces, quotes and a leading `#` are removed. It warns you if a subscription token (`sk-ant-oat...`) and an API key (`sk-ant-api...`) look swapped. It refuses to read from a pipe; scripts use `--from-env VAR`.
 
 To create a subscription token, run this on any machine where you are logged in to Claude Code:
 

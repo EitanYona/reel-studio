@@ -1,0 +1,214 @@
+# shellcheck shell=bash
+# Terminal UI for ./setup.sh: a welcome box, arrow-key menus, a masked secret prompt that takes a
+# paste, and spinners that hide long logs. Plain bash 3.2 (macOS) with no other tools.
+# When stdin or stdout is not a terminal every widget falls back to its default and prints
+# plain lines, so CI and `--yes` keep working.
+
+if [ -t 0 ] && [ -t 1 ]; then TUI=1; else TUI=0; fi
+if [ "$TUI" = 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  C_ACC=$'\033[38;5;209m'; C_DIM=$'\033[2m'; C_B=$'\033[1m'; C_OK=$'\033[32m'
+  C_ERR=$'\033[31m'; C_WARN=$'\033[33m'; C_0=$'\033[0m'
+else
+  C_ACC=""; C_DIM=""; C_B=""; C_OK=""; C_ERR=""; C_WARN=""; C_0=""
+fi
+
+tui_cols() { local c; c="$(tput cols 2>/dev/null || echo 80)"; [ "$c" -gt 10 ] 2>/dev/null || c=80; echo "$c"; }
+tui_cursor() { [ "$TUI" = 1 ] || return 0; if [ "$1" = off ]; then printf '\033[?25l'; else printf '\033[?25h'; fi; }
+tui_restore() { [ "$TUI" = 1 ] || return 0; printf '\033[?2004l\033[?25h'; stty echo icanon 2>/dev/null || true; }
+
+ui_ok()    { printf '  %s✓%s %s\n' "$C_OK" "$C_0" "$*"; }
+ui_warn()  { printf '  %s!%s %s\n' "$C_WARN" "$C_0" "$*"; }
+ui_err()   { printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$*"; }
+ui_note()  { printf '    %s%s%s\n' "$C_DIM" "$*" "$C_0"; }
+ui_die()   { ui_err "$1"; [ -z "${2:-}" ] || ui_note "$2"; tui_restore; exit 1; }
+ui_step()  { printf '\n%s●%s %s%s%s\n' "$C_ACC" "$C_0" "$C_B" "$*" "$C_0"; }
+
+_tui_width() { # display width in characters, whatever the shell's locale
+  local n; n="$(printf '%s' "$1" | LC_ALL=C.UTF-8 wc -m 2>/dev/null || printf '%s' "$1" | LC_ALL=en_US.UTF-8 wc -m 2>/dev/null | tr -d ' ')"
+  [ -n "$n" ] || n="${#1}"; echo "$n"
+}
+
+# ui_box LINE...: rounded box, first line in the accent colour
+ui_box() {
+  local w line pad first=1
+  w=$(( $(tui_cols) - 2 )); [ "$w" -gt 62 ] && w=62
+  local inner=$(( w - 4 ))
+  printf '%s╭%s╮%s\n' "$C_ACC" "$(printf '─%.0s' $(seq 1 $((w - 2))))" "$C_0"
+  for line in "$@"; do
+    [ "$(_tui_width "$line")" -gt "$inner" ] && line="…${line: -$((inner - 1))}"
+    pad=$(( inner - $(_tui_width "$line") ))
+    if [ "$first" = 1 ]; then
+      printf '%s│%s %s%s%s%*s %s│%s\n' "$C_ACC" "$C_0" "$C_B" "$line" "$C_0" "$pad" "" "$C_ACC" "$C_0"; first=0
+    else
+      printf '%s│%s %s%s%s%*s %s│%s\n' "$C_ACC" "$C_0" "$C_DIM" "$line" "$C_0" "$pad" "" "$C_ACC" "$C_0"
+    fi
+  done
+  printf '%s╰%s╯%s\n' "$C_ACC" "$(printf '─%.0s' $(seq 1 $((w - 2))))" "$C_0"
+}
+
+# _tui_key -> KEY: up down enter esc digit(0-9) other. Reads one key press, arrow sequences included.
+_tui_key() {
+  local k rest
+  IFS= read -rsn1 k || { KEY=esc; return; }
+  case "$k" in
+    "") KEY=enter ;;
+    $'\033') IFS= read -rsn2 -t 1 rest || rest=""
+             case "$rest" in "[A"|"OA") KEY=up ;; "[B"|"OB") KEY=down ;; "") KEY=esc ;; *) KEY=other ;; esac ;;
+    k) KEY=up ;; j) KEY=down ;;
+    [0-9]) KEY="$k" ;;
+    $'\003') KEY=esc ;;
+    *) KEY=other ;;
+  esac
+}
+
+# ui_select VAR "Question" DEFAULT_INDEX "Label|hint" ...   -> VAR=chosen index (1-based)
+# With --yes (YES=1) or no terminal it takes the default. The answered menu collapses to one line.
+ui_select() {
+  local __var="$1" q="$2" sel="$3"; shift 3
+  local n=$# i lab hint opt
+  local -a opts=("$@")
+  local wide=1; [ "$(tui_cols)" -ge 80 ] || wide=0
+  if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then
+    lab="${opts[$((sel - 1))]%%|*}"
+    printf '  %s %s%s%s\n' "$q" "$C_DIM" "$lab" "$C_0"
+    eval "$__var=$sel"; return 0
+  fi
+  tui_cursor off
+  printf '  %s%s%s\n' "$C_B" "$q" "$C_0"
+  while :; do
+    i=1
+    for opt in "${opts[@]}"; do
+      lab="${opt%%|*}"; hint=""; [ "$opt" = "$lab" ] || [ "$wide" = 0 ] || hint="${opt#*|}"
+      if [ "$i" = "$sel" ]; then
+        printf '\r\033[K  %s❯ %d. %-34s%s %s%s%s\n' "$C_ACC" "$i" "$lab" "$C_0" "$C_DIM" "$hint" "$C_0"
+      else
+        printf '\r\033[K    %d. %-34s %s%s%s\n' "$i" "$lab" "$C_DIM" "$hint" "$C_0"
+      fi
+      i=$((i + 1))
+    done
+    if [ "$wide" = 1 ]; then printf '\r\033[K  %s↑/↓ to move · Enter to choose · or press a number%s' "$C_DIM" "$C_0"
+    else printf '\r\033[K  %s↑/↓ · Enter · number%s' "$C_DIM" "$C_0"; fi
+    _tui_key
+    case "$KEY" in
+      up) sel=$(( sel > 1 ? sel - 1 : n )) ;;
+      down) sel=$(( sel < n ? sel + 1 : 1 )) ;;
+      enter) break ;;
+      esc) printf '\n'; tui_cursor on; ui_die "setup cancelled" "run ./setup.sh again any time" ;;
+      [1-9]) if [ "$KEY" -le "$n" ]; then sel="$KEY"; break; fi ;;
+    esac
+    printf '\r\033[%dA' "$n"
+  done
+  # collapse: back to the question line, clear, print the answer
+  printf '\r\033[%dA\033[J' "$n"
+  printf '\033[1A\r\033[K  %s✓%s %s %s%s%s\n' "$C_OK" "$C_0" "$q" "$C_ACC" "${opts[$((sel - 1))]%%|*}" "$C_0"
+  tui_cursor on
+  eval "$__var=$sel"
+}
+
+# ui_confirm "Question" y|n -> 0 for yes
+ui_confirm() {
+  local a d=1; [ "$2" = y ] || d=2
+  ui_select a "$1" "$d" "Yes" "No"
+  [ "$a" = 1 ]
+}
+
+# ui_input VAR "Label" [default]: one visible line, default shown dimmed
+ui_input() {
+  local __var="$1" label="$2" def="${3:-}" v=""
+  if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=\$def"; return 0; fi
+  printf '  %s%s%s %s%s%s\n  %s›%s ' "$C_B" "$label" "$C_0" "$C_DIM" "${def:+(Enter for $def)}" "$C_0" "$C_ACC" "$C_0"
+  IFS= read -r v || v=""
+  v="$(printf '%s' "$v" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$v" ] || v="$def"
+  eval "$__var=\$v"
+}
+
+# ui_secret VAR "Label" [prefix]: masked input. Takes a paste (bracketed paste, newlines inside the
+# paste are dropped), Enter submits, Backspace and Ctrl-U edit, Esc/Ctrl-C cancels. Shows one dot per
+# character and the count, so you can see the paste arrived. With a prefix, a wrong one is flagged.
+ui_secret() {
+  local __var="$1" label="$2" prefix="${3:-}" s="" ch seq pasting=0 shown msg
+  [ "$TUI" = 1 ] || ui_die "a secret is needed but this is not a terminal" \
+    "set it in an environment variable (STUDIO_LLM_TOKEN, STUDIO_TTS_KEY) or run ./setup.sh in a terminal"
+  printf '  %s%s%s\n' "$C_B" "$label" "$C_0"
+  printf '\033[?2004h'
+  while :; do
+    if [ "$pasting" = 1 ]; then IFS= read -rsn1 ch || break; else
+    shown="${#s}"; msg=""
+    if [ "$shown" -gt 0 ]; then
+      msg="$(printf '%*s' "$(( shown > 40 ? 40 : shown ))" '' | sed 's/ /•/g')"
+      [ "$shown" -le 40 ] || msg="${msg}…"
+      msg="${msg} ${C_DIM}(${shown} characters)${C_0}"
+    else
+      msg="${C_DIM}paste it here, then press Enter$C_0"
+    fi
+    printf '\r\033[K  %s›%s %s' "$C_ACC" "$C_0" "$msg"
+    IFS= read -rsn1 ch || break
+    fi
+    case "$ch" in
+      $'\033')
+        IFS= read -rsn1 -t 1 seq || seq=""
+        if [ "$seq" = "[" ]; then                  # CSI: read up to the final byte
+          seq=""
+          while IFS= read -rsn1 -t 1 ch; do seq="$seq$ch"; case "$ch" in [0-9]|";"|"<"|"="|">"|"?") ;; *) break ;; esac; done
+          case "$seq" in "200~") pasting=1 ;; "201~") pasting=0 ;; esac
+        elif [ "$seq" = "O" ]; then
+          IFS= read -rsn1 -t 1 ch || true            # SS3 arrow: ignored
+        elif [ -z "$seq" ]; then
+          printf '\033[?2004l\n'; ui_die "setup cancelled" "run ./setup.sh again any time"
+        fi ;;
+      "") [ "$pasting" = 1 ] && continue          # newline inside a paste: a wrapped token
+          [ -n "$s" ] && break ;;
+      $'\177'|$'\b') s="${s%?}" ;;
+      $'\025') s="" ;;                             # Ctrl-U
+      $'\003') printf '\033[?2004l\n'; ui_die "setup cancelled" ;;
+      $'\r'|$'\t'|' '|'"'|"'") : ;;                # never part of a key; a paste often brings them
+      *) s="$s$ch" ;;
+    esac
+  done
+  printf '\033[?2004l'
+  if [ -n "$prefix" ] && [ "${s#"$prefix"}" = "$s" ]; then
+    printf '\r\033[K  %s✗%s that does not start with %s%s%s\n' "$C_ERR" "$C_0" "$C_B" "$prefix" "$C_0"
+    eval "$__var=''"; return 1
+  fi
+  printf '\r\033[K  %s✓%s received (%d characters)\n' "$C_OK" "$C_0" "${#s}"
+  eval "$__var=\$s"
+}
+
+UI_PID=""
+ui_stop_job() { # stop ui_run's background job and its children (on Ctrl-C or exit)
+  [ -n "${UI_PID:-}" ] || return 0
+  pkill -TERM -P "$UI_PID" 2>/dev/null || true; kill -TERM "$UI_PID" 2>/dev/null || true; UI_PID=""
+}
+
+# ui_run "Message" LOG cmd args...: run with a spinner, output to LOG. On failure the last lines of
+# LOG are shown. Returns the command's exit status.
+ui_run() {
+  local msg="$1" log="$2"; shift 2
+  local -a frames=('✻' '✶' '✳' '✢' '·' '✢' '✳' '✶'); local i=0 rc t0 el
+  t0=$(date +%s)
+  if [ "$TUI" = 0 ]; then
+    printf '  … %s\n' "$msg"
+    "$@" >"$log" 2>&1 && rc=0 || rc=$?
+  else
+    tui_cursor off
+    "$@" >"$log" 2>&1 </dev/null &
+    local pid=$!; UI_PID=$pid
+    while kill -0 "$pid" 2>/dev/null; do
+      el=$(( $(date +%s) - t0 ))
+      printf '\r\033[K  %s%s%s %s %s(%ds)%s' "$C_ACC" "${frames[$((i % 8))]}" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
+      i=$((i + 1)); sleep 0.15
+    done
+    wait "$pid" && rc=0 || rc=$?; UI_PID=""
+    printf '\r\033[K'; tui_cursor on
+  fi
+  el=$(( $(date +%s) - t0 ))
+  if [ "$rc" = 0 ]; then
+    printf '  %s✓%s %s %s(%ds)%s\n' "$C_OK" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
+  else
+    printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$msg"
+    tail -n 15 "$log" | sed "s/^/    ${C_DIM}│${C_0} /"
+    ui_note "full log: $log"
+  fi
+  return "$rc"
+}

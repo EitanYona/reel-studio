@@ -54,7 +54,7 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` asks three things (bundled or your own Postgres, which Claude you use, and which voice), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. The only thing you paste is your Claude token or API key (and a TTS key if you pick an OpenAI-compatible voice). Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones.
+`setup.sh` asks three things with arrow-key menus (which Claude you use, which voice, bundled or your own Postgres), generates every password and connection string, writes `.env` (readable only by you), starts the stack and runs `studio doctor`. With a Claude subscription and Claude Code on this machine you sign in through the browser and setup picks up the token by itself; otherwise you paste the token or API key once (and a TTS key if you pick an OpenAI-compatible voice). Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones.
 
 The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt ([docs/upgrading.md](docs/upgrading.md)).
 
