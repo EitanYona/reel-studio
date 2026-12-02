@@ -12,6 +12,22 @@ from studio import config, envfile
 from studio.cli_common import CliError, Out, env_path
 
 POSTIZ_BUNDLED_URL = "http://host.docker.internal:4007/api"
+# Kokoro needs about 0.6 GB on top of what it holds idle while it speaks a line; below this much
+# free memory in Docker the kernel kills it mid-line ("Server disconnected without sending a response").
+MEMORY_HEADROOM = 1 << 30
+
+
+def docker_memory(meminfo: Path = Path("/proc/meminfo")) -> tuple[str, bool]:
+    """(detail, enough) from MemAvailable. Inside a container /proc/meminfo is the Docker VM's,
+    so this sees every stack on the machine, not only ours."""
+    vals = {}
+    for line in meminfo.read_text().splitlines():
+        key, _, rest = line.partition(":")
+        if rest.split():
+            vals[key] = int(rest.split()[0]) * 1024
+    total, avail = vals["MemTotal"], vals.get("MemAvailable", vals.get("MemFree", 0))
+    detail = f"{avail / 1073741824:.1f} GB free of {total / 1073741824:.1f} GB in Docker"
+    return detail, avail >= MEMORY_HEADROOM
 
 
 def _settings(args) -> dict[str, Any]:
@@ -144,6 +160,18 @@ def cmd_doctor(args, out: Out) -> int:
                 out.say(f"      fix: {fix}")
             return False
 
+    def warn_check(name, fn, fix):
+        """Like check, but a problem is a warning: it never fails doctor (so `up` does not wait on it)."""
+        try:
+            detail, good = fn()
+        except Exception as exc:  # noqa: BLE001
+            detail, good = f"could not read: {exc}", True
+        checks.append({"name": name, "ok": True, "warning": not good, "detail": detail,
+                       "fix": "" if good else fix})
+        out.say(f"{'OK  ' if good else 'WARN'}  {name}: {detail}")
+        if not good:
+            out.say(f"      fix: {fix}")
+
     def finish() -> int:
         bad = [c["name"] for c in checks if not c["ok"]]
         out.set(checks=checks)
@@ -209,6 +237,12 @@ def cmd_doctor(args, out: Out) -> int:
             raise RuntimeError("ffmpeg/ffprobe not on PATH")
         return shutil.which("ffmpeg")
     check("ffmpeg", ffmpeg)
+
+    if ((settings.get("tts") or {}).get("provider") or "kokoro") == "kokoro":
+        warn_check("memory", docker_memory,
+                   "Kokoro gets killed mid-line when Docker runs out of memory. Stop stacks you do not "
+                   "need (`docker compose ls`, then `docker compose -p NAME stop`) or give Docker more "
+                   "memory (Docker Desktop > Settings > Resources)")
 
     def font():
         from studio.render.fonts import find_font

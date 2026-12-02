@@ -267,7 +267,7 @@ host_up() {
     [ "$i" = 60 ] || sleep 5
   done
   if [ "$JSON" = 1 ]; then tail -n 1 "$tmp"
-  else grep -E '^(OK|FAIL|      fix)' "$tmp" | sed 's/^/  /' || cat "$tmp"; fi
+  else grep -E '^(OK|FAIL|WARN|      fix)' "$tmp" | sed 's/^/  /' || cat "$tmp"; fi
   rm -f "$tmp"
   if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; echo "Dashboard: $(dashboard_url)"; fi
   return "$rc"

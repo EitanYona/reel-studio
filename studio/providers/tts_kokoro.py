@@ -79,6 +79,14 @@ class KokoroTTS:
     def _post(self, path: str, body: dict[str, Any]) -> httpx.Response:
         try:
             return self.http.post(f"{self.url}{path}", json=body)
+        except httpx.RemoteProtocolError as e:
+            # The server took the request and then vanished: Kokoro died while speaking. On Docker
+            # this is almost always the kernel killing it for memory (OOMKilled stays false when the
+            # whole Docker VM is short, not just this container), so say so instead of "unreachable".
+            raise ProviderError(
+                f"kokoro unreachable at {self.url}: {e} Kokoro stopped while speaking, most likely "
+                "killed for memory; run ./studio.sh doctor (memory check) and give Docker more memory "
+                "or stop other stacks", retryable=True) from e
         except httpx.HTTPError as e:
             raise ProviderError(f"kokoro unreachable at {self.url}: {e}", retryable=True) from e
 
