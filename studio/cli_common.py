@@ -17,9 +17,10 @@ TRANSPORTS = {
     "init": "plain", "auth": "plain", "help": "plain", "looks": "plain",
     "channel create": "plain", "channel new": "plain", "channel templates": "plain",
     "channel show": "plain", "topics add": "plain", "topics list": "plain",
-    "publish connect": "plain",
+    "publish connect": "plain", "season show": "plain", "season list": "plain",
     "topics generate": "stack-write", "topics research": "stack-write", "topics propose": "stack-write",
     "topics sample": "stack-write", "export": "stack-write",
+    "season draft": "stack-write", "season revise": "stack-write", "season approve": "stack-write",
     "up": "host", "down": "host", "detect": "host",
 }
 

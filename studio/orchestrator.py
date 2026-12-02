@@ -7,7 +7,7 @@ from typing import Any
 
 import psycopg
 
-from studio import pipeline, queue, refill
+from studio import bible, pipeline, queue, refill
 
 log = logging.getLogger("studio.orchestrator")
 
@@ -27,10 +27,15 @@ def read_topics(channel: dict[str, Any], conn: psycopg.Connection | None = None)
 
 
 def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
-                 settings: dict[str, Any], channels: dict[str, dict[str, Any]]) -> list[int]:
+                 settings: dict[str, Any], channels: dict[str, dict[str, Any]],
+                 notify: Any = None) -> list[int]:
     """Start unused topics until each of the channel's formats (or the channel, without
-    `formats:`) has stories_in_flight active stories, within its production limits."""
+    `formats:`) has stories_in_flight active stories, within its production limits.
+    A channel made from season bibles starts seasons instead (fill_season), never bank topics."""
     from studio.config import channel_view
+    if bible.uses_bible(channel):
+        fmt = next(iter(channel.get("formats") or {}), None)      # a season runs in the first format
+        return fill_season(conn, channel, channel_view(channel, fmt), fmt, settings, channels, notify)
     started: list[int] = []
     for fmt in (list(channel.get("formats") or {}) or [None]):
         started += _fill(conn, channel, channel_view(channel, fmt), fmt, settings, channels)
@@ -90,6 +95,94 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
     return started
 
 
+SEASON_KEY = "(meta->>'season')::int"
+
+
+def _notice_once(conn: psycopg.Connection, slug: str, season: int, kind: str) -> bool:
+    """True the first time (channel, season, kind) is noted; False every later time."""
+    return conn.execute("insert into season_notices (channel, season, kind) values (%s, %s, %s)"
+                        " on conflict do nothing returning season", (slug, season, kind)).fetchone() is not None
+
+
+def _season_ended(conn: psycopg.Connection, slug: str, season: int) -> tuple[bool, int, int]:
+    """(started and nothing of it is active, done count, failed/parked count) for one season."""
+    rows = conn.execute(f"select status from stories where channel = %s and meta ? 'season'"
+                        f" and {SEASON_KEY} = %s and not coalesce((meta->>'preview')::boolean, false)",
+                        (slug, season)).fetchall()
+    if not rows:
+        return False, 0, 0
+    statuses = [r["status"] for r in rows]
+    return ("active" not in statuses, statuses.count("done"),
+            sum(1 for s in statuses if s in ("failed", "parked")))
+
+
+def fill_season(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any], fmt: str | None,
+                settings: dict[str, Any], channels: dict[str, dict[str, Any]], notify: Any = None) -> list[int]:
+    """A series channel made season by season (studio/bible.py). When the newest approved season
+    has no story yet and every earlier season's stories have ended, start one story for it
+    (topic "Season N: <title>", meta.season = N); its outline stage spawns the episodes from the
+    bible. The topic bank is never used here: it holds ideas for future seasons.
+    Nothing to make: notify once that the season is finished (the next one is drafted with
+    `season draft --continue`) or that a newer bible waits for approval."""
+    slug = channel["slug"]
+    numbers = bible.seasons(channel)
+    latest = bible.latest_approved(channel)
+    newest = numbers[-1] if numbers else None
+    if latest is not None:
+        n = int(latest["season"])
+        started_n = conn.execute(f"select 1 from stories where channel = %s and meta ? 'season' and {SEASON_KEY} = %s"
+                                 " and not coalesce((meta->>'preview')::boolean, false) limit 1",
+                                 (slug, n)).fetchone() is not None
+        if not started_n:
+            return _start_season(conn, channel, view, fmt, settings, channels, latest)
+        ended, done, failed = _season_ended(conn, slug, n)
+        if not ended:
+            return []
+        if newest is not None and newest > n:
+            _awaiting(conn, slug, newest, notify)
+        elif notify and _notice_once(conn, slug, n, "finished"):
+            extra = f" ({failed} episode(s) failed or parked)" if failed else ""
+            notify("problem", f"🏁 channel {slug}: season {n} \"{latest.get('title', '')}\" is finished"
+                              f"{extra}. Write the next one with: ./studio.sh season draft {slug} --continue")
+        return []
+    if newest is not None:
+        _awaiting(conn, slug, newest, notify)
+    return []
+
+
+def _awaiting(conn: psycopg.Connection, slug: str, season: int, notify: Any) -> None:
+    if notify and _notice_once(conn, slug, season, "awaiting_approval"):
+        notify("problem", f"📖 channel {slug}: the bible of season {season} waits for approval; no episode"
+                          f" is made until it is approved: ./studio.sh season approve {slug}")
+
+
+def _start_season(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any], fmt: str | None,
+                  settings: dict[str, Any], channels: dict[str, dict[str, Any]],
+                  season: dict[str, Any]) -> list[int]:
+    slug, n = channel["slug"], int(season["season"])
+    busy = conn.execute(f"select count(*) as n from stories where channel = %s and meta ? 'season'"
+                        f" and {SEASON_KEY} < %s and status = 'active'", (slug, n)).fetchone()["n"]
+    if busy:
+        log.debug("channel %s: season %s waits for the previous season's episodes", slug, n)
+        return []
+    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'",
+                          (slug, fmt)).fetchone()["n"]
+    if active >= max(1, int(view.get("stories_in_flight", 1))):
+        return []
+    room, why = _room(conn, channel, view, fmt, settings)
+    if room <= 0:
+        log.debug("channel %s: %s, season %s waits", slug, why, n)
+        return []
+    if not bible.episodes(season):
+        log.warning("channel %s: season %s has no episodes in its bible", slug, n)
+        return []
+    story_id = pipeline.add_story(conn, slug, f"Season {n}: {season.get('title') or ''}".strip()[:300],
+                                  format=fmt, meta={"season": n})
+    log.info("channel %s: started season %s (story %s)", slug, n, story_id)
+    pipeline.advance(conn, story_id, channels, settings)
+    return [story_id]
+
+
 def _hold_llm_jobs(conn: psycopg.Connection, why: str, channel: str | None = None) -> None:
     """Queued LLM and agent jobs (of one channel, or all) wait until tomorrow."""
     t = pipeline.tomorrow()
@@ -125,7 +218,7 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
     enabled = {r["slug"] for r in conn.execute("select slug from channels where enabled")}
     for slug, channel in channels.items():
         if slug in enabled:
-            fill_channel(conn, channel, settings, channels)
+            fill_channel(conn, channel, settings, channels, notify)
     try:                                  # starts background refills, never waits for one
         refill.check(conn, settings, channels, enabled, notify)
     except Exception:

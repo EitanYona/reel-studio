@@ -5,6 +5,9 @@ What the creator wants this channel to be (follow its tone and its promise to th
 Series premise:
 {topic}
 
+Season bible ("none" when there is none; when there is one, plan exactly its episodes with its cast, places and rules):
+{bible}
+
 Plan a mini-series of exactly {episodes} episodes built on this premise.
 
 Rules

@@ -213,6 +213,25 @@ def _slot_overlap(formats: dict[str, dict[str, Any]], where: str) -> None:
                 taken[key] = fmt
 
 
+SERIES_EPISODES = (2, 60)       # series.episodes: episodes per season (per premise without a bible)
+
+
+def _check_series(series: Any, where: str) -> None:
+    """series: {episodes, bible}. bible: true makes the channel season by season from approved
+    season bibles (studio/bible.py); a channel without it plans each premise as before."""
+    if series is None:
+        return
+    if not isinstance(series, dict):
+        raise ValueError(f"{where}: series must be a mapping (episodes, bible)")
+    n = series.get("episodes")
+    if n is not None and (isinstance(n, bool) or not isinstance(n, int)
+                          or not SERIES_EPISODES[0] <= n <= SERIES_EPISODES[1]):
+        raise ValueError(f"{where}: series.episodes must be a whole number from "
+                         f"{SERIES_EPISODES[0]} to {SERIES_EPISODES[1]}")
+    if "bible" in series and not isinstance(series["bible"], bool):
+        raise ValueError(f"{where}: series.bible must be true or false")
+
+
 def load_channel(file: Path) -> dict[str, Any]:
     """Load and validate one channels/<slug>/channel.yaml. Raises ValueError."""
     from studio.looks import resolve
@@ -239,6 +258,7 @@ def load_channel(file: Path) -> dict[str, Any]:
     for key in ("niche", "audience", "idea"):
         if ch.get(key) is not None and not isinstance(ch[key], str):
             raise ValueError(f"{where}: {key} must be text")
+    _check_series(ch.get("series"), where)
     raw_formats = ch.get("formats") or {}
     if not isinstance(raw_formats, dict):
         raise ValueError(f"{where}: formats must be a mapping of {', '.join(FORMATS)}")

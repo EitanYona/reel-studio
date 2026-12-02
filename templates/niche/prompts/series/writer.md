@@ -12,6 +12,9 @@ What happens in this episode (follow it):
 Earlier episodes (empty for episode 1):
 {previously}
 
+Season bible ("none" when the channel has none). When there is one it is the approved plan and it wins: use its cast with exactly these names and looks, its places, its season rules, and this episode's beats and cliffhanger:
+{bible}
+
 Reviewer notes on the previous draft (fix every one; empty means this is the first draft):
 {notes}
 
@@ -27,6 +30,7 @@ Rules
 - Risks feel realistic: trouble comes from the situation and the characters' choices, never from a silly coincidence.
 - Tell it with concrete sights, sounds and people doing things, in words {audience} use every day. Keep dialogue short and rare.
 - Stay consistent with the earlier episodes: same names, places and facts. Do not answer questions that later episodes are meant to answer.
+- With a season bible: tell every beat it gives this episode, in its order, and end on its cliffhanger (the last episode of the season ends on its payoff). Only the bible's cast and places appear, called by their bible names and described as the bible says; break none of its season rules, and add no new main character or place.
 - A true story keeps to well-documented facts: no invented events, quotes or numbers.
 - Ending: if {episode} is less than {episodes}, the last line is a cliffhanger, an open question or small reveal that makes the viewer want the next episode. If {episode} equals {episodes}, the last line is a payoff: one complete sentence on what the story means, pointing back at how it began; no cliffhanger.
 - No call to action anywhere: never ask the viewer to follow, like, comment, share or subscribe, and never say "part two" or "next time".

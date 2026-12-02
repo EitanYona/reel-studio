@@ -49,6 +49,11 @@ never appear in any output.
 | [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
+| [`season draft`](#season-draft) | Write the next season's bible (or rewrite the unapproved latest one) | stack-write |
+| [`season revise`](#season-revise) | Rewrite the latest season's bible with notes (only while not approved) | stack-write |
+| [`season approve`](#season-approve) | Approve a season's bible, so its episodes can be made | stack-write |
+| [`season show`](#season-show) | Print a season's bible.md | plain |
+| [`season list`](#season-list) | One line per season: number, title, episodes, approved or not | plain |
 | [`preview`](#preview) | Make one video now without posting it | stack |
 | [`export`](#export) | Copy a story's final.mp4 (and cover) out of storage | stack-write |
 | [`status`](#status) | Stories, jobs, failures, next posts, costs, produced counts vs limits | stack |
@@ -228,7 +233,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel: each topic is a premise that the outline stage plans as --episodes episodes, posted in order.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -242,7 +247,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--idea` |  |  |  | in the creator's words: what the channel should be, what a viewer gets, videos they like (writers and topic ideas follow it) |
 | `--name` |  |  |  | display name (default: from the slug) |
 | `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
-| `--episodes` |  |  |  | series only: episodes planned per premise, 2 to 12 (default 4) |
+| `--episodes` |  |  |  | series only: episodes per season, 2 to 60 (default 10) |
 | `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
 | `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |
@@ -448,6 +453,84 @@ Uses the channel's own writer prompt (a series: its outline, then episode one). 
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `topic` | yes |  |  | topic text |
+
+### season draft
+
+Write the next season's bible (or rewrite the unapproved latest one).
+
+Prints season, title, logline, episodes, cast, one line per arc and the file. Without --premise Claude picks the strongest premise from the research and the topic bank. --continue goes on from the previous season (same cast); --reference borrows cast, world, tone and structure from any bible file (.md, .json or .txt inside the repo).
+
+```sh
+./studio.sh season draft <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | series channel |
+| `--premise` |  |  |  | what the season is about (default: Claude picks one) |
+| `--episodes` |  |  |  | episodes in the season, 2 to 60 (default: the channel's series.episodes) |
+| `--reference` |  |  |  | a bible file inside the repo to borrow from |
+| `--continue` |  |  |  | continue the previous season's story (its bible is the reference) |
+| `--notes` |  |  |  | extra instructions for the writer |
+
+### season revise
+
+Rewrite the latest season's bible with notes (only while not approved).
+
+Same output lines as draft.
+
+```sh
+./studio.sh season revise <channel> --notes NOTES
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | series channel |
+| `--notes` | yes |  |  | what to change |
+
+### season approve
+
+Approve a season's bible, so its episodes can be made.
+
+The latest season by default. Seasons are approved in order; an approved bible is final.
+
+```sh
+./studio.sh season approve <channel> [season]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | series channel |
+| `season` |  |  |  | season number (default: the latest) |
+
+### season show
+
+Print a season's bible.md.
+
+The latest season by default.
+
+```sh
+./studio.sh season show <channel> [season]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | series channel |
+| `season` |  |  |  | season number (default: the latest) |
+
+### season list
+
+One line per season: number, title, episodes, approved or not.
+
+Reads channels/<slug>/seasons/.
+
+```sh
+./studio.sh season list <channel>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | series channel |
 
 ### preview
 

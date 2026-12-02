@@ -234,6 +234,7 @@ host_tz() {
   printf '%s' "${t:-UTC}"
 }
 
+CH_SERIES=0; CH_EPS=0
 CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
 
 # choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
@@ -296,10 +297,11 @@ channel_questions() {
     "Standalone Reels|each video stands on its own" \
     "A series|one story told over episodes, in order"
   if [ "$kind" = 2 ]; then
-    ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
-    eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
+    ui_note "Each season gets a bible first (cast, places, rules, every episode's beats); you approve it."
+    ui_select eps "How many episodes in a season?" 2 "6 episodes" "10 episodes|recommended" "20 episodes" "30 episodes"
+    eps=$(echo "6 10 20 30" | cut -d' ' -f"$eps"); CH_SERIES=1; CH_EPS="$eps"
     ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
-    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day"
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series, seasons of $eps episodes, $pace a day"
   else
     ui_select fmt "Which videos?" 1 \
       "Reels / Shorts|vertical, under a minute" \
@@ -382,6 +384,99 @@ fit() { # fit TEXT: one menu line (a wrapped line would break the menu's redraw)
   printf '%s' "$1" | tr '|' '/' | awk -v w="$w" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
 }
 
+# show_bible LOG: the summary lines `season draft|revise` prints, and the whole bible's file
+show_bible() {
+  local line file=""
+  printf '\n'
+  while IFS= read -r line; do
+    case "$line" in
+      "title: "*) printf '  %s%s%s\n' "$C_B" "${line#title: }" "$C_0" ;;
+      "logline: "*) ui_note "${line#logline: }" ;;
+      "episodes: "*) ui_note "${line#episodes: } episodes" ;;
+      "cast: "*) ui_note "Cast: ${line#cast: }" ;;
+      "arc "*) ui_note "Arc ${line#arc }" ;;
+      "file: "*) file="${line#file: }" ;;
+    esac
+  done < <(tr -d '\r' <"$1")
+  if [ -n "$file" ] && [ -f "$file" ]; then
+    if command -v open >/dev/null 2>&1; then
+      open "$file" >/dev/null 2>&1 || true; ui_note "the whole bible is open in another window ($file)"
+    else
+      ui_note "the whole bible: $file"
+    fi
+  fi
+  printf '\n'
+}
+
+# season_bible IDEA...: pick season one's idea, an optional reference bible, write the bible and
+# approve it (or change it first) -> SEASON_PREMISE; returns 0 once it is approved
+SEASON_PREMISE=""
+season_bible() {
+  local pick ref act notes src f cnt=0 log="$LOGDIR/season.log"
+  local -a labels=() refs=() opts=() args=()
+  ui_step "Season 1"
+  ui_note "A series is made season by season. Each season has a bible: the premise, the cast,"
+  ui_note "the places, the rules and every episode's beats. Nothing is made until you approve it."
+  for f in "$@"; do labels+=("$(fit "$f")"); done
+  ui_select pick "Which idea should season 1 be?" 1 "${labels[@]}"
+  SEASON_PREMISE="${!pick}"
+  for f in channels/*/seasons/*/bible.md; do
+    [ -f "$f" ] || continue
+    [ "$cnt" -lt 5 ] || break
+    refs+=("$f"); cnt=$((cnt + 1))
+    opts+=("$(printf '%s' "$f" | sed -E 's#^channels/([^/]+)/seasons/0*([0-9]+)/bible.md$#Season \2 of \1#')|a bible you already have")
+  done
+  ui_select ref "Write it from an existing bible?" 1 \
+    "No, a new one|from your idea and the research" ${opts[@]+"${opts[@]}"} \
+    "A bible file on this computer|type its path, Tab completes it"
+  if [ "$ref" -ge 2 ] && [ "$ref" -le $((cnt + 1)) ]; then
+    args=(--reference "${refs[$((ref - 2))]}")
+  elif [ "$ref" = $((cnt + 2)) ]; then
+    while :; do
+      ui_path src "Bible file (.md, .txt or .json; Enter alone: a new one)"
+      if [ -z "$src" ] || [ -f "$src" ]; then break; fi
+      ui_note "there is no file $src; try again"
+    done
+    if [ -n "$src" ]; then
+      mkdir -p "channels/$CH_SLUG/seasons"
+      cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
+      args=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
+    fi
+  fi
+  if ! ui_run "Writing the season 1 bible ($CH_EPS episodes, a few minutes)" "$log" \
+       ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+    ui_warn "no bible this time: ./studio.sh season draft $CH_SLUG writes one"
+    return 1
+  fi
+  while :; do
+    show_bible "$log"
+    ui_select act "Season 1's bible. What now?" 1 \
+      "Approve it|episodes are made from it, in order" \
+      "Change something|tell Claude what to change" \
+      "Write another one|a new bible for the same idea"
+    case "$act" in
+      1)
+        ui_run "Approving season 1" "$LOGDIR/season-approve.log" ./studio.sh season approve "$CH_SLUG" && return 0
+        ui_warn "not approved; try: ./studio.sh season approve $CH_SLUG"; return 1 ;;
+      2)
+        ui_input notes "What should change? (cast, an episode, the tone...)" ""
+        [ -n "$notes" ] || continue
+        if ui_run "Rewriting the bible" "$log.new" ./studio.sh season revise "$CH_SLUG" --notes "$notes"; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "it could not be rewritten; the last version is kept"
+        fi ;;
+      3)
+        if ui_run "Writing another bible" "$log.new" \
+             ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "no new bible this time; the last version is kept"
+        fi ;;
+    esac
+  done
+}
+
 # channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
 channel_go() {
   [ -n "$CH_SLUG" ] || return 0
@@ -413,7 +508,7 @@ channel_go() {
         [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
       done
       printf '\n'
-      ui_select act "Your first ${#ideas[@]} topics. What now?" 1 \
+      ui_select act "Your first ${#ideas[@]} $([ "$CH_SERIES" = 1 ] && echo "season ideas" || echo topics). What now?" 1 \
         "Keep these|7 more are added, to start with 10" "Swap one" "Show me ${#ideas[@]} others"
       case "$act" in
         1) break ;;
@@ -444,11 +539,20 @@ channel_go() {
       ui_warn "the other topics come later: the stack keeps the bank at 10 by itself"
     fi
 
-    ui_step "A sample script"
-    ui_note "Before anything is made, here is how a video on one of them would sound."
-    labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
-    ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
-    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "${ideas[$((pick - 1))]}" \
+    local sample_topic
+    if [ "$CH_SERIES" = 1 ]; then
+      season_bible ${ideas[@]+"${ideas[@]}"} || true
+      sample_topic="$SEASON_PREMISE"
+      ui_step "A sample script"
+      ui_note "Before anything is made, here is how episode one would sound."
+    else
+      ui_step "A sample script"
+      ui_note "Before anything is made, here is how a video on one of them would sound."
+      labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+      ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
+      sample_topic="${ideas[$((pick - 1))]}"
+    fi
+    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "$sample_topic" \
        && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
       printf '\n'
       sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"

@@ -10,6 +10,9 @@ Planned summary for this episode:
 Earlier episodes (empty for episode 1):
 {previously}
 
+Season bible ("none" when the channel has none; when there is one, it is the approved plan):
+{bible}
+
 Script (JSON):
 {script_json}
 
@@ -24,7 +27,8 @@ Check each point:
 6. No call to action: fail follow, like, comment, share, subscribe, "part two", "next time" or "link in bio" in `say` or the caption.
 7. Length: count the words of all `say` texts. Aim for about 120; fail under 90, or if words divided by 2.7 is more than {max_seconds} seconds. Report the count.
 8. Form: {min_lines} to {max_lines} lines; numbers and symbols in `say` written as words; each `screen` at most 6 words; caption without hashtags and without spoilers; 3 to 5 hashtags starting with "#".
-9. Fit and accuracy: the episode suits {audience} and a channel about {niche}; a true story invents no events, quotes or numbers; no medical, legal or financial advice, no real brands.
+9. Bible: when the season bible is not "none", fail any name, look, place, fact or event that contradicts it or breaks a season rule, any new main character or place it does not have, a skipped or reordered beat of this episode, and an ending that is not this episode's cliffhanger. Name the line and the bible entry.
+10. Fit and accuracy: the episode suits {audience} and a channel about {niche}; a true story invents no events, quotes or numbers; no medical, legal or financial advice, no real brands.
 
 Output
 - passed: true only if every check holds.

@@ -20,7 +20,27 @@ class FakeLLM:
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
                       model: str, effort: str, workdir: Any = None) -> LLMResult:
         props = schema.get("properties", {})
-        if "lines" in props:
+        if "arcs" in props:                # studio/bible_write.py: a season bible
+            m = re.search(r"exactly (\d+) episodes", prompt)
+            n = int(m.group(1)) if m else 5
+            niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
+            niche = niche.group(1).strip() if niche else "the channel"
+            arcs = []
+            for start in range(0, n, 5):
+                eps = [{"title": f"Episode {i + 1}", "beats": f"Mara tries step {i + 1} of the plan; it goes wrong.",
+                        "cliffhanger": "The door opens." if i + 1 < n else "It worked, but someone saw."}
+                       for i in range(start, min(n, start + 5))]
+                arcs.append({"title": f"Arc {len(arcs) + 1}", "summary": f"Part {len(arcs) + 1} of the plan.",
+                             "episodes": eps})
+            data = {"title": "The Long Night", "premise": f"A story about {niche}.",
+                    "logline": "Two friends have one night to fix one mistake.",
+                    "cast": [{"name": "Mara", "role": "lead", "look": "short red hair, green coat",
+                              "wants": "to fix her mistake"},
+                             {"name": "Tobi", "role": "friend", "look": "tall, grey cap, blue scarf",
+                              "wants": "to keep Mara safe"}],
+                    "places": [{"name": "The harbour", "look": "wet stones, one yellow lamp"}],
+                    "rules": ["Nobody can leave the town before dawn."], "arcs": arcs}
+        elif "lines" in props:
             t = _topic(prompt)
             says = [f"Here is something about {t}.", f"Most people get {t} wrong.",
                     f"The first thing to know about {t} is simple.",
