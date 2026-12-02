@@ -25,7 +25,7 @@ def build(name, **params):
     ("detect", {}),
     ("auth_status", {}),
     ("init", {"llm": "claude-code"}),
-    ("save_key", {"key": KEY}),
+    ("key_in_terminal", {"which": "anthropic"}),
     ("looks", {}),
     ("channel_create", {"niche": "dinosaurs for kids", "audience": "kids 6 to 10", "format": "series",
                         "per_day": 3, "episodes": 10, "look": "paper", "voice": "af_heart"}),
@@ -35,13 +35,14 @@ def build(name, **params):
     ("topics_add", {"slug": "dinos", "topics": ["Mary Anning"]}),
     ("season_draft", {"slug": "dinos", "premise": "A girl finds a sea dragon"}),
     ("sample", {"slug": "dinos", "topic": "Mary Anning"}),
-    ("postiz_own", {"url": "https://postiz.example.com/api", "key": "abc123"}),
+    ("postiz_own", {"url": "https://postiz.example.com/api"}),
+    ("key_in_terminal", {"which": "postiz", "url": "https://postiz.example.com/api"}),
     ("channel_create", {"niche": "dinos", "audience": "kids", "format": "both", "per_day": 3, "per_week": 2,
                         "language": "he", "telling": "dialogue", "platforms": ["youtube"],
                         "voice": "21m00Tcm4TlvDq8ikWAM", "idea": "real discoveries"}),
     ("channel_create", {"niche": "dinos", "audience": "kids", "format": "long", "per_week": 1, "language": "pt-BR"}),
     ("voice_sample", {"voices": ["af_heart", "am_michael"]}),
-    ("save_eleven", {"key": "sk_" + "a" * 48, "language": "he"}),
+    ("key_in_terminal", {"which": "elevenlabs", "language": "he"}),
     ("voice_design", {"describe": "A warm grandmother telling bedtime stories"}),
     ("voice_save", {"id": "abc_DEF-123", "name": "Grandma", "describe": "A warm grandmother telling stories"}),
 ])
@@ -75,9 +76,11 @@ def test_build_accepts_good_params(name, params):
     ("voice_sample", {"voices": ["af_heart"] * 9}),
     ("voice_sample", {"voices": ["../af_heart"]}),
     ("voice_sample", {"voices": "af_heart"}),
-    ("save_eleven", {"key": "short"}),
-    ("save_eleven", {"key": "has space " + "a" * 30}),
-    ("save_eleven", {"key": "sk_" + "a" * 48, "language": "hebrew!"}),
+    ("key_in_terminal", {"which": "openai"}),
+    ("key_in_terminal", {"which": "elevenlabs", "language": "hebrew!"}),
+    ("key_in_terminal", {"which": "postiz", "url": "javascript:alert(1)"}),
+    ("save_key", {"key": KEY}),                 # keys never come from the page any more
+    ("save_eleven", {"key": "sk_" + "a" * 48}),
     ("voice_design", {"describe": ""}),
     ("voice_design", {"describe": "--model x"}),
     ("voice_design", {"describe": "x" * 1001}),
@@ -86,16 +89,13 @@ def test_build_accepts_good_params(name, params):
     ("voice_save", {"id": "abc", "name": "", "describe": "d"}),
     ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "look": "a b"}),
     ("init", {"llm": "openai"}),
-    ("save_key", {"key": "sk-ant-oat01-" + "A" * 40}),
-    ("save_key", {"key": "sk-proj-" + "A" * 40}),
     ("propose", {"slug": "dinos", "count": 3, "avoid": ["x"] * 41}),
     ("propose", {"slug": "dinos", "count": 3, "avoid": "not a list"}),
     ("propose", {"slug": "dinos", "count": 4}),
     ("topics_add", {"slug": "dinos", "topics": []}),
     ("season_draft", {"slug": "dinos", "premise": "p" * 601}),
-    ("postiz_own", {"url": "javascript:alert(1)", "key": "abc"}),
-    ("postiz_own", {"url": "https://x.com/a;rm -rf", "key": "abc"}),
-    ("postiz_own", {"url": "https://ok.example.com", "key": "has space"}),
+    ("postiz_own", {"url": "javascript:alert(1)"}),
+    ("postiz_own", {"url": "https://x.com/a;rm -rf"}),
 ])
 def test_build_rejects_bad_params(name, params):
     with pytest.raises(ValueError):
@@ -110,12 +110,11 @@ def test_argv_is_a_list_and_shell_text_stays_one_argument():
     assert "bash" not in spec.argv and "sh" not in spec.argv
 
 
-def test_postiz_own_passes_url_as_positional_not_in_script():
+def test_postiz_own_sends_the_address_only():
     url = "https://postiz.example.com"
-    spec = build("postiz_own", url=url, key="k3y")
-    assert spec.argv[:2] == ["bash", "-c"]
-    assert url not in spec.argv[2] and spec.argv[-1] == url
-    assert "k3y" not in " ".join(spec.argv) and spec.env == {"STUDIO_SECRET": "k3y"}
+    spec = build("postiz_own", url=url, key="k3y")          # a key sent anyway is ignored
+    assert spec.argv == ["./studio.sh", "publish", "connect", "--url", url, "--json"]
+    assert "k3y" not in " ".join(spec.argv) and not spec.env
 
 
 def test_channel_create_new_flags():
@@ -132,11 +131,6 @@ def test_channel_create_new_flags():
 
 
 def test_eleven_actions_argv():
-    key = "sk_" + "b" * 48
-    spec = build("save_eleven", key=key, language="pt-BR")
-    assert spec.env == {"STUDIO_SECRET": key} and not any(key in x for x in spec.argv)
-    assert spec.argv[:4] == ["./studio.sh", "auth", "elevenlabs", "--from-env"]
-    assert spec.argv[spec.argv.index("--language") + 1] == "pt"
     assert build("voice_sample", voices=["af_heart"]).argv == ["./studio.sh", "voices", "sample", "af_heart", "--json"]
     assert build("voice_design", describe="a calm narrator with a low voice").argv == \
         ["./studio.sh", "voices", "design", "--describe", "a calm narrator with a low voice", "--json"]
@@ -144,10 +138,34 @@ def test_eleven_actions_argv():
         ["./studio.sh", "voices", "save", "p1", "--name", "Calm", "--describe", "a calm narrator with a low voice", "--json"]
 
 
-def test_save_key_only_in_env():
-    spec = build("save_key", key=KEY)
-    assert spec.env == {"STUDIO_SECRET": KEY}
-    assert not any(KEY in a for a in spec.argv)
+def test_keys_are_asked_in_the_terminal(monkeypatch, tmp_path):
+    """key_in_terminal runs the auth command's own hidden prompt in this terminal; no key in params or env."""
+    ran = []
+    monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr(actions, "_front_terminal", lambda: None)
+    monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kw: ran.append((argv, kw)) or
+                        type("R", (), {"returncode": 0})())
+    spec = actions.build("key_in_terminal", {"which": "elevenlabs", "language": "pt-BR", "key": "sk_x"}, tmp_path)
+    assert not spec.argv and not spec.env
+    assert spec.func(lambda _l: None) == {"ok": True, "where": "this terminal"}
+    argv, kw = ran[0]
+    assert argv == ["./studio.sh", "auth", "elevenlabs", "--language", "pt"]
+    assert "stdin" not in kw and "env" not in kw               # the terminal's own stdin, no secret passed
+    spec = actions.build("key_in_terminal", {"which": "postiz", "url": "https://p.example.com"}, tmp_path)
+    spec.func(lambda _l: None)
+    assert ran[1][0] == ["./studio.sh", "auth", "postiz", "--url", "https://p.example.com"]
+
+
+def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
+    monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr(actions, "_front_terminal", lambda: None)
+    monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kw: type("R", (), {"returncode": 1})())
+    res = actions.build("key_in_terminal", {"which": "anthropic"}, tmp_path).func(lambda _l: None)
+    assert res["ok"] is False
+    monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr(actions.sys, "platform", "linux")
+    res = actions.build("key_in_terminal", {"which": "anthropic"}, tmp_path).func(lambda _l: None)
+    assert res == {"ok": False, "error": "no terminal to ask in", "command": "./studio.sh auth key"}
 
 
 # ---- make_slug ----------------------------------------------------------------------------------

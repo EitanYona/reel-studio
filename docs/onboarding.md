@@ -18,7 +18,7 @@ makes `setup.sh` use the terminal.
 
 1. **Machine check**: Docker, Compose, disk, Claude Code (`./studio.sh detect`).
 2. **Connect Claude**: sign in with your Claude plan (`claude setup-token`; the chat picks up the
-   token) or paste an Anthropic API key.
+   token) or an Anthropic API key, which you paste in the Terminal (see Keys below).
 3. **Channel idea**: what the channel is about, in your own words (saved as the channel's niche and
    its `--idea`).
 4. **Audience**: who it is for.
@@ -36,8 +36,7 @@ makes `setup.sh` use the terminal.
    bundled, you install it yourself).
 11. **Narrator voice**: a Kokoro voice, each with a play button (`./studio.sh voices sample`, files in
    `previews/voices/`, served by the chat at `/voice/<name>.mp3`). Or **Use ElevenLabs instead** (the
-   only way for a language other than English): paste the ElevenLabs API key (`auth elevenlabs
-   --from-env`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
+   only way for a language other than English): paste the ElevenLabs API key in the Terminal (`auth elevenlabs`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
    one (`voices save`); its id becomes the channel's voice. Saving the key changes `.env`, so **Start
    making videos** starts the stack again before switching the channel on.
 12. **Ideas**: Claude researches what is trending in the niche and proposes 3 ideas. Swap one, or ask
@@ -53,8 +52,13 @@ makes `setup.sh` use the terminal.
 - Each run makes a new token; every POST must carry it (`X-Setup-Token`).
 - The page can only start a fixed list of actions (`studio/onboard/actions.py`); nothing from the page
   reaches a shell.
-- Secrets (Claude token, API key, ElevenLabs key, Postiz key) go to `./studio.sh auth ... --from-env` in the
-  environment. They are never logged, written to a file by the chat, or sent back to the page.
+- **Keys are never typed in the page.** When the chat needs an Anthropic, ElevenLabs or Postiz key, the
+  Terminal that runs `./setup.sh` asks for it with `./studio.sh auth key` / `auth elevenlabs` / `auth postiz`
+  and their own hidden prompt (the chat brings that window to the front); the page only waits until it is
+  saved. Without a terminal attached (macOS), it opens a new Terminal window with the same command and waits
+  until `.env` has the key (15 minutes at most). Browser extensions and the page itself never see a key.
+- The Claude plan sign-in has no key to paste: the token from `claude setup-token` is captured on this
+  machine and passed to `./studio.sh auth claude --from-env` in the environment, never sent to the page.
 
 ## Fake mode
 

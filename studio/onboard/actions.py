@@ -3,12 +3,16 @@
 Anything else is refused with ValueError, so nothing from the page reaches a shell."""
 from __future__ import annotations
 
+import json
 import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import subprocess
+import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -214,6 +218,85 @@ def skill_source(v: str) -> str:
     raise ValueError("that is not a folder with a SKILL.md, or a GitHub link")
 
 
+# ---- keys: typed in the Terminal, never in the browser -----------------------------------------
+
+# which key -> (the auth command, the .env variable it sets, the words the chat and the prompt use)
+TERMINAL_AUTH = {
+    "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
+    "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
+    "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),
+}
+TERMINAL_WAIT = 15 * 60        # seconds the chat waits for a key typed in a new Terminal window
+_terminal_lock = threading.Lock()
+
+
+def web_url(p: Dict[str, Any]) -> str:
+    url = str(p.get("url") or "").strip()
+    if not re.match(r"^https?://[\w.-]+(:\d+)?(/[\w./-]*)?$", url):
+        raise ValueError("that is not a web address")
+    return url
+
+
+def _applescript_str(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _front_terminal() -> None:
+    """Bring the Terminal app this setup runs in to the front (macOS; best effort)."""
+    app = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm"}.get(os.environ.get("TERM_PROGRAM", ""))
+    if sys.platform == "darwin" and app and shutil.which("osascript"):
+        subprocess.run(["osascript", "-e", f'tell application "{app}" to activate'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Ask for a key with `./studio.sh auth ...`'s own hidden prompt in a terminal, so the key never
+    passes through the browser. In the terminal that runs ./setup.sh when there is one; else (macOS)
+    in a new Terminal window, then wait until .env has the key."""
+    args, var, words = TERMINAL_AUTH[which]
+    argv = ["./studio.sh", *args, *extra]
+
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        if sys.stdin is not None and sys.stdin.isatty():
+            with _terminal_lock:
+                note(f"Waiting for your {words} in the Terminal")
+                sys.stderr.write(f"\n=== Rocco needs your {words}. Paste it below and press Enter "
+                                 "(it stays hidden, and never goes to the browser) ===\n")
+                sys.stderr.flush()
+                _front_terminal()
+                rc = subprocess.run(argv, cwd=str(root), check=False).returncode
+                sys.stderr.write("=== Back to the browser. ===\n\n")
+            if rc != 0:
+                return {"ok": False, "error": f"the {words} was not saved; the Terminal says why. Try again."}
+            return {"ok": True, "where": "this terminal"}
+        if sys.platform != "darwin" or not shutil.which("osascript"):
+            return {"ok": False, "error": "no terminal to ask in", "command": " ".join(argv)}
+        env_file = root / ".env"
+        before = env_file.stat().st_mtime if env_file.is_file() else 0.0
+        cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
+        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                        "-e", 'tell application "Terminal" to activate'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        note(f"Opened a Terminal window: paste your {words} there")
+        deadline = time.time() + TERMINAL_WAIT
+        while time.time() < deadline:
+            time.sleep(2)
+            if env_file.is_file() and env_file.stat().st_mtime > before and _secret_set(root, var):
+                return {"ok": True, "where": "a new Terminal window"}
+        return {"ok": False, "error": f"no {words} arrived in 15 minutes"}
+    return run
+
+
+def _secret_set(root: Path, var: str) -> bool:
+    out = subprocess.run(["./studio.sh", "auth", "status", "--json"], cwd=str(root), capture_output=True,
+                         text=True, check=False).stdout
+    m = re.search(r"\{.*\}", out, re.S)
+    try:
+        return bool(json.loads(m.group(0))["secrets"].get(var)) if m else False
+    except (ValueError, KeyError):
+        return False
+
+
 # ---- the table -------------------------------------------------------------------------------
 
 def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
@@ -227,11 +310,17 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("init", "--llm", llm, "--tts", "kokoro", "--publish", "none", "--no-start"))
     if name == "claude_login":
         return Spec(func=claude_login(root))
-    if name == "save_key":
-        key = str(p.get("key") or "").strip()
-        if not re.match(r"^sk-ant-api\d\d-[A-Za-z0-9_-]{20,}$", key):
-            raise ValueError("that doesn't look like an Anthropic API key (it starts with sk-ant-api)")
-        return Spec(studio("auth", "key", "--from-env", "STUDIO_SECRET"), env={"STUDIO_SECRET": key})
+    if name == "key_in_terminal":
+        which = choice(p, "which", set(TERMINAL_AUTH))
+        extra: List[str] = []
+        if which == "elevenlabs" and p.get("language"):
+            lang = str(p["language"])
+            if not LANGUAGE.match(lang):
+                raise ValueError("bad language")
+            extra = ["--language", lang.split("-")[0]]
+        if which == "postiz":
+            extra = ["--url", web_url(p)]
+        return Spec(func=terminal_auth(root, which, extra))
     if name == "up":
         return Spec(studio("up"))
     if name == "looks":
@@ -251,17 +340,6 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             if not isinstance(v, str) or not NAME.match(v):
                 raise ValueError("bad voice")
         return Spec(studio("voices", "sample", *names))
-    if name == "save_eleven":
-        key = str(p.get("key") or "").strip()
-        if not re.match(r"^[A-Za-z0-9_-]{20,200}$", key):
-            raise ValueError("that doesn't look like an ElevenLabs API key")
-        argv = ["auth", "elevenlabs", "--from-env", "STUDIO_SECRET"]
-        if p.get("language"):
-            lang = str(p["language"])
-            if not LANGUAGE.match(lang):
-                raise ValueError("bad language")
-            argv += ["--language", lang.split("-")[0]]
-        return Spec(studio(*argv), env={"STUDIO_SECRET": key})
     if name == "voice_design":
         return Spec(studio("voices", "design", "--describe", describe(p)))
     if name == "voice_save":
@@ -346,14 +424,6 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             raise ValueError("the bundled Postiz is not configured")
         return Spec(["docker", "compose", "-f", "compose.postiz.yml", "-p", "postiz", "--env-file", "postiz.env",
                      "up", "-d"])
-    if name == "postiz_own":
-        url = str(p.get("url") or "").strip()
-        if not re.match(r"^https?://[\w.-]+(:\d+)?(/[\w./-]*)?$", url):
-            raise ValueError("that is not a web address")
-        key = str(p.get("key") or "").strip()
-        if not key or len(key) > 400 or re.search(r"\s", key):
-            raise ValueError("that doesn't look like a Postiz API key")
-        return Spec(["bash", "-c", './studio.sh publish connect --url "$1" --json >/dev/null && '
-                     './studio.sh auth postiz --from-env STUDIO_SECRET --url "$1" --json', "postiz", url],
-                    env={"STUDIO_SECRET": key})
+    if name == "postiz_own":      # the address only; the key goes in through key_in_terminal
+        return Spec(studio("publish", "connect", "--url", web_url(p)))
     raise ValueError(f"unknown action {name!r}")

@@ -37,7 +37,7 @@ LOGS = {
     "season_revise": ["reading your notes", "rewriting the season", "checking the cliffhangers"],
     "sample": ["writing the script", "timing the lines", "checking the hook"],
     "voice_sample": ["warming up Kokoro", "reading a short line in each voice"],
-    "save_eleven": ["saving the ElevenLabs key in .env", "switching the voice to ElevenLabs"],
+    "key_in_terminal": ["Waiting for your key in the Terminal", "saved in .env (fake: no prompt was shown)"],
     "voice_design": ["sending your description to ElevenLabs", "making three voices"],
     "voice_save": ["saving the voice in your ElevenLabs library"],
 }
@@ -243,9 +243,9 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     if name == "voice_save":
         vid = "Fk" + hashlib.sha1(str(p.get("id")).encode()).hexdigest()[:18]
         return {"ok": True, "voice_id": vid, "name": p.get("name") or "My voice"}
-    if name == "save_eleven":
-        return {"ok": True, "saved": ["ELEVENLABS_API_KEY", "TTS_PROVIDER"], "changed": ["TTS_PROVIDER"]}
-    return {"ok": True}          # init, save_key, postiz_*
+    if name == "key_in_terminal":
+        return {"ok": True, "where": "this terminal"}
+    return {"ok": True}          # init, postiz_*
 
 
 def job(name: str, params: Dict[str, Any], spec: actions.Spec) -> Callable[[Callable[[str], None]], Dict[str, Any]]:

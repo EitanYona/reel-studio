@@ -252,19 +252,30 @@ async function signIn() {
   await about();
 }
 function askKey(again) {
-  say(again ? "Paste it once more. An Anthropic API key starts with sk-ant-api."
-    : "Paste your Anthropic API key below. You can make one at console.anthropic.com, under Settings, API keys.");
-  const chips = S.claudeCode ? [{ label: "Sign in with Claude instead", pick: () => step(signIn) }] : [];
-  ask({ chips, placeholder: "sk-ant-api…", password: true, text: async (key) => {
-    if (!/^sk-ant-api\d\d-[A-Za-z0-9_-]{20,}$/.test(key)) { say("That doesn't look like an API key.", "err"); return askKey(true); }
+  say(again ? "That didn't save. Let's try once more."
+    : "You can make an API key at console.anthropic.com, under Settings, API keys. Copy it, and I'll ask for it in the Terminal, not here, so it never passes through the browser.");
+  const chips = [{ label: "Paste it in the Terminal", rec: true, pick: () => step(async () => {
     try {
       await init("anthropic");
-      await work("Saving your key", "save_key", { key });
+      await terminalKey("anthropic", {}, "Anthropic API key");
     } catch (e) { errorBubble(e); return askKey(true); }
     connected("key");
     startUp();
     await about();
-  } });
+  }) }];
+  if (S.claudeCode) chips.push({ label: "Sign in with Claude instead", pick: () => step(signIn) });
+  ask({ chips });
+}
+// Keys are never typed in this page: the Terminal running ./setup.sh asks with its hidden prompt
+// (or, with no terminal, a new Terminal window), and this waits until the key is saved.
+async function terminalKey(which, params, words) {
+  card(el("section", { class: "card conn term", "aria-label": "Paste it in the Terminal" },
+    el("span", { class: "lock", html: SVG.lock }),
+    el("div", {}, el("div", { class: "t1" }, `Paste your ${words} in the Terminal`),
+      el("div", { class: "t2" }, "I've brought the Terminal window to the front. Paste the key there and press Enter. It stays hidden, and it never goes through this page."))));
+  const res = await work(`Waiting for your ${words} in the Terminal`, "key_in_terminal", { which, ...params },
+    { sub: "Come back here when the Terminal says it's saved.", remove: true });
+  return res;
 }
 function connected(how, already) {
   card(el("section", { class: "card conn", "aria-label": "Claude connected" },
@@ -522,22 +533,25 @@ async function voice(again) {
 async function elevenKey(again) {
   await typing();
   const foreign = S.ans.language && S.ans.language !== "en";
-  if (again) say("Paste it once more. You'll find it on elevenlabs.io, under Developers, API keys.");
+  if (again) say("That didn't save. Let's try once more: the Terminal says what went wrong.");
   else {
     if (foreign) say(`Now the voice. Kokoro speaks English only, so the ${S.ans.langName} voice comes from ElevenLabs (a paid service). I'll make a voice from your description.`);
-    say("Paste your ElevenLabs API key below. You'll find it on elevenlabs.io, under Developers, API keys. It stays on this Mac.");
+    say("You'll find your ElevenLabs API key on elevenlabs.io, under Developers, API keys. Copy it, and I'll ask for it in the Terminal, so it never passes through the browser.");
   }
-  const chips = foreign ? [{ label: "Make the videos in English instead", pick: () => { S.ans.language = "en"; S.ans.langName = "English"; step(voice); } }]
-    : [{ label: "Back to the free voices", pick: () => step(voice) }];
-  ask({ chips, placeholder: "Your ElevenLabs API key", password: true, text: async (key) => {
-    if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) { say("That doesn't look like an ElevenLabs API key.", "err"); return elevenKey(true); }
-    try { await work("Saving your ElevenLabs key", "save_eleven", { key, language: S.ans.language || "en" }); }
+  const chips = [{ label: "Paste it in the Terminal", rec: true, pick: () => step(saveEleven) },
+    foreign ? { label: "Make the videos in English instead", pick: () => { S.ans.language = "en"; S.ans.langName = "English"; step(voice); } }
+      : { label: "Back to the free voices", pick: () => step(voice) }];
+  ask({ chips });
+}
+async function saveEleven() {
+  {
+    try { await terminalKey("elevenlabs", { language: S.ans.language || "en" }, "ElevenLabs API key"); }
     catch (e) { errorBubble(e); return elevenKey(true); }
     S.upStale = true;          // .env changed: the studio has to start again to pick it up
     card(el("section", { class: "card conn", "aria-label": "ElevenLabs connected" }, el("span", { class: "lock", html: SVG.lock }),
       el("div", {}, el("div", { class: "t1" }, "ElevenLabs key saved on this Mac"), el("div", { class: "t2" }, "Stored safely. It is never shown again."))));
-    describeVoice();
-  } });
+    await describeVoice();
+  }
 }
 async function describeVoice(again) {
   await typing();
@@ -744,16 +758,17 @@ function ownPostiz() {
   ask({ placeholder: "https://postiz.example.com", chips: [{ label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }],
     text: (url) => {
       if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url)) { say("That isn't a web address. It starts with https://", "err"); return ownPostiz(); }
-      say("And its API key? It goes straight into this Mac's settings.");
-      ask({ placeholder: "Postiz API key", password: true, chips: [{ label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }],
-        text: async (key) => {
-          try { await work("Connecting Postiz", "postiz_own", { url, key }); }
-          catch (e) { errorBubble(e); return ownPostiz(); }
+      say("And its API key: copy it from Postiz (Settings, Public API). I'll ask for it in the Terminal, so it never passes through the browser.");
+      ask({ chips: [{ label: "Paste it in the Terminal", rec: true, pick: () => step(async () => {
+          try {
+            await work("Connecting Postiz", "postiz_own", { url });
+            await terminalKey("postiz", { url }, "Postiz API key");
+          } catch (e) { errorBubble(e); return ownPostiz(); }
           S.postiz = "own";
           S.postTitle.textContent = "Postiz connected";
           S.postSub.textContent = "Finished videos go out at your channel's default posting times. You can change them later.";
           finalAsk();
-        } });
+        }) }, { label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }] });
     } });
 }
 

@@ -9,8 +9,9 @@
   POST /api/finish          stop this server (the stack's dashboard takes over at localhost:4020)
 
 Only the actions in onboard/actions.py run, each as a fixed `./studio.sh` command line built from
-checked parameters; nothing from the page reaches a shell. Secrets (an API key, a Postiz key) go
-to `./studio.sh auth ... --from-env` in the environment and are never logged or sent back.
+checked parameters; nothing from the page reaches a shell. No key is ever typed in the page: API keys
+are asked by `./studio.sh auth ...`'s hidden prompt in the terminal (actions.key_in_terminal), and the
+Claude plan token from `claude setup-token` is passed to `auth claude --from-env` in the environment.
 It listens on 127.0.0.1 only and refuses requests whose Host is not localhost (DNS rebinding).
 
 `--fake` (or SETUP_FAKE=1) runs nothing: every action is still checked by actions.build, then
