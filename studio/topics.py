@@ -235,10 +235,11 @@ def _models(settings: dict[str, Any]) -> tuple[str, str]:
             (conf.get("effort") or {}).get("check") or "medium")
 
 
-def research(settings: dict[str, Any], channel: dict[str, Any], llm=None) -> dict[str, Any]:
-    """Research the niche (on the web when the LLM can) and write research.md. Returns
-    {brief, sources, web}. A web research that fails or times out falls back to Claude's own
-    knowledge, so onboarding never stops here."""
+def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write: bool = True) -> dict[str, Any]:
+    """Research the niche (on the web when the LLM can) and write research.md (not with
+    write=False: the stack's channels folder is read-only, so the topic refill keeps it in the
+    database). Returns {brief, trending, sources, web}. A web research that fails or times
+    out falls back to Claude's own knowledge, so onboarding never stops here."""
     if llm is None:
         from studio.providers import make_llm
         llm = make_llm(settings)
@@ -269,30 +270,40 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None) -> dic
         if isinstance(t, dict) and str(t.get("what") or "").strip():
             trending.append({k: re.sub(r"\s+", " ", str(t.get(k) or "")).strip()
                              for k in ("what", "when", "why", "url")})
+    result = {"brief": brief, "trending": trending, "sources": sources, "web": web}
+    if write:
+        research_path(channel).write_text(research_text(channel, result, today.isoformat()))
+    return result
+
+
+def research_text(channel: dict[str, Any], r: dict[str, Any], day: str) -> str:
+    """A research result (made on `day`) as research.md holds it: what propose() reads as the brief."""
+    trending, sources, web = r.get("trending") or [], r.get("sources") or [], r.get("web")
     text = (f"# Research for {channel.get('name') or channel.get('slug')}\n\n"
             f"{'Researched on the web' if web else 'Written without web access'} on "
-            f"{today.isoformat()}. Topic ideas and the sample script use it; edit it freely, or run "
+            f"{day}. Topic ideas and the sample script use it; edit it freely, or run "
             f"`./studio.sh topics research {channel.get('slug')}` again for what is trending then.\n\n")
     if trending:
         text += "## Trending now\n\n" + "".join(
-            f"- {t['what']} ({t['when']}): {t['why']}{' ' + t['url'] if t['url'] else ''}\n" for t in trending) + "\n"
-    text += "## Brief\n\n" + brief + "\n"
+            f"- {t['what']} ({t['when']}): {t['why']}{' ' + t['url'] if t.get('url') else ''}\n" for t in trending) + "\n"
+    text += "## Brief\n\n" + str(r.get("brief") or "") + "\n"
     if sources:
         text += "\n## Sources\n\n" + "".join(f"- {s}\n" for s in sources)
-    research_path(channel).write_text(text)
-    return {"brief": brief, "trending": trending, "sources": sources, "web": web}
+    return text
 
 
 def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
-            avoid: list[str] = (), llm=None) -> list[dict[str, str]]:
-    """`count` topic ideas with a reason each, from the research brief (researched first when the
-    channel has none). Deduped against the bank and `avoid` (ideas already shown). Not written."""
+            avoid: list[str] = (), llm=None, brief: str | None = None) -> list[dict[str, str]]:
+    """`count` topic ideas with a reason each, from the research brief (`brief` when given, else
+    research.md, researched first when the channel has none). Deduped against the bank and
+    `avoid` (ideas already shown or used). Not written."""
     if not 1 <= int(count) <= 20:
         raise ValueError("count must be between 1 and 20")
     if llm is None:
         from studio.providers import make_llm
         llm = make_llm(settings)
-    brief = read_research(channel)
+    if not brief:
+        brief = read_research(channel)
     if not brief:
         research(settings, channel, llm)
         brief = read_research(channel)

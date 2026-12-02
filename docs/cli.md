@@ -258,7 +258,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 
 A channel's config summary (+ produced counts when the DB is reachable).
 
-Formats, limits, slots, platforms, look and topic count.
+Formats, limits, slots, platforms, look and topic count. With the database: also the topics the stack's refill added and the unused topics per format.
 
 ```sh
 ./studio.sh channel show <slug>
@@ -362,7 +362,7 @@ Writes <out>/<look>.png and prints the paths.
 
 Ask the LLM for new topics and append them (deduped).
 
-Uses the channel's niche, audience, formats and existing topics.
+Uses the channel's niche, audience, formats and existing topics. You rarely need it: the stack keeps every enabled channel at topics.bank_size unused topics by itself (default 10, channel.yaml topic_bank:), from research at most three days old, and keeps those ideas in the database (topics list shows them).
 
 ```sh
 ./studio.sh topics generate <channel> [options]
@@ -377,7 +377,7 @@ Uses the channel's niche, audience, formats and existing topics.
 
 Print a channel's topics.
 
-One per line.
+One per line: topics.txt, then (when the database is reachable) the ones the stack's automatic refill added, under a '#' line. --json has them under `auto`.
 
 ```sh
 ./studio.sh topics list <channel>

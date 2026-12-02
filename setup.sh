@@ -414,7 +414,7 @@ channel_go() {
       done
       printf '\n'
       ui_select act "Your first ${#ideas[@]} topics. What now?" 1 \
-        "Keep these|more come later by themselves" "Swap one" "Show me ${#ideas[@]} others"
+        "Keep these|7 more are added, to start with 10" "Swap one" "Show me ${#ideas[@]} others"
       case "$act" in
         1) break ;;
         2)
@@ -434,6 +434,15 @@ channel_go() {
       esac
     done
     ui_run "Saving the topics" "$LOGDIR/topics.log" ./studio.sh topics add "$CH_SLUG" "${ideas[@]}" || true
+    # the bank always holds 10 ideas: 7 more from the same research (the stack keeps it at 10 later)
+    local -a avoid=()
+    for k in "${shown[@]}"; do avoid+=(--avoid "$k"); done
+    if ui_run "Filling the topic bank to 10 ideas" "$LOGDIR/topics-fill.log" \
+         ./studio.sh topics propose "$CH_SLUG" --count 7 --add "${avoid[@]}"; then
+      ui_note "10 topics ready; when the bank runs low, Claude looks up what is trending and adds more"
+    else
+      ui_warn "the other topics come later: the stack keeps the bank at 10 by itself"
+    fi
 
     ui_step "A sample script"
     ui_note "Before anything is made, here is how a video on one of them would sound."
