@@ -282,3 +282,9 @@ button.nx:hover { border-color: var(--brand); transform: translateY(-1px); box-s
 .steps .script li b { font-size: 12px; font-weight: 600; }
 .steps .script .scr { margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--ln2); font-size: 12px; }
 .steps .outb { padding: 4px 14px 14px; }
+/* a step's output box (script, review notes, voice): room above and below, roomy header */
+.steps li.out { padding: 2px 0 14px 24px; }
+.steps .outp summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 13.5px; }
+.steps .outp summary::before { content: ""; width: 7px; height: 7px; flex: none; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+.steps .outp[open] summary::before { content: ""; transform: rotate(45deg); }
+.steps .outb { padding: 2px 16px 16px; }

@@ -364,9 +364,9 @@ function drawer() {
     h("div", { class: "dhead" }, v.script_only ? h("span", { class: "pill", style: "--k:var(--brand)" }, "Script preview")
       : h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
       h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
-    v.script_only ? null : h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
+    ...(v.script_only ? [] : [h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
       v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
-        : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file")),
+        : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file"))]),
     body);
   showFocus(el);
 }
