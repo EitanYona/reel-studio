@@ -233,7 +233,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order. --telling says how a series is told: narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -248,6 +248,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--name` |  |  |  | display name (default: from the slug) |
 | `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
 | `--episodes` |  |  |  | series only: episodes per season, 2 to 60 (default 10) |
+| `--telling` |  |  | narrator, dialogue, both | series only: how it is told: narrator (default), dialogue (the characters talk to each other, no narrator) or both (a narrator plus the characters' voices); --update keeps the channel's value unless given |
 | `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
 | `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |

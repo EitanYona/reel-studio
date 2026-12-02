@@ -13,10 +13,15 @@ Earlier episodes (empty for episode 1):
 Season bible ("none" when the channel has none; when there is one, it is the approved plan):
 {bible}
 
+How this series is told:
+{telling}
+
+Speakers you may use: {cast_voices}
+
 Script (JSON):
 {script_json}
 
-Maximum narration length: {max_seconds} seconds. The narrator reads about 2.7 words per second.
+Maximum length: {max_seconds} seconds of speech. The voices read about 2.7 words per second.
 
 Check each point:
 1. Plan: the episode tells what the planned summary says, without skipping its main event or jumping ahead to later reveals.
@@ -29,6 +34,8 @@ Check each point:
 8. Form: {min_lines} to {max_lines} lines; numbers and symbols in `say` written as words; each `screen` at most 6 words; caption without hashtags and without spoilers; 3 to 5 hashtags starting with "#".
 9. Bible: when the season bible is not "none", fail any name, look, place, fact or event that contradicts it or breaks a season rule, any new main character or place it does not have, a skipped or reordered beat of this episode, and an ending that is not this episode's cliffhanger. Name the line and the bible entry.
 10. Fit and accuracy: the episode suits {audience} and a channel about {niche}; a true story invents no events, quotes or numbers; no medical, legal or financial advice, no real brands.
+
+11. Telling and speakers: the episode is told the way this series is told (above). When lines have a `speaker`, fail any line whose speaker is not exactly one of "Speakers you may use", any Narrator line in a dialogue series, and any `say` that holds a speaker's name in front, "he says" or "she says", or stage directions in brackets or asterisks. In a dialogue series, fail an episode the viewer cannot follow from what the characters say alone. Name the line.
 
 Output
 - passed: true only if every check holds.

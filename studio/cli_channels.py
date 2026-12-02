@@ -9,7 +9,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from studio import config
+from studio import config, voices
+from studio.voices import TELLINGS
 from studio.cli_common import CliError, Out, rel
 
 FORMATS = ("shorts", "long")
@@ -66,6 +67,7 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
         if n is not None and not 1 <= n <= 50:
             raise CliError(f"{flag} must be between 1 and 50")
     episodes = getattr(args, "episodes", None)
+    telling = getattr(args, "telling", None)
     if args.format == "series":
         for value, flag in ((args.per_week, "--per-week"), (args.long_platforms, "--long-platforms")):
             if value is not None:
@@ -75,9 +77,12 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
             raise CliError(f"--episodes must be between {EPISODES[0]} and {EPISODES[1]}")
         return {"series": {"episodes": episodes if episodes is not None else SERIES_EPISODES,
                            "per_day": args.per_day if args.per_day is not None else 1,
-                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms")}}
+                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms"),
+                           **({"telling": telling} if telling else {})}}
     if episodes is not None:
         raise CliError("--episodes is only for --format series")
+    if telling is not None:
+        raise CliError("--telling is only for --format series")
     kinds = list(FORMATS) if args.format == "both" else [args.format]
     out: dict[str, dict[str, Any]] = {}
     for kind in kinds:
@@ -166,6 +171,7 @@ def _summary(ch: dict[str, Any]) -> dict[str, Any]:
             "enabled_in_yaml": bool(ch.get("enabled")), "planner": ch.get("planner") or "pipeline",
             "series_episodes": (ch.get("series") or {}).get("episodes"),
             "series_bible": bool((ch.get("series") or {}).get("bible")),
+            "series_telling": voices.telling(ch) if ch.get("series") else None,
             "formats": ({f: block(_view(ch, f), fmts[f] or {}) for f in fmts} if fmts
                         else {"default": block(ch, {})})}
 
@@ -214,7 +220,8 @@ def cmd_channel_show(args, out: Out) -> int:
         out.say("  unused topics: " + ", ".join(f"{f} {n}" for f, n in out.data["unused_topics"].items()))
     if summary["series_episodes"]:
         per = "season" if summary.get("series_bible") else "premise"
-        out.say(f"  series: {summary['series_episodes']} episodes per {per}, posted in order")
+        told = f", telling: {summary['series_telling']}" if summary.get("series_telling") else ""
+        out.say(f"  series: {summary['series_episodes']} episodes per {per}, posted in order{told}")
     for f, b in summary["formats"].items():
         out.say(f"  {f:<8} {b['video']} max {b['max_seconds']}s  per day {b['per_day'] or '-'}"
                 f"  per week {b['per_week'] or '-'}  slots {', '.join(b['slots'] or [])}"
@@ -651,7 +658,8 @@ def add_parsers(sub, leaf) -> None:
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
              "--format series makes a serial channel, made season by season: each season has a bible "
              "(./studio.sh season draft) of --episodes episodes that a person approves before any "
-             "episode of it is made; episodes are posted in order.")
+             "episode of it is made; episodes are posted in order. --telling says how a series is told: "
+             "narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both.")
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
@@ -662,6 +670,10 @@ def add_parsers(sub, leaf) -> None:
                    help="shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series "
                         "(1080x1920 episodes of a serial story, posted in order)")
     p.add_argument("--episodes", type=int, help="series only: episodes per season, 2 to 60 (default 10)")
+    p.add_argument("--telling", choices=list(TELLINGS),
+                   help="series only: how it is told: narrator (default), dialogue (the characters talk "
+                        "to each other, no narrator) or both (a narrator plus the characters' voices); "
+                        "--update keeps the channel's value unless given")
     p.add_argument("--per-day", type=int, help="shorts per day (default 3); series: episodes per day (default 1)")
     p.add_argument("--per-week", type=int, help="long videos per week (default 2)")
     p.add_argument("--platforms", help="comma list for shorts or series (default youtube,tiktok,instagram,facebook)")

@@ -13,6 +13,26 @@ def _topic(prompt: str) -> str:
     return line.strip().strip('"\'') or "the topic"
 
 
+def _speakers(prompt: str) -> list[str]:
+    """Names from the prompt's "Speakers you may use" block: a comma list on that line, or the
+    `- Name: ...` lines under it. ["Narrator"] when there is none."""
+    i = prompt.find("Speakers you may use:")
+    if i < 0:
+        return ["Narrator"]
+    block = prompt[i + len("Speakers you may use:"):].split("\n\n")[0]
+    names = re.findall(r"^\s*-\s*([^:\n]+?)\s*:", block, re.MULTILINE)
+    if not names:
+        first = block.strip().splitlines()[0] if block.strip() else ""
+        names = [n.strip() for n in first.split(",")
+                 if n.strip() and not n.strip().lower().startswith("none")]
+    return names or ["Narrator"]
+
+
+def _line_props(schema: dict[str, Any]) -> list[str]:
+    items = ((schema.get("properties") or {}).get("lines") or {}).get("items") or {}
+    return list(items.get("required") or [])
+
+
 class FakeLLM:
     def check(self) -> str:
         return "fake LLM (no network)"
@@ -35,9 +55,9 @@ class FakeLLM:
             data = {"title": "The Long Night", "premise": f"A story about {niche}.",
                     "logline": "Two friends have one night to fix one mistake.",
                     "cast": [{"name": "Mara", "role": "lead", "look": "short red hair, green coat",
-                              "wants": "to fix her mistake"},
+                              "wants": "to fix her mistake", "voice": "bf_emma"},
                              {"name": "Tobi", "role": "friend", "look": "tall, grey cap, blue scarf",
-                              "wants": "to keep Mara safe"}],
+                              "wants": "to keep Mara safe", "voice": "am_michael"}],
                     "places": [{"name": "The harbour", "look": "wet stones, one yellow lamp"}],
                     "rules": ["Nobody can leave the town before dawn."], "arcs": arcs}
         elif "lines" in props:
@@ -55,6 +75,10 @@ class FakeLLM:
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
                 "caption": f"All about {t}.", "hashtags": ["#shorts", "#learn"],
             }
+            if "speaker" in _line_props(schema):       # a series told in dialogue (or both)
+                who = _speakers(prompt)
+                for i, line in enumerate(data["lines"]):
+                    line["speaker"] = who[i % len(who)]
         elif "episodes" in props:
             t = _topic(prompt)
             m = re.search(r"exactly (\d+) episodes", prompt)

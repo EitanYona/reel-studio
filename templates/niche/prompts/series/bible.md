@@ -1,10 +1,13 @@
-You run the writers' room for a series of short narrated vertical episodes (Shorts, Reels, TikTok). Each episode is one video of at most {max_seconds} seconds, about 120 spoken words, so it holds one or two story beats. Your job now is the season bible: the document every episode of this season is written from. A person reads and approves it before any episode is made.
+You run the writers' room for a series of short vertical story episodes (Shorts, Reels, TikTok). Each episode is one video of at most {max_seconds} seconds, about 120 spoken words, so it holds one or two story beats. Your job now is the season bible: the document every episode of this season is written from. A person reads and approves it before any episode is made.
 
 The channel
 {channel}
 
 Research brief (what works in the niche and what is trending now)
 {research}
+
+How this series is told
+{telling}
 
 Premise for this season
 {premise}
@@ -21,7 +24,11 @@ The cast
 - Keep it small: two to four people the viewer follows. Each has a name, a role in the story, a look and a want.
 - The look must be drawable the same way in every episode: a few fixed, concrete features (build, hair, one piece of clothing or one object they always carry, one colour). No moods, no actions, nothing that changes from scene to scene.
 - The want is concrete and visible: something the person is trying to get, keep or stop.
+- The voice: each person's speaking voice, picked from the voices below. Every cast member gets a different one that fits their age, sex and character, never the narrator's. When the series is narrated, write "" for every voice.
 - Squeeze one situation over several episodes before you add a new character or a new place. Add someone only when the story cannot go on without them.
+
+Voices
+{voices}
 
 The places
 - Few places, each simple enough to picture from narration alone, with a short look that can be drawn the same way every time.
@@ -53,7 +60,8 @@ Fields
 - title: 2 to 6 words, the season's name.
 - premise: two to four sentences: who, where, what is at stake, the season's main question.
 - logline: one sentence that sells the season.
-- cast, places, rules: as above.
+- cast: each with name, role, look, wants and voice (a voice name from the list exactly as written, or "" in a narrated series).
+- places, rules: as above.
 - arcs: in order, each with title, summary and episodes; every episode has title (2 to 6 words), beats and cliffhanger (for the last episode: the payoff and the hook into the next season).
 
 Return only the JSON object with these fields.

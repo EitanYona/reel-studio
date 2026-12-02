@@ -217,12 +217,13 @@ SERIES_EPISODES = (2, 60)       # series.episodes: episodes per season (per prem
 
 
 def _check_series(series: Any, where: str) -> None:
-    """series: {episodes, bible}. bible: true makes the channel season by season from approved
-    season bibles (studio/bible.py); a channel without it plans each premise as before."""
+    """series: {episodes, bible, telling}. bible: true makes the channel season by season from approved
+    season bibles (studio/bible.py); a channel without it plans each premise as before. telling: how
+    the series is told (studio/voices.py TELLINGS: narrator, the default; dialogue; both)."""
     if series is None:
         return
     if not isinstance(series, dict):
-        raise ValueError(f"{where}: series must be a mapping (episodes, bible)")
+        raise ValueError(f"{where}: series must be a mapping (episodes, bible, telling)")
     n = series.get("episodes")
     if n is not None and (isinstance(n, bool) or not isinstance(n, int)
                           or not SERIES_EPISODES[0] <= n <= SERIES_EPISODES[1]):
@@ -230,6 +231,10 @@ def _check_series(series: Any, where: str) -> None:
                          f"{SERIES_EPISODES[0]} to {SERIES_EPISODES[1]}")
     if "bible" in series and not isinstance(series["bible"], bool):
         raise ValueError(f"{where}: series.bible must be true or false")
+    if "telling" in series:
+        from studio.voices import TELLINGS
+        if series["telling"] not in TELLINGS:
+            raise ValueError(f"{where}: series.telling must be one of {', '.join(TELLINGS)}")
 
 
 def load_channel(file: Path) -> dict[str, Any]:

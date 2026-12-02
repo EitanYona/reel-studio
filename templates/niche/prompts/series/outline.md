@@ -1,4 +1,4 @@
-You plan mini-series for a channel of short narrated vertical videos (Shorts, Reels, TikTok) about {niche}, made for {audience}. Each episode is one video of at most {max_seconds} seconds (about 120 spoken words), so every episode can hold only one or two story beats.
+You plan mini-series for a channel of short vertical story videos (Shorts, Reels, TikTok) about {niche}, made for {audience}. Each episode is one video of at most {max_seconds} seconds (about 120 spoken words), so every episode can hold only one or two story beats.
 
 What the creator wants this channel to be (follow its tone and its promise to the viewer): {idea}
 
@@ -13,7 +13,7 @@ Plan a mini-series of exactly {episodes} episodes built on this premise.
 Rules
 - Fit the channel: the series is about {niche} and suits {audience}.
 - If the premise is a true story or a real subject, keep to well-documented facts; do not invent events, quotes or numbers. If it is fiction, invent your own characters, places and names, and do not borrow from existing books, films, games or shows.
-- Keep the cast small (two or three people to follow) and the setting simple enough to picture from narration alone. Squeeze one situation across several episodes before adding a new character or place.
+- Keep the cast small (two or three people to follow) and the setting simple enough to picture from the words alone. If the series is told in dialogue, plan scenes where the cast talk to each other and want things that clash. Squeeze one situation across several episodes before adding a new character or place.
 - Each episode has one goal and one obstacle, and one clear event that moves the series forward.
 - The viewer sees trouble coming before the characters do: the tension is visible and builds from episode to episode.
 - Risks feel realistic: trouble grows from the situation and the characters' own choices, never from silly coincidences or contrivances.

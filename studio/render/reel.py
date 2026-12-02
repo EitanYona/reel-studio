@@ -133,6 +133,15 @@ class Chunk:
     starts: list[float]
     start: float
     end: float
+    speaker: str = ""                   # who says it in a dialogue; "" for the narrator
+
+
+NARRATOR = "narrator"
+
+
+def _speaker(w: Word) -> str:
+    sp = str(w.get("speaker") or "").strip()      # type: ignore[union-attr]
+    return "" if sp.casefold() == NARRATOR else sp
 
 
 class Layout:
@@ -242,13 +251,15 @@ def caption_chunks(words: list[Word], boundaries: list[float]) -> list[Chunk]:
                 starts=[float(w["start"]) for w in cur],
                 start=float(cur[0]["start"]),
                 end=float(cur[-1]["end"]),
+                speaker=_speaker(cur[0]),
             ))
             cur.clear()
 
     for i, w in enumerate(words):
         if not w["word"].strip():
             continue
-        if cur and scene_of(float(w["start"])) != scene_of(float(cur[0]["start"])):
+        if cur and (scene_of(float(w["start"])) != scene_of(float(cur[0]["start"]))
+                    or _speaker(w) != _speaker(cur[0])):
             flush()
         cur.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
@@ -303,7 +314,23 @@ class Painter:
             layer = small
         img.paste(layer, (x + dx, y), layer)
 
-    def _caption_img(self, ci: int, chunk: Chunk, active: int) -> tuple[Image.Image, Image.Image]:
+    def _tag_img(self, name: str) -> Image.Image:
+        """Small name tag over a dialogue caption: accent pill, text dark or light to stay readable."""
+        lay = self.lay
+        f = font(max(14, int(38 * lay.s)))
+        label = name.upper()
+        pad_x, pad_y = int(22 * lay.s), int(10 * lay.s)
+        tw = f.getlength(label)
+        asc, desc = f.getmetrics()
+        w, h = int(tw + 2 * pad_x), int(asc + desc + 2 * pad_y)
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=lay.accent + (255,))
+        ink = (255, 255, 255) if _is_dark(lay.accent) else (12, 12, 16)
+        d.text((w / 2, h / 2), label, font=f, fill=ink + (255,), anchor="mm")
+        return img
+
+    def _caption_img(self, ci: int, chunk: Chunk, active: int) -> tuple[Image.Image, Image.Image | None]:
         key = (ci, active)
         if key in self._caption_cache:
             return self._caption_cache[key]
@@ -343,7 +370,7 @@ class Painter:
                 colour = lay.accent if i == active else lay.text
                 d.text((x, cy), words[i], font=f, fill=colour + (255,), anchor="lm")
                 x += f.getlength(words[i]) + space
-        res = (img, img)
+        res = (img, self._tag_img(chunk.speaker) if chunk.speaker else None)
         self._caption_cache[key] = res
         return res
 
@@ -360,13 +387,16 @@ class Painter:
         for k, st in enumerate(c.starts):
             if st <= t:
                 active = k
-        cap, _ = self._caption_img(i, c, active)
+        cap, tag = self._caption_img(i, c, active)
         lay = self.lay
         rise = 1 - _ease_in_out((t - c.start) / 0.12)
         x = int(lay.w / 2 - cap.width / 2)
         y = int(lay.caption_cy - cap.height / 2 + rise * 24 * lay.s)
         y = max(int(lay.safe_t), min(y, int(lay.safe_b - cap.height)))
         img.paste(cap, (x, y), cap)
+        if tag is not None:      # dialogue: who is talking, just above the caption (narrator: no tag)
+            ty = max(int(lay.safe_t), y - tag.height - int(10 * lay.s))
+            img.paste(tag, (int(lay.w / 2 - tag.width / 2), ty), tag)
 
     def progress(self, img: Image.Image, t: float, total: float) -> None:
         lay = self.lay

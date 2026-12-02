@@ -271,7 +271,7 @@ choose_skill() {
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
 channel_questions() {
-  local niche="" idea audience kind fmt pace weekly eps style lk look slug existing
+  local niche="" idea audience kind fmt pace weekly eps tell told style lk look slug existing
   local -a looks=() opts=()
   existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
   if [ -n "$existing" ]; then
@@ -301,7 +301,14 @@ channel_questions() {
     ui_select eps "How many episodes in a season?" 2 "6 episodes" "10 episodes|recommended" "20 episodes" "30 episodes"
     eps=$(echo "6 10 20 30" | cut -d' ' -f"$eps"); CH_SERIES=1; CH_EPS="$eps"
     ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
-    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series, seasons of $eps episodes, $pace a day"
+    ui_select tell "How is the story told?" 1 \
+      "A narrator|one voice tells the story" \
+      "The characters talk|each character has their own voice, no narrator" \
+      "Both|a narrator sets the scene, the characters speak the key moments"
+    tell=$(echo "narrator dialogue both" | cut -d' ' -f"$tell")
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace" --telling "$tell"); told="a narrator and the characters"
+    [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
+    CH_SUMMARY="series, seasons of $eps episodes, $pace a day, told by $told"
   else
     ui_select fmt "Which videos?" 1 \
       "Reels / Shorts|vertical, under a minute" \
