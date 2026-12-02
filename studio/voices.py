@@ -1,12 +1,15 @@
-"""How a series is told, and which voice speaks each line.
+"""How a channel's videos are told, and which voice speaks each line.
 
-A series channel sets `series.telling`:
+Every channel picks its style with `telling` (top level, or in a `formats.<fmt>` block; a series
+channel may still say it as `series.telling`, as older channels do). The first found of: the
+format block, the top level, series.telling; else narrator.
   narrator  one narrator tells the story (the default, as before)
   dialogue  the characters talk to each other, each with their own voice; no narrator
   both      a narrator sets the scene and moves time, the characters speak the key moments
 
-In a dialogue or both series every script line has a `speaker`: "Narrator" or a cast member's
-name from the season bible. Each cast member has a `voice` in the bible; the narrator uses the
+In a dialogue or both video every script line has a `speaker`: "Narrator" or a cast member's
+name from the season bible (a Reel or long video has no bible: its writer invents two or three
+characters for that one video). Each cast member has a `voice` in the bible; the narrator uses the
 channel's `voice.name`. A speaker with no voice (or an unknown one) gets one from the TTS
 provider's voices that no other speaker in the episode uses, picked the same way every time.
 
@@ -109,8 +112,11 @@ def _default_choices() -> dict[str, str] | None:
 
 
 def telling(channel: dict[str, Any]) -> str:
-    """The channel's way of telling: narrator (default), dialogue or both."""
-    t = str((channel.get("series") or {}).get("telling") or "narrator")
+    """The channel's way of telling: narrator (default), dialogue or both. A format view
+    (config.channel_view) carries its block's `telling` at the top level, so the order is:
+    format block > top level > series.telling > narrator."""
+    t = channel.get("telling") or (channel.get("series") or {}).get("telling") or "narrator"
+    t = str(t)
     return t if t in TELLINGS else "narrator"
 
 

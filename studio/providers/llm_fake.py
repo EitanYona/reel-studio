@@ -15,9 +15,14 @@ def _topic(prompt: str) -> str:
 
 def _speakers(prompt: str) -> list[str]:
     """Names from the prompt's "Speakers you may use" block: a comma list on that line, or the
-    `- Name: ...` lines under it. ["Narrator"] when there is none."""
+    `- Name: ...` lines under it. Without that block (a Reel or long video told in dialogue or
+    both) two invented characters, plus the narrator for both; else ["Narrator"]."""
     i = prompt.find("Speakers you may use:")
-    if i < 0:
+    if i < 0:                                   # a Reel or long video: the writer invents its cast
+        if "there is NO narrator" in prompt:
+            return ["Mara", "Tobi"]
+        if "a narrator and a few characters" in prompt:
+            return ["Narrator", "Mara", "Tobi"]
         return ["Narrator"]
     block = prompt[i + len("Speakers you may use:"):].split("\n\n")[0]
     names = re.findall(r"^\s*-\s*([^:\n]+?)\s*:", block, re.MULTILINE)
@@ -75,7 +80,7 @@ class FakeLLM:
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
                 "caption": f"All about {t}.", "hashtags": ["#shorts", "#learn"],
             }
-            if "speaker" in _line_props(schema):       # a series told in dialogue (or both)
+            if "speaker" in _line_props(schema):       # told in dialogue (or both)
                 who = _speakers(prompt)
                 for i, line in enumerate(data["lines"]):
                     line["speaker"] = who[i % len(who)]

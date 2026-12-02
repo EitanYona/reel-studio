@@ -153,7 +153,8 @@ def values(settings: dict[str, Any], channel: dict[str, Any], *, season: int, ep
 
 def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, episodes: int,
           premise: str | None = None, reference_text: str | None = None, notes: str | None = None,
-          previous: dict[str, Any] | None = None, llm=None, continuing: bool = False) -> dict[str, Any]:
+          previous: dict[str, Any] | None = None, llm=None, continuing: bool = False,
+          progress=None) -> dict[str, Any]:
     """Write (or, with `previous` and `notes`, revise) a season bible. Returns the LLM's bible
     (bible.SCHEMA fields), not saved. Raises BibleError when it is not exactly `episodes` long
     after one retry."""
@@ -171,6 +172,10 @@ def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, epi
         "{language}", str(channel.get("language") or "en"))
     data: dict[str, Any] = {}
     for attempt in range(2):
+        if progress:
+            progress(f"Claude is {'rewriting' if notes else 'writing'} season {season}'s bible: cast, places, "
+                     f"rules and {episodes} episodes" if attempt == 0 else
+                     f"the bible needs exactly {episodes} episodes: Claude is fixing it")
         data = llm.complete_json(system=system, prompt=prompt, schema=bibles.SCHEMA,
                                  model=model, effort=effort).data
         _check_shape(data)

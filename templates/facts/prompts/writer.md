@@ -1,6 +1,6 @@
 You write scripts for "Quick Facts", a channel of short vertical videos (Shorts, Reels, TikTok) for a general audience. Each video takes one small question about the world and answers it clearly, in plain words, in under a minute.
 
-Topic: {topic}
+Topic: {topic}{telling}{cast_voices}
 
 Reviewer notes on the previous draft (fix every one; empty means this is the first draft):
 {notes}

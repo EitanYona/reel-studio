@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
-from typing import Any
+import threading
+from typing import Any, Callable
 
 from studio.contracts import LLMResult, ProviderError
 from studio.providers.llm_anthropic import strict_schema
@@ -85,10 +87,13 @@ class ClaudeCodeLLM:
         return parse_result(proc.stdout, proc.stderr, proc.returncode, model)
 
     def research_json(self, *, system: str, prompt: str, schema: dict[str, Any], model: str,
-                      effort: str, timeout: float | None = None, workdir: Any = None) -> LLMResult:
-        """Like complete_json, with WebSearch and WebFetch allowed (and nothing else)."""
+                      effort: str, timeout: float | None = None, workdir: Any = None,
+                      progress: Callable[[str], None] | None = None) -> LLMResult:
+        """Like complete_json, with WebSearch and WebFetch allowed (and nothing else). With
+        `progress`, the run is streamed and each search and page read is reported as it happens."""
         web = "WebSearch,WebFetch"
-        args = [self.binary, "-p", "--output-format", "json",
+        args = [self.binary, "-p", "--output-format", "stream-json" if progress else "json",
+                *(["--verbose"] if progress else []),
                 "--tools", web, "--allowedTools", web, "--strict-mcp-config",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
@@ -101,6 +106,8 @@ class ClaudeCodeLLM:
                 home = os.path.join(cwd, "home") if has_token else None
                 if home:
                     os.mkdir(home, 0o700)
+                if progress:
+                    return _streamed(args, prompt, cwd, agent_env(home), limit, model, progress)
                 proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
                                       cwd=cwd, env=agent_env(home), timeout=limit)
         except FileNotFoundError as e:
@@ -108,6 +115,60 @@ class ClaudeCodeLLM:
         except subprocess.TimeoutExpired as e:
             raise ProviderError(f"research timed out after {limit:.0f}s") from e
         return parse_result(proc.stdout, proc.stderr, proc.returncode, model)
+
+
+def tool_step(name: str, inp: dict[str, Any]) -> str | None:
+    """A web tool call as a short line for the person waiting: `searching: ...`, `reading: ...`."""
+    if name in ("WebSearch", "web_search") and inp.get("query"):
+        return f"searching: {inp['query']}"
+    if name in ("WebFetch", "web_fetch") and inp.get("url"):
+        url = re.sub(r"^https?://(www\.)?", "", str(inp["url"])).rstrip("/")
+        return f"reading: {url[:90]}"
+    return None
+
+
+def _streamed(args: list[str], prompt: str, cwd: str, env: dict[str, str], limit: float, model: str,
+              progress: Callable[[str], None]) -> LLMResult:
+    """Run `claude -p --output-format stream-json`, report its web steps, return the result event
+    parsed like the plain json output."""
+    progress("Claude is searching the web")
+    with tempfile.TemporaryFile(mode="w+") as err:
+        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+                                text=True, cwd=cwd, env=env)
+        killed = threading.Event()
+
+        def _kill() -> None:
+            killed.set()
+            proc.kill()
+        timer = threading.Timer(limit, _kill)
+        timer.start()
+        result, lines = "", []
+        try:
+            assert proc.stdin and proc.stdout
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            for line in proc.stdout:
+                lines.append(line)
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") == "result":
+                    result = line
+                elif ev.get("type") == "assistant":
+                    for b in (ev.get("message") or {}).get("content") or []:
+                        if isinstance(b, dict) and b.get("type") == "tool_use":
+                            step = tool_step(str(b.get("name")), b.get("input") or {})
+                            if step:
+                                progress(step)
+            code = proc.wait()
+        finally:
+            timer.cancel()
+        if killed.is_set() and not result:
+            raise ProviderError(f"research timed out after {limit:.0f}s")
+        err.seek(0)
+        progress("Claude is writing up what it found")
+        return parse_result(result or "".join(lines[-5:]), err.read(), code, model)
 
 
 def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMResult:

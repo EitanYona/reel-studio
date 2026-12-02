@@ -5,7 +5,7 @@ Premise: {premise}
 
 This is episode {episode} of {episodes}: "{episode_title}"
 What happens in this episode (follow it):
-{episode_summary}
+{episode_summary}{telling}{cast_voices}
 
 Earlier episodes (empty for episode 1):
 {previously}

@@ -85,7 +85,7 @@ FORMAT_VIDEO = {"shorts": {"width": 1080, "height": 1920, "fps": 30, "max_second
                 "long": {"width": 1920, "height": 1080, "fps": 24, "max_seconds": 600}}
 FORMAT_LINES = {"shorts": [4, 7], "long": [35, 60]}      # script lines when a stage sets none
 FORMAT_KEYS = ("video", "publish", "pipeline", "voice", "budget", "review", "stories_in_flight",
-               "per_day", "per_week", "captions")    # what a format block may set
+               "per_day", "per_week", "captions", "telling")    # what a format block may set
 _MERGED = ("video", "publish", "voice", "budget", "review")   # dict keys merged over the top level
 
 
@@ -193,6 +193,7 @@ def _format_block(top: dict[str, Any], fmt: str, block: Any, where: str, folder:
                             if isinstance(e, dict) and (e.get("handler") or e.get("stage")) == "script"
                             and e.get("lines") is None else e for e in view["pipeline"]]
     _check_pipeline(view, where, folder)
+    _check_telling(block.get("telling"), f"{where}.telling")
     out = {k: view[k] for k in block if k in view}
     if "captions" in block:
         out["captions"] = _captions(block["captions"], f"{where}.captions")
@@ -227,6 +228,13 @@ def _slot_overlap(formats: dict[str, dict[str, Any]], where: str) -> None:
 SERIES_EPISODES = (2, 60)       # series.episodes: episodes per season (per premise without a bible)
 
 
+def _check_telling(value: Any, where: str) -> None:
+    """telling: how the videos are told (studio/voices.py TELLINGS: narrator, dialogue, both)."""
+    from studio.voices import TELLINGS
+    if value is not None and value not in TELLINGS:
+        raise ValueError(f"{where} must be one of {', '.join(TELLINGS)}")
+
+
 def _check_series(series: Any, where: str) -> None:
     """series: {episodes, bible, telling}. bible: true makes the channel season by season from approved
     season bibles (studio/bible.py); a channel without it plans each premise as before. telling: how
@@ -259,6 +267,7 @@ def load_channel(file: Path) -> dict[str, Any]:
         raise ValueError(f"{where}: not valid YAML: {e}") from None
     if not isinstance(ch, dict):
         raise ValueError(f"{where}: must be a mapping of keys")
+    _check_telling(ch.get("telling"), f"{where}: telling")
     if ch.get("planner") == "serial":       # a story of files and episodes (studio/serial.py)
         from studio.serial import validate
         if ch.get("formats"):
