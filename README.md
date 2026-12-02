@@ -68,7 +68,7 @@ docker compose run --rm orchestrator doctor
 docker compose run --rm orchestrator channel on demo
 docker compose run --rm orchestrator story add demo "Why octopuses have three hearts"
 
-# watch it move
+# watch it move (or open http://localhost:4020)
 docker compose run --rm orchestrator status
 docker compose logs -f worker-llm worker-tts worker-render worker-publish
 ```
@@ -112,6 +112,13 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 | `fake` | Takes a slot and logs it, posts nothing. For tests. |
 
 `studio status` lists the next posts.
+
+## Dashboard
+
+A read-only status page at **http://localhost:4020**: for every channel, what is up next, in production, ready,
+scheduled and live, what needs attention, and whether each post really went out in Postiz. It starts with the stack.
+It has **no login**, so it listens on this machine only (`127.0.0.1`); keep it that way unless you put your own login
+or tunnel in front. Details: [docs/dashboard.md](docs/dashboard.md).
 
 ## Notifications
 
@@ -177,6 +184,7 @@ Workers on several machines: [docs/multi-machine.md](docs/multi-machine.md).
 | `studio orchestrator [--once]` | Reconcile loop: start stories, reclaim stale jobs, guard the budgets |
 | `studio worker --role llm\|tts\|render\|publish [--once]` | Process jobs of one role |
 | `studio run-once <channel> "<topic>"` | Run one story through every stage in-process |
+| `studio dashboard [--host] [--port]` | Serve the read-only status page (the `dashboard` service, port 4020) |
 
 In Docker, prefix with `docker compose run --rm orchestrator` (the image's entrypoint is `studio`).
 
@@ -189,6 +197,7 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 | [Backup and restore](docs/backup.md) | Postgres, the video volume, secrets |
 | [Providers](docs/providers/README.md) | LLM, TTS, storage, publishing, notifications |
 | [Configuration](docs/configuration.md) | Every setting with its default |
+| [Dashboard](docs/dashboard.md) | The status page: buckets, the Postiz check, settings |
 | [Architecture](docs/architecture.md) | Queue, stages, slots, budgets, agent workspace, health |
 | [Several machines](docs/multi-machine.md) | Workers on more than one host |
 

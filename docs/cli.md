@@ -71,6 +71,7 @@ never appear in any output.
 | [`orchestrator`](#orchestrator) | Run the orchestrator loop (a stack service) | stack |
 | [`worker`](#worker) | Run a worker for one role (a stack service) | stack |
 | [`run-once`](#run-once) | Run one story to the end in this process (it may post) | stack |
+| [`dashboard`](#dashboard) | Serve the read-only status page (a stack service) | stack |
 | [`help`](#help) | List every command (--json: machine-readable; --markdown: docs/cli.md) | plain |
 
 ### init
@@ -772,6 +773,21 @@ Dev helper; prints `story N: done (...)`. Use `preview` to make a video without 
 | `channel` | yes |  |  | channel |
 | `topic` | yes |  |  | topic text |
 | `--format` |  |  | shorts, long | format (default: the channel's first) |
+
+### dashboard
+
+Serve the read-only status page (a stack service).
+
+Every video's status in a browser: up next, in production, ready, scheduled, live.
+
+```sh
+./studio.sh dashboard [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--host` |  | `0.0.0.0` |  | address to listen on (default 0.0.0.0, in the container) |
+| `--port` |  | `4020` |  | port (default 4020) |
 
 ### help
 

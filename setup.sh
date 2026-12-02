@@ -18,6 +18,13 @@ cd "$(dirname "$0")"
 # shellcheck source=scripts/tui.sh
 . scripts/tui.sh
 
+# the dashboard's address on this machine (DASHBOARD_PORT in .env, default 4020)
+dashboard_url() {
+  local port
+  port="$(sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
+  printf 'http://localhost:%s' "${port:-4020}"
+}
+
 CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -1040,17 +1047,20 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
       "Videos:   $posting" \
       "The first video is being made now." "" \
       "Follow it:     ./studio.sh status" \
+      "Dashboard:     $(dashboard_url)" \
       "Get a video:   ./studio.sh export <story id>" \
       "Pause:         ./studio.sh channel off $CH_SLUG"
   elif [ -n "$CH_SLUG" ]; then
     ui_box "✓ reel-studio is running" "" \
       "Channel $CH_NICHE (ID: $CH_SLUG) is ready but off." \
       "Try one video:   ./studio.sh preview $CH_SLUG" \
-      "Start it:        ./studio.sh channel on $CH_SLUG"
+      "Start it:        ./studio.sh channel on $CH_SLUG" \
+      "Dashboard:       $(dashboard_url)"
   elif [ "$started" = 1 ]; then
     ui_box "✓ reel-studio is running" "" \
       "Add a channel:  ./setup.sh  (or /onboard in Claude Code)" \
-      "Watch it:       ./studio.sh status"
+      "Watch it:       ./studio.sh status" \
+      "Dashboard:      $(dashboard_url)"
   fi
 else
   printf '\n'

@@ -241,6 +241,13 @@ host_detect() {
   fi
 }
 
+# the dashboard's address on this machine (DASHBOARD_PORT in .env, default 4020)
+dashboard_url() {
+  local port
+  port="$(sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
+  printf 'http://localhost:%s' "${port:-4020}"
+}
+
 host_up() {
   need_env
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
@@ -262,7 +269,7 @@ host_up() {
   if [ "$JSON" = 1 ]; then tail -n 1 "$tmp"
   else grep -E '^(OK|FAIL|      fix)' "$tmp" | sed 's/^/  /' || cat "$tmp"; fi
   rm -f "$tmp"
-  if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; fi
+  if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; echo "Dashboard: $(dashboard_url)"; fi
   return "$rc"
 }
 

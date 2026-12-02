@@ -101,6 +101,12 @@ def cmd_run_once(args, out: Out) -> int:
     return 0
 
 
+def cmd_dashboard(args, out: Out) -> int:
+    from studio.dashboard.server import serve
+    serve(_settings(args), host=args.host, port=args.port)
+    return 0
+
+
 def _leaf(sub, name: str, fn, summary: str, description: str = ""):
     p = sub.add_parser(name, help=summary, description=description or None)
     p.add_argument("--json", action="store_true", help="print one JSON object on stdout")
@@ -136,6 +142,10 @@ def build_parser() -> Parser:
     ro.add_argument("channel", help="channel")
     ro.add_argument("topic", help="topic text")
     ro.add_argument("--format", choices=list(cli_channels.FORMATS), help="format (default: the channel's first)")
+    dash = _leaf(sub, "dashboard", cmd_dashboard, "Serve the read-only status page (a stack service)",
+                 "Every video's status in a browser: up next, in production, ready, scheduled, live.")
+    dash.add_argument("--host", default="0.0.0.0", help="address to listen on (default 0.0.0.0, in the container)")
+    dash.add_argument("--port", type=int, default=4020, help="port (default 4020)")
     cli_help.add_parsers(sub, _leaf)
     return p
 
