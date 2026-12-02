@@ -201,6 +201,8 @@ eleven_from_clipboard() {
   local before now k t=0
   before="$(clip_read)" || return 1
   ui_note "waiting for the key: on the ElevenLabs page create a key and click Copy"
+  ui_note "give it only Text to Speech and Voices (read) access, and a credit limit if you like"
+  ui_note "the key is never shown here; it goes to .env (readable only by you) and the clipboard is cleared"
   ui_note "(or press Enter to paste it yourself)"
   while [ "$t" -lt 300 ]; do
     if [ -t 0 ]; then read -r -s -t 1 -n 1 k 2>/dev/null && return 1; else sleep 1; fi
