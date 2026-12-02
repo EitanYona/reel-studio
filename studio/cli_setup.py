@@ -227,6 +227,48 @@ def _http_url(url: str, flag: str) -> str:
     return url
 
 
+# exit codes of `auth check`: the key was refused (or is missing) / it could not be checked now
+CHECK_REJECTED = 3
+CHECK_UNREACHABLE = 4
+# what `auth unset` blanks, per provider
+UNSET_KEYS = {"elevenlabs": ("ELEVENLABS_API_KEY",), "openai": ("OPENAI_API_KEY",)}
+
+
+def _check_key(args, out: Out, env: dict[str, str]) -> int:
+    """Ask the provider whether the saved key works. Never prints the key."""
+    from studio.contracts import ProviderError
+    from studio.providers.tts_elevenlabs import ElevenLabsTTS
+    out.set(provider=args.provider)
+    if not envfile.is_set(env, "ELEVENLABS_API_KEY"):
+        out.set(valid=False, reason="missing")
+        raise CliError("no ElevenLabs API key in .env", "./studio.sh auth elevenlabs", code=CHECK_REJECTED)
+    tts = ElevenLabsTTS({"api_key": env["ELEVENLABS_API_KEY"].strip(),
+                         "base_url": env.get("ELEVENLABS_BASE_URL") or "",
+                         "model": env.get("ELEVENLABS_MODEL") or ""})
+    try:
+        tts.verify_key()
+    except ProviderError as e:
+        if e.retryable:
+            out.set(valid=None, reason="unreachable")
+            raise CliError(f"could not check the key now: {e}", "check the connection and try again",
+                           code=CHECK_UNREACHABLE)
+        out.set(valid=False, reason="rejected")
+        raise CliError(str(e), "create a new key: https://elevenlabs.io/app/settings/api-keys",
+                       code=CHECK_REJECTED)
+    out.set(valid=True)
+    out.say("ElevenLabs accepted the key")
+    return 0
+
+
+def _unset_key(args, out: Out, path, env: dict[str, str]) -> int:
+    """Blank a provider's key in .env (the line stays, empty), e.g. after a rejected key."""
+    keys = UNSET_KEYS[args.provider]
+    changed = envfile.set_keys(path, {k: "" for k in keys if k in env})
+    out.set(removed=sorted(changed))
+    out.say(f"removed {', '.join(keys)} from {path}" if changed else f"no {', '.join(keys)} in {path}")
+    return 0
+
+
 def cmd_auth(args, out: Out) -> int:
     path = env_path(args)
     which = args.auth_cmd
@@ -250,6 +292,10 @@ def cmd_auth(args, out: Out) -> int:
         return 0
 
     env = _need_env(path)
+    if which == "check":
+        return _check_key(args, out, env)
+    if which == "unset":
+        return _unset_key(args, out, path, env)
     if which == "claude":
         tok = read_secret(args, "Claude subscription token (create it with `claude setup-token`)")
         if tok.startswith("sk-ant-api"):
@@ -382,12 +428,12 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,elevenlabs,postiz,telegram,s3,status}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,elevenlabs,postiz,telegram,s3,status,check,unset}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
         a.add_argument("--env-file", default=".env", help="the .env file to update")
-        if name != "status":
+        if name not in ("status", "check", "unset"):
             a.add_argument("--from-env", metavar="VAR", help="read the secret from this environment "
                            "variable instead of a prompt (scripts, CI)")
         return a
@@ -419,6 +465,13 @@ def add_parsers(sub, leaf) -> None:
     a.add_argument("--region", help="region (empty = auto)")
     auth_leaf("status", "Which secrets are set (booleans only) and what is still missing",
               "Never prints a secret value.")
+    a = auth_leaf("check", "Ask the provider whether the saved key works (never prints it)",
+                  "Exit 0: accepted. Exit 3: missing or rejected. Exit 4: could not be checked now "
+                  "(network, busy). setup.sh uses it to fall back to Kokoro on a bad ElevenLabs key.")
+    a.add_argument("provider", choices=("elevenlabs",), help="the provider whose key to check")
+    a = auth_leaf("unset", "Remove a provider's key from .env",
+                  "Blanks the key's line; the provider choice is changed with ./studio.sh init --force.")
+    a.add_argument("provider", choices=tuple(UNSET_KEYS), help="the provider whose key to remove")
 
     vo = sub.add_parser("voices", help="Voices of the configured TTS provider")
     vsub = vo.add_subparsers(dest="voices_cmd", required=True, metavar="{list}")

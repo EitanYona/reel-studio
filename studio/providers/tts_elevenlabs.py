@@ -210,6 +210,13 @@ class ElevenLabsTTS:
             return EvenAligner().align(out_path, text)
         return words
 
+    def verify_key(self) -> None:
+        """Is the key accepted? One small GET /v2/voices (the key setup asks for has Voices read
+        access, which /v1/models may not need to match). Raises ProviderError: retryable=False
+        when the key is rejected, retryable=True when ElevenLabs could not be reached or was busy."""
+        r = self._get("/v2/voices", {"page_size": 1, "include_total_count": "false"})
+        check_status(r, secret=self.api_key)
+
     def check(self) -> str:
         r = self._get("/v1/models")
         check_status(r, secret=self.api_key)

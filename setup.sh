@@ -196,7 +196,8 @@ clip_clear() {
 }
 
 # eleven_from_clipboard: wait (up to 5 minutes) for an ElevenLabs key to be copied -> SECRET.
-# Returns 1 when the user presses Enter (they paste it instead) or nothing came.
+# Returns 1 when the user presses Enter (they paste it instead) or there is no clipboard tool,
+# 2 when the wait timed out with nothing copied.
 eleven_from_clipboard() {
   local before now k t=0
   before="$(clip_read)" || return 1
@@ -212,15 +213,69 @@ eleven_from_clipboard() {
       SECRET="$now"; clip_clear; return 0
     fi
   done
-  return 1
+  return 2
+}
+
+# eleven_check: does ElevenLabs accept the saved key? (./studio.sh auth check, the key never shown)
+# 0 accepted, 3 rejected or missing, 4 could not be checked now (network, busy)
+eleven_check() {
+  local rc=0 t0 log="$LOGDIR/auth-check.log"
+  t0=$(date +%s)
+  ./studio.sh auth check elevenlabs >"$log" 2>&1 </dev/null &
+  UI_PID=$!
+  _ui_spin "Checking the key with ElevenLabs" "$UI_PID" "$t0" && rc=0 || rc=$?
+  UI_PID=""
+  case "$rc" in 0|4) return "$rc" ;; *) return 3 ;; esac
+}
+
+# switch_tts PROVIDER: drop the ElevenLabs key and rewrite the voice choice in .env
+# (init --force keeps the database password and every other key)
+switch_tts() {
+  local -a sw_args=(--llm "$LLM" --tts "$1" --publish "$PUBLISH" --no-start --force)
+  [ -z "$DB_URL" ] || sw_args+=(--database-url "$DB_URL")
+  ./studio.sh auth unset elevenlabs >"$LOGDIR/auth-unset.log" 2>&1 \
+    || ui_warn "could not remove the ElevenLabs key from .env (./studio.sh auth unset elevenlabs)"
+  ui_run "Switching the voice to $2" "$LOGDIR/init-voice.log" ./studio.sh init "${sw_args[@]}" \
+    || ui_die "could not switch the voice" "run ./setup.sh again"
+  TTS="$1"
+}
+
+# eleven_fallback WHY: no working ElevenLabs key. English: switch to Kokoro. Another language:
+# Kokoro speaks English only, so ask. Returns 1 when the user wants to try another key.
+eleven_fallback() {
+  local fbch=3
+  if [ "${CH_LANG:-en}" != en ] && [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_warn "$1. Kokoro, the free voice, speaks English only: $(lang_name) videos would be narrated in English."
+    ui_select fbch "What now?" 1 \
+      "Try another ElevenLabs key|create a new key on the ElevenLabs page" \
+      "OpenAI-compatible voice|any service with an OpenAI-style API, needs a key" \
+      "Kokoro anyway|free, English narration"
+    case "$fbch" in
+      1) return 1 ;;
+      2) switch_tts openai "an OpenAI-compatible voice"; tts_secret; return 0 ;;
+    esac
+  elif [ "${CH_LANG:-en}" != en ]; then
+    ui_warn "$1: using Kokoro, the free voice, which speaks English only (videos will be in English)"
+  else
+    ui_warn "$1: using Kokoro, the free voice that runs on this machine"
+  fi
+  switch_tts kokoro Kokoro
+  ui_ok "voice: Kokoro (add ElevenLabs later: ./studio.sh auth elevenlabs)"
 }
 
 # elevenlabs_secret: connect the user's own ElevenLabs account (their key, their costs), the way
-# Claude connects: the browser opens on the key page and setup picks the key up when it is copied
+# Claude connects: the browser opens on the key page and setup picks the key up when it is copied.
+# The key is checked; no key or a rejected key gets one more try, then the voice falls back to Kokoro.
 elevenlabs_secret() {
-  local url="https://elevenlabs.io/app/settings/api-keys"
+  local url="https://elevenlabs.io/app/settings/api-keys" tries=0 why="" crc
   if [ -n "${STUDIO_TTS_KEY:-}" ]; then
     save_secret elevenlabs "$STUDIO_TTS_KEY" || ui_die "could not save the ElevenLabs key"
+    crc=0; eleven_check || crc=$?
+    case "$crc" in
+      0) ;;
+      4) ui_warn "could not reach ElevenLabs to check the key; kept it (./studio.sh doctor checks it later)" ;;
+      *) eleven_fallback "ElevenLabs did not accept STUDIO_TTS_KEY"; return 0 ;;
+    esac
   elif has_secret ELEVENLABS_API_KEY && [ "$FORCE" = 0 ]; then
     ui_ok "ElevenLabs key already set"; return 0
   elif [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
@@ -228,14 +283,34 @@ elevenlabs_secret() {
     if command -v open >/dev/null 2>&1; then open "$url" >/dev/null 2>&1 || true
     elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
     else ui_note "open $url"; fi
-    if eleven_from_clipboard; then
-      ui_ok "key received from the browser"
-    else
-      paste_secret "Your ElevenLabs API key (sk_…)" "sk_"
-    fi
-    save_secret elevenlabs "$SECRET" || ui_die "could not save the key" "try: ./studio.sh auth elevenlabs"; SECRET=""
+    while :; do
+      tries=$((tries + 1)); SECRET=""; crc=0
+      eleven_from_clipboard || crc=$?
+      case "$crc" in
+        0) ui_ok "key received from the browser" ;;
+        1) ui_secret SECRET "Your ElevenLabs API key (sk_…)" "sk_" || SECRET="" ;;
+      esac
+      if [ -z "$SECRET" ]; then
+        why="No ElevenLabs key arrived"
+      else
+        save_secret elevenlabs "$SECRET" || ui_die "could not save the key" "try: ./studio.sh auth elevenlabs"
+        SECRET=""; crc=0; eleven_check || crc=$?
+        case "$crc" in
+          0) break ;;
+          4) ui_warn "could not reach ElevenLabs to check the key; kept it (./studio.sh doctor checks it later)"
+             break ;;
+        esac
+        why="ElevenLabs did not accept that key"
+      fi
+      if [ "$tries" -lt 2 ]; then
+        ui_warn "$why. One more try: create a new key on the ElevenLabs page and click Copy."
+        continue
+      fi
+      eleven_fallback "$why" && return 0
+      tries=0
+    done
   else
-    ui_die "no ElevenLabs API key" "set STUDIO_TTS_KEY, or run ./setup.sh in a terminal"
+    eleven_fallback "No ElevenLabs API key (set STUDIO_TTS_KEY)"; return 0
   fi
   ui_ok "ElevenLabs connected"
 }
