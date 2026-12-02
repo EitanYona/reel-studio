@@ -70,10 +70,10 @@ ui_box() {
 # answer, goes back one question: the function clears itself and returns 3.
 UI_CAN_BACK=0
 
-# _tui_key -> KEY: up down back enter esc digit(0-9) other. Reads one key press, arrow sequences included.
+# _tui_key -> KEY: up down back enter esc quit(Ctrl-C) digit(0-9) other. Reads one key press, arrow sequences included.
 _tui_key() {
   local k rest
-  IFS= read -rsn1 k || { KEY=esc; return; }
+  IFS= read -rsn1 k || { KEY=quit; return; }
   case "$k" in
     "") KEY=enter ;;
     $'\033') IFS= read -rsn2 -t 1 rest || rest=""
@@ -81,7 +81,7 @@ _tui_key() {
     $'\177'|$'\b') KEY=back ;;
     k) KEY=up ;; j) KEY=down ;;
     [0-9]) KEY="$k" ;;
-    $'\003') KEY=esc ;;
+    $'\003') KEY=quit ;;
     *) KEY=other ;;
   esac
 }
@@ -119,11 +119,11 @@ ui_select() {
       up) sel=$(( sel > 1 ? sel - 1 : n )) ;;
       down) sel=$(( sel < n ? sel + 1 : 1 )) ;;
       enter) break ;;
-      esc|back)
-        if [ "$UI_CAN_BACK" = 1 ]; then          # clear the menu and its question, go back
+      esc|back|quit)
+        if [ "$UI_CAN_BACK" = 1 ] && [ "$KEY" != quit ]; then          # clear the menu and its question, go back
           printf '\r\033[%dA\033[J\033[1A\r\033[K' "$n"; tui_cursor on; stty echo 2>/dev/null || true; return 3
         fi
-        if [ "$KEY" = esc ]; then printf '\n'; tui_cursor on; stty echo 2>/dev/null || true; ui_die "setup cancelled" "run ./setup.sh again any time"; fi ;;
+        if [ "$KEY" = quit ]; then printf '\n'; tui_cursor on; stty echo 2>/dev/null || true; ui_die "setup cancelled" "run ./setup.sh again any time"; fi ;;
       [1-9]) if [ "$KEY" -le "$n" ]; then sel="$KEY"; break; fi ;;
     esac
     printf '\r\033[%dA' "$n"
@@ -211,16 +211,79 @@ run_steps() {
   UI_CAN_BACK=0
 }
 
-# ui_path VAR "Label": one line with Tab completion of files and folders (readline), ~ expanded
+# ui_path VAR "Label": one line for a file or folder path. Tab completes it (a second Tab lists the
+# choices), ~ is expanded, a paste arrives whole; with UI_CAN_BACK=1, Esc goes back (returns 3).
 ui_path() {
-  local __var="$1" label="$2" v=""
+  local __var="$1" label="$2" v="" ch seq pasting=0 d w
   if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=''"; return 0; fi
-  printf '  %s%s%s %s(Tab completes)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" "$C_0"
-  IFS= read -e -r -p "  › " v || v=""
+  printf '  %s%s%s %s(Tab completes%s)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" \
+    "$([ "$UI_CAN_BACK" = 1 ] && echo ' · Esc to go back')" "$C_0"
+  stty -echo 2>/dev/null || true; printf '\033[?2004h'
+  w=$(( $(tui_cols) - 6 )); [ "$w" -ge 20 ] || w=20
+  while :; do
+    if [ "$pasting" = 0 ]; then
+      d="$v"; [ "${#d}" -le "$w" ] || d="…${d: -$((w - 1))}"
+      printf '\r\033[K  %s›%s %s' "$C_ACC" "$C_0" "$d"
+    fi
+    IFS= read -rsn1 ch || break
+    case "$ch" in
+      $'\033')
+        IFS= read -rsn1 -t 1 seq || seq=""
+        if [ "$seq" = "[" ]; then
+          seq=""
+          while IFS= read -rsn1 -t 1 ch; do seq="$seq$ch"; case "$ch" in [0-9]|";"|"<"|"="|">"|"?") ;; *) break ;; esac; done
+          case "$seq" in "200~") pasting=1 ;; "201~") pasting=0 ;; esac
+        elif [ "$seq" = "O" ]; then
+          IFS= read -rsn1 -t 1 ch || true
+        elif [ -z "$seq" ] && [ "$UI_CAN_BACK" = 1 ]; then
+          printf '\033[?2004l\r\033[K\033[1A\r\033[K'; stty echo 2>/dev/null || true; return 3
+        fi ;;
+      "") [ "$pasting" = 1 ] && continue; break ;;
+      $'\t') [ "$pasting" = 1 ] || _ui_complete ;;
+      $'\177'|$'\b') v="${v%?}" ;;
+      $'\025') v="" ;;
+      $'\r'|$'\n') : ;;
+      *) v="$v$ch" ;;
+    esac
+  done
+  printf '\033[?2004l\n'; stty echo 2>/dev/null || true
+  _ui_count "  $label (Tab completes)"; UI_ROWS=$((UI_ROWS + 1))
   v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
   case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#??}" ;; esac
-  v="${v%/}"
+  [ "$v" = / ] || v="${v%/}"
   eval "$__var=\$v"
+}
+
+# _ui_complete: Tab in ui_path (uses its v). One match is filled in (a folder gets a /), several
+# are filled in up to their common start and listed under the line.
+_ui_complete() {
+  local x="$v" m p i home=0 line=""
+  local -a ms=()
+  case "$x" in "~") x="$HOME/"; home=1 ;; "~/"*) x="$HOME/${x#??}"; home=1 ;; esac
+  while IFS= read -r m; do ms+=("$m"); done < <(compgen -f -- "$x" 2>/dev/null | LC_ALL=C sort | head -n 200)
+  [ "${#ms[@]}" -gt 0 ] || { printf '\a'; return 0; }
+  if [ "${#ms[@]}" = 1 ]; then
+    p="${ms[0]}"; [ -d "$p" ] && p="$p/"
+  else
+    p="${ms[0]}"
+    for m in "${ms[@]}"; do
+      i=0; while [ "$i" -lt "${#p}" ] && [ "${p:$i:1}" = "${m:$i:1}" ]; do i=$((i + 1)); done
+      p="${p:0:$i}"
+    done
+    if [ "${#p}" -le "${#x}" ]; then              # nothing more to fill in: list them
+      printf '\r\033[K'
+      for m in "${ms[@]:0:24}"; do
+        m="${m%/}"; m="${m##*/}"; [ -d "${ms[0]%/*}/$m" ] && m="$m/"
+        if [ $(( ${#line} + ${#m} + 2 )) -gt "$w" ]; then printf '    %s%s%s\n' "$C_DIM" "$line" "$C_0"; line=""; fi
+        line="$line$m  "
+      done
+      [ -z "$line" ] || printf '    %s%s%s\n' "$C_DIM" "$line" "$C_0"
+      [ "${#ms[@]}" -le 24 ] || printf '    %s… and %d more%s\n' "$C_DIM" $(( ${#ms[@]} - 24 )) "$C_0"
+      return 0
+    fi
+  fi
+  [ "$home" = 1 ] && case "$p" in "$HOME"/*) p="~/${p#"$HOME"/}" ;; esac
+  v="$p"
 }
 
 # ui_secret VAR "Label" [prefix]: masked input. Takes a paste (bracketed paste, newlines inside the
