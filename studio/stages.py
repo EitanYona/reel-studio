@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from psycopg.types.json import Jsonb
 
+from studio import bible as bibles
 from studio import slots
 from studio.contracts import Defer, ProviderError, PublishRequest, StageContext
 from studio.pipeline import artifact_kind
@@ -119,7 +120,30 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     if outline:
         values.update(series_values(json.loads(outline[1]["outline.json"].read_text()),
                                     int(ctx.story.get("episode") or 1), ctx.story["topic"]))
+    values["bible"] = bibles.prompt_text(season_bible(ctx), int(ctx.story.get("episode") or 1))
     return values
+
+
+def story_season(story: dict[str, Any]) -> int | None:
+    """The season a story belongs to (meta.season, or the season in its copied outline)."""
+    meta = story.get("meta") or {}
+    season = meta.get("season") or (meta.get("outline") or {}).get("season")
+    return int(season) if season else None
+
+
+def season_bible(ctx: StageContext) -> dict[str, Any] | None:
+    """The approved bible of the story's season, for a channel made from season bibles; else None.
+    A story without a season (a preview or run-once) uses the newest approved season."""
+    if not bibles.uses_bible(ctx.channel):
+        return None
+    season = story_season(ctx.story)
+    if season is None:
+        return bibles.latest_approved(ctx.channel)
+    b = bibles.load(ctx.channel, season)
+    if not bibles.approved(b):
+        raise ProviderError(f"season {season} of channel {ctx.channel.get('slug')} has no approved bible"
+                            f" (./studio.sh season approve {ctx.channel.get('slug')})", retryable=False)
+    return b
 
 
 def series_values(outline: dict[str, Any], episode: int, premise: str) -> dict[str, Any]:
@@ -149,9 +173,11 @@ def outline(ctx: StageContext) -> None:
     meta_outline = (ctx.story.get("meta") or {}).get("outline")
     if meta_outline:
         data = meta_outline
+    elif bibles.uses_bible(ctx.channel):
+        data = _outline_from_bible(ctx)
     else:
         episodes = int((ctx.channel.get("series") or {}).get("episodes", 3))
-        data = _llm_call(ctx, {"topic": ctx.story["topic"], "episodes": episodes,
+        data = _llm_call(ctx, {"topic": ctx.story["topic"], "episodes": episodes, "bible": "none",
                                "max_seconds": ctx.channel["video"].get("max_seconds", 60)}, OUTLINE_SCHEMA)
         if len(data.get("episodes", [])) < 1:
             raise ProviderError("outline has no episodes")
@@ -160,6 +186,28 @@ def outline(ctx: StageContext) -> None:
             ctx.spawn_episodes(data)
     ctx.save_artifact(kind, {"outline.json": _write_json(ctx, "outline.json", data)},
                       {"series_title": data.get("series_title"), "episodes": len(data.get("episodes", []))})
+
+
+def _outline_from_bible(ctx: StageContext) -> dict[str, Any]:
+    """A season story's outline is its approved bible (no LLM call); every episode story spawned
+    from it carries the season in its meta."""
+    b = season_bible(ctx)
+    if b is None:
+        raise ProviderError(f"channel {ctx.channel.get('slug')} has no approved season bible: write one with"
+                            f" ./studio.sh season draft {ctx.channel.get('slug')} and approve it", retryable=False)
+    season = int(b["season"])
+    data = {**bibles.outline(b), "season": season, "premise": b.get("premise") or ctx.story["topic"]}
+    if not data["episodes"]:
+        raise ProviderError(f"the bible of season {season} has no episodes", retryable=False)
+    if ctx.conn is not None:
+        ctx.conn.execute("update stories set meta = meta || jsonb_build_object('season', %s::int) where id = %s",
+                         (season, ctx.story["id"]))
+    if ctx.spawn_episodes:
+        made = ctx.spawn_episodes(data) or []
+        if made and ctx.conn is not None:
+            ctx.conn.execute("update stories set meta = meta || jsonb_build_object('season', %s::int)"
+                             " where id = any(%s)", (season, list(made)))
+    return data
 
 
 def script(ctx: StageContext) -> None:
@@ -377,6 +425,11 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
                        "palette": video.get("palette"), "accent": video.get("accent")},
              "files": {"script": "script.json", "voice": "voice.mp3", "words": "words.json",
                        "out": ["out/final.mp4", "out/cover.jpg"]}}
+    season = season_bible(ctx)
+    if season:          # the same cast and places, looking the same, in every episode of the season
+        brief["season"] = {"number": season.get("season"), "title": season.get("title"),
+                           "episode": int(ctx.story.get("episode") or 1),
+                           "cast": season.get("cast") or [], "places": season.get("places") or []}
     (work / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=1))
     model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
     timeout = float(st.get("timeout_minutes", 60)) * 60

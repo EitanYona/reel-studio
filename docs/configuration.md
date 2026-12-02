@@ -153,7 +153,8 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `publish.platforms[].account` | | Optional: Postiz channel name or id, when you have several for one platform. |
 | `publish.platforms[].settings` | | Optional: per-platform post settings, over the defaults in [providers/postiz.md](providers/postiz.md). |
 | `review.max_rounds` | `2` (same when absent) | How many times a failed review sends the script back for a rewrite before the story is parked. |
-| `series.episodes` | none in demo; `4` in the `serial` template (`3` when absent) | Serial channels only: how many episodes the `outline` stage plans for each premise. See [Serial channels](#serial-channels). |
+| `series.episodes` | none in demo; `10` from `channel create --format series` (`3` when absent) | Serial channels only, 2 to 60: with `series.bible: true` the episodes per season, else how many episodes the `outline` stage plans for each premise. See [Serial channels](#serial-channels). |
+| `series.bible` | `true` from `channel create --format series` (`false` when absent) | Serial channels only: make the channel season by season from approved season bibles. See [Seasons and bibles](#seasons-and-bibles). |
 | `pipeline` | see below | Ordered list of stages. |
 
 Quote slot times (`"10:30"`). YAML reads an unquoted `10:30` as the number 630; reel-studio converts it back, but quoting is clearer.
@@ -329,6 +330,21 @@ pipeline:
 `studio channel create <slug> --niche "..." --audience "..." --format series --episodes 4` writes such a channel (prompts from `templates/niche/prompts/series/`, `--per-day` episodes a day); `topics generate` then asks for series premises.
 
 Each topic is a series premise. The `outline` stage of the first story asks for `{series_title, logline, episodes: [{title, summary}]}`, then queues one story per later episode (they skip the LLM call and reuse the plan). Episode *n* is posted only after episode *n-1* has its slot; if an earlier episode failed or was parked, later ones fail with a note saying so.
+
+### Seasons and bibles
+
+A channel made with `channel create --format series` has `series.bible: true`: it is made season by season, and `series.episodes` (2 to 60, default 10) is the episodes per season. Each season has a bible in `channels/<slug>/seasons/<NN>/`: `bible.json` (the source) and `bible.md` (the same for people to read). A bible holds the premise, a small cast (each with a name, a look that is drawn the same way every time, and a want), the places, the season's rules, and arcs of about five episodes with every episode's beats and cliffhanger. Claude writes it from `prompts/series/bible.md`, the research brief and the topic bank; a person reads it and approves it before any episode of that season is made.
+
+```sh
+./studio.sh season draft <slug> [--premise "..."] [--episodes N]   # write the next season
+./studio.sh season draft <slug> --continue                     # the story goes on, same cast
+./studio.sh season draft <slug> --reference channels/<slug>/seasons/other-bible.md
+./studio.sh season revise <slug> --notes "..."                 # rewrite it while it is not approved
+./studio.sh season approve <slug>                              # then its episodes are made, in order
+./studio.sh season show <slug> [N]  /  ./studio.sh season list <slug>
+```
+
+Without `--premise` Claude picks the strongest premise from the research and the topic bank. A `--reference` file (`.md`, `.json` or `.txt`) must be inside the repo; copy an outside file into `channels/<slug>/seasons/` first. Seasons are approved in order, and an approved bible is never rewritten: draft the next season instead.
 
 ### Templates
 

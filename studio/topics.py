@@ -362,8 +362,18 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
               "audience": channel.get("audience") or "", "idea": channel.get("idea") or "not given",
               "format": view.get("format") or ""}
     outline = None
+    values["bible"] = "none"
     o = find("outline")
-    if o is not None:
+    from studio import bible as bibles
+    season = None
+    if bibles.uses_bible(channel):                 # a season bible: episode one of its newest season
+        nums = bibles.seasons(channel)
+        season = bibles.load(channel, nums[-1]) if nums else None
+    if season is not None:
+        outline = bibles.outline(season)
+        values.update(stages.series_values(outline, 1, season.get("premise") or clean(topic)))
+        values["bible"] = bibles.prompt_text(season, 1)
+    elif o is not None:
         episodes = int((channel.get("series") or {}).get("episodes", 3))
         outline = call(o, {**values, "episodes": episodes}, stages.OUTLINE_SCHEMA)
         values.update(stages.series_values(outline, 1, clean(topic)))

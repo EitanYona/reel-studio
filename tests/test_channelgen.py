@@ -85,7 +85,7 @@ SERIES = {"series": {"episodes": 6, "per_day": 2, "platforms": ["youtube", "tikt
 def test_create_series_channel(tmp_path):
     dest = create(tmp_path, formats=SERIES, look="ocean", timezone="Europe/London", language="de")
     ch = config.load_channel(dest / "channel.yaml")           # the config validator accepts it
-    assert ch["formats"] == {} and ch["series"] == {"episodes": 6} and ch["stories_in_flight"] == 1
+    assert ch["formats"] == {} and ch["series"] == {"episodes": 6, "bible": True} and ch["stories_in_flight"] == 1
     assert ch["niche"] == "surprising space facts" and ch["look"] == "ocean" and ch["language"] == "de"
     assert ch["video"]["width"] == 1080 and ch["video"]["height"] == 1920 and ch["video"]["max_seconds"] == 55
     assert ch["video"]["palette"]                             # filled from the look
@@ -102,7 +102,7 @@ def test_create_series_channel(tmp_path):
 def test_series_defaults_and_idempotence(tmp_path):
     dest = create(tmp_path, formats={"series": {}})
     ch = config.load_channel(dest / "channel.yaml")
-    assert ch["series"] == {"episodes": 4} and ch["max_per_day"] == 1 and ch["publish"]["slots"] == ["12:00"]
+    assert ch["series"] == {"episodes": 10, "bible": True} and ch["max_per_day"] == 1 and ch["publish"]["slots"] == ["12:00"]
     assert [p["platform"] for p in ch["publish"]["platforms"]] == ["youtube", "tiktok", "instagram"]
     before = (dest / "channel.yaml").stat().st_mtime_ns
     assert create(tmp_path, formats={"series": {}}) == dest
@@ -110,15 +110,32 @@ def test_series_defaults_and_idempotence(tmp_path):
     with pytest.raises(ValueError, match="--update"):
         create(tmp_path, formats={"series": {"episodes": 5}})
     create(tmp_path, formats={"series": {"episodes": 5}}, update=True)
-    assert config.load_channel(dest / "channel.yaml")["series"] == {"episodes": 5}
+    assert config.load_channel(dest / "channel.yaml")["series"] == {"episodes": 5, "bible": True}
     create(tmp_path, formats={"shorts": {"per_day": 1}}, update=True)     # and back to a formats channel
     ch = config.load_channel(dest / "channel.yaml")
     assert list(ch["formats"]) == ["shorts"] and "series" not in ch
 
 
+def test_update_keeps_an_older_series_without_bibles(tmp_path):
+    """An existing series channel.yaml with no series.bible must not gain bible: true on --update
+    (its episodes would stop until someone approves a bible); the value it has is kept."""
+    dest = create(tmp_path, formats={"series": {"episodes": 6}})
+    file = dest / "channel.yaml"
+    file.write_text(file.read_text().replace("  bible: true\n", ""))      # as made before bibles
+    assert "bible" not in config.load_channel(file)["series"]
+    create(tmp_path, formats={"series": {"episodes": 8}}, update=True)
+    assert config.load_channel(file)["series"] == {"episodes": 8}
+    file.write_text(file.read_text().replace("episodes: 8\n", "episodes: 8\n  bible: false\n"))
+    create(tmp_path, formats={"series": {"episodes": 9}}, update=True)
+    assert config.load_channel(file)["series"] == {"episodes": 9, "bible": False}
+    create(tmp_path, formats={"shorts": {"per_day": 1}}, update=True)    # a formats channel turned
+    create(tmp_path, formats={"series": {}}, update=True)                # into a series is new: bibles
+    assert config.load_channel(file)["series"] == {"episodes": 10, "bible": True}
+
+
 @pytest.mark.parametrize("formats, message", [
-    ({"series": {"episodes": 1}}, "2 to 12"),
-    ({"series": {"episodes": 13}}, "2 to 12"),
+    ({"series": {"episodes": 1}}, "2 to 60"),
+    ({"series": {"episodes": 61}}, "2 to 60"),
     ({"series": {"per_week": 2}}, "unknown key"),
     ({"series": {}, "shorts": {}}, "cannot be combined"),
 ])
