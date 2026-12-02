@@ -125,7 +125,7 @@ function card(v) {
     run ? h("span", { class: "belt", "aria-hidden": "true" }) : null);
 }
 function nextCell(d, c) {
-  if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("code", {}, `channel on ${c.slug}`));
+  if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Turn it on with"), h("code", {}, `./studio.sh channel on ${c.slug}`));
   if (c.season) {
     const nx = c.season.episodes.find((e) => e.state === "todo");
     return h("div", { class: "nx" }, h("b", {}, nx ? `Ep ${nx.n}` : "Season done"), h("span", {}, nx ? nx.title : `Season ${c.season.n} is all made`),
@@ -140,7 +140,7 @@ function nextCell(d, c) {
 function floor(d) {
   const st = stationList(d), all = placed(d);
   const lines = state.ch ? d.channels.filter((c) => c.slug === state.ch) : d.channels;
-  const grid = h("div", { class: "grid", style: `grid-template-columns:160px repeat(${st.length}, minmax(108px, 1fr))` });
+  const grid = h("div", { class: "grid", style: `grid-template-columns:144px repeat(${st.length}, minmax(86px, 1fr))` });
   // station headers
   grid.append(h("div", { class: "corner" }, h("span", {}, "Line"), h("span", { class: "dim" }, "station →")));
   st.forEach((s, i) => {
@@ -174,10 +174,16 @@ function floor(d) {
   const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
     issues: all.filter((v) => v.issue).length + d.attention.filter((a) => !a.id).length };
   const c = state.ch ? d.channels.find((x) => x.slug === state.ch) : null;
+  const says = roccoSays(d, lines, all, totals);
   $("floor").replaceChildren(
     h("div", { class: "fhead" },
-      h("div", {}, h("h1", {}, c ? c.name : "Factory floor"),
-        h("p", {}, c ? "One production line. Click the line again to see every channel." : `${d.channels.length} production lines. Each video sits at the station it is at now.`)),
+      h("div", { class: "hello" },
+        h("img", { class: `pose ${says.pose}`, src: `/static/rocco-${says.pose}.png`, alt: "" }),
+        h("div", { class: "say" },
+          h("span", { class: "who" }, "Rocco"),
+          h("h1", {}, c ? c.name : "Factory floor"),
+          h("p", {}, says.text),
+          c ? h("button", { class: "chip", onclick: () => go("#/") }, "Show every channel") : null)),
       h("div", { class: "kpis" },
         kpi("On the line", totals.work, `${totals.run} working now`, "var(--prod)"),
         kpi("Ready to go out", all.filter((v) => v.at === "ready").length, "waiting for a slot", "var(--ready)"),
@@ -185,6 +191,29 @@ function floor(d) {
         kpi("Needs you", totals.issues, totals.issues ? "see the red cards" : "all clear", "var(--bad)"))),
     ...[issuesBox(d)].filter(Boolean),
     h("div", { class: "gridwrap" }, grid));
+}
+// what Rocco says above the floor: one or two plain sentences, and a pose that matches
+function roccoSays(d, lines, all, totals) {
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const mine = all.filter((v) => lines.some((c) => c.slug === v.channel));
+  const run = mine.filter(running);
+  const off = lines.filter((c) => !c.enabled).map((c) => c.name);
+  const ready = mine.filter((v) => v.at === "ready").length, sched = mine.filter((v) => v.at === "sched").length;
+  const parts = [];
+  let pose = "wave";
+  if (totals.issues) { parts.push(`${plural(totals.issues, "thing needs", "things need")} you: see the red cards.`); pose = "read"; }
+  if (run.length) {
+    const names = [...new Set(run.map((v) => `${(STAGE_WORDS[v.at] || v.at).toLowerCase()} for ${(d.channels.find((c) => c.slug === v.channel) || {}).name || v.channel}`))];
+    parts.push(`I'm working on the ${names.join(", the ")} now.`);
+    if (pose === "wave") pose = "think";
+  } else parts.push("Nothing is being made this minute.");
+  if (ready || sched) {
+    parts.push([ready ? `${plural(ready, "video is", "videos are")} ready and waiting for a slot` : null,
+      sched ? `${plural(sched, "is", "are")} scheduled` : null].filter(Boolean).join(", and ") + ".");
+    if (pose === "wave") pose = "cheer";
+  }
+  if (off.length) parts.push(`${off.join(" and ")} ${off.length === 1 ? "is" : "are"} off.`);
+  return { text: parts.join(" "), pose };
 }
 // what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
 function lineState(d, c, mine) {

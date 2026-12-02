@@ -36,7 +36,7 @@ log = logging.getLogger("studio.dashboard")
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
                 "app.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
-                "rocco-head.png": "image/png"}
+                **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read")}}
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; "
        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
