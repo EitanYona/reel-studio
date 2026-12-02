@@ -23,7 +23,7 @@ IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show topics:add topics:list publish:connect"
-STACK_WRITE="topics:generate export"
+STACK_WRITE="topics:generate topics:research topics:propose topics:sample export"
 HOST="up down detect"
 
 JSON=0

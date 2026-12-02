@@ -112,6 +112,7 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     values = {"topic": ctx.story["topic"], "max_seconds": ctx.channel["video"].get("max_seconds", 60),
               "notes": "", "script_json": "", "min_lines": lo, "max_lines": hi,
               "niche": ctx.channel.get("niche") or "", "audience": ctx.channel.get("audience") or "",
+              "idea": ctx.channel.get("idea") or "not given",
               "format": ctx.channel.get("format") or ""}
     outline = ctx.load_artifact("outline") if any(
         e.get("handler", e["stage"]) == "outline" for e in ctx.channel["pipeline"]) else None

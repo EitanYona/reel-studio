@@ -46,6 +46,9 @@ never appear in any output.
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
 | [`topics list`](#topics-list) | Print a channel's topics | plain |
 | [`topics add`](#topics-add) | Append topics (case-insensitive dedupe) | plain |
+| [`topics research`](#topics-research) | Research the channel's niche on the web and write research.md | stack-write |
+| [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
+| [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
 | [`preview`](#preview) | Make one video now without posting it | stack |
 | [`export`](#export) | Copy a story's final.mp4 (and cover) out of storage | stack-write |
 | [`status`](#status) | Stories, jobs, failures, next posts, costs, produced counts vs limits | stack |
@@ -236,6 +239,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `slug` | yes |  |  | folder name: lowercase letters, digits and '-' |
 | `--niche` | yes |  |  | what the channel is about, e.g. "surprising space facts" |
 | `--audience` | yes |  |  | who it is for, e.g. "curious teens and adults" |
+| `--idea` |  |  |  | in the creator's words: what the channel should be, what a viewer gets, videos they like (writers and topic ideas follow it) |
 | `--name` |  |  |  | display name (default: from the slug) |
 | `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
 | `--episodes` |  |  |  | series only: episodes planned per premise, 2 to 12 (default 4) |
@@ -397,6 +401,53 @@ Each argument is one topic.
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `TOPIC` | yes |  |  | topic text |
+
+### topics research
+
+Research the channel's niche on the web and write research.md.
+
+What works in the niche, what people search and watch, timely angles, what is overdone. Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); without web access it writes the brief from Claude's own knowledge. Topic ideas and `topics generate` read it.
+
+```sh
+./studio.sh topics research <channel>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+
+### topics propose
+
+Suggest a few topics, each with a reason, from the research.
+
+Researches first when the channel has no research.md. Prints the ideas; --add appends them.
+
+```sh
+./studio.sh topics propose <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--count` |  | `3` |  | how many ideas (1-20) |
+| `--avoid` |  |  |  | an idea already shown (repeatable) |
+| `--fresh` |  |  |  | research again first |
+| `--add` |  |  |  | append the ideas to the topic bank |
+
+### topics sample
+
+Write a sample script for a topic, as the channel's writer would.
+
+Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.
+
+```sh
+./studio.sh topics sample <channel> <topic>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `topic` | yes |  |  | topic text |
 
 ### preview
 

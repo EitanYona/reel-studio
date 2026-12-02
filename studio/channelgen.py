@@ -143,7 +143,7 @@ def skill_render(skill_source: str | None) -> dict[str, Any]:
 
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
-                voice: str | None = None, skill_source: str | None = None) -> str:
+                voice: str | None = None, skill_source: str | None = None, idea: str | None = None) -> str:
     """The channel.yaml text for these answers (deterministic, so re-runs can be compared).
     skill_source: the channel's videos are made by the Claude Code skill in channels/<slug>/skill/
     (look: {colors, skill, source}; the colours stay for captions and covers)."""
@@ -167,6 +167,7 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "enabled": False,
         "niche": niche.strip(),
         "audience": audience.strip(),
+        **({"idea": " ".join(idea.split())} if idea and idea.strip() else {}),
         "look": ({"colors": look, "skill": SKILL_DIR, "source": skill_source} if skill_source else look),
         "topics_file": "topics.txt",
         "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
@@ -197,7 +198,7 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
                    language: str = "en", timezone: str = "UTC", voice: str | None = None,
                    dest_root: str | Path | None = None, update: bool = False,
                    skill_source: str | None = None, skill_from: str | Path | None = None,
-                   no_skill: bool = False) -> Path:
+                   no_skill: bool = False, idea: str | None = None) -> Path:
     """Write channels/<slug>/ (channel.yaml, prompts, empty topics.txt). Returns the folder.
 
     Same answers as the existing channel.yaml: no-op. Different answers: ValueError unless
@@ -218,7 +219,8 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         if isinstance(prev, dict) and prev.get("skill") and prev.get("source"):
             skill_source = str(prev["source"])           # keep the skill the channel has
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
-                       language=language, timezone=timezone, voice=voice, skill_source=skill_source)
+                       language=language, timezone=timezone, voice=voice, skill_source=skill_source,
+                       idea=idea)
     src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
     if not src.is_dir():
         raise ValueError(f"template prompts not found: {src}")

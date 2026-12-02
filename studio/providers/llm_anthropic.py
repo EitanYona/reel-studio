@@ -10,6 +10,10 @@ import anthropic
 
 from studio.contracts import LLMResult, ProviderError
 
+WEB_TOOLS = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+             {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 4}]
+MAX_CONTINUES = 3      # pause_turn rounds a research call may take
+
 
 def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of a JSON schema ready for output_config.format.
@@ -52,17 +56,39 @@ class AnthropicLLM:
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
                       model: str, effort: str, workdir: Any = None) -> LLMResult:
+        return self._call(system, prompt, schema, model, effort)
+
+    def research_json(self, *, system: str, prompt: str, schema: dict[str, Any], model: str,
+                      effort: str, timeout: float | None = None, workdir: Any = None) -> LLMResult:
+        """Like complete_json, with Anthropic's server-side web search and web fetch tools."""
+        return self._call(system, prompt, schema, model, effort, tools=WEB_TOOLS, timeout=timeout)
+
+    def _call(self, system: str, prompt: str, schema: dict[str, Any], model: str, effort: str,
+              tools: list[dict[str, Any]] | None = None, timeout: float | None = None) -> LLMResult:
+        messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        extra: dict[str, Any] = {"tools": tools} if tools else {}
+        if timeout:
+            extra["timeout"] = timeout
+        inp_total = out_total = 0
         try:
-            msg = self.client.beta.messages.create(
-                model=model,
-                max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-                system=system,
-                messages=[{"role": "user", "content": prompt}],
-                output_config={"effort": effort,
-                               "format": {"type": "json_schema", "schema": strict_schema(schema)}},
-            )
+            for _ in range(MAX_CONTINUES + 1):
+                msg = self.client.beta.messages.create(
+                    model=model,
+                    max_tokens=16000,
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
+                    system=system,
+                    messages=messages,
+                    output_config={"effort": effort,
+                                   "format": {"type": "json_schema", "schema": strict_schema(schema)}},
+                    **extra,
+                )
+                inp_total += msg.usage.input_tokens
+                out_total += msg.usage.output_tokens
+                if msg.stop_reason != "pause_turn":   # a long server-tool turn: send it back to go on
+                    break
+                done = messages[1]["content"] if len(messages) > 1 else []   # keep every earlier round
+                messages = [messages[0], {"role": "assistant", "content": [*done, *msg.content]}]
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError,
                 anthropic.BadRequestError, anthropic.NotFoundError) as e:
             raise ProviderError(f"anthropic: {e}", retryable=False) from e
@@ -80,7 +106,8 @@ class AnthropicLLM:
         if msg.stop_reason == "max_tokens":
             raise ProviderError("output hit max_tokens before the JSON was complete")
 
-        text = next((b.text for b in msg.content if getattr(b, "type", None) == "text"), None)
+        # with tools the answer comes after the search results: the last text block is the JSON
+        text = next((b.text for b in reversed(msg.content) if getattr(b, "type", None) == "text"), None)
         if text is None:
             raise ProviderError("no text block in the response")
         try:
@@ -90,6 +117,6 @@ class AnthropicLLM:
 
         used_model = getattr(msg, "model", None) or model
         price = self.prices.get(used_model) or self.prices.get(model) or {}
-        inp, out = msg.usage.input_tokens, msg.usage.output_tokens
+        inp, out = inp_total, out_total
         usd = (inp * price.get("input", 0) + out * price.get("output", 0)) / 1_000_000
         return LLMResult(data=data, model=used_model, input_tokens=inp, output_tokens=out, usd=usd)
