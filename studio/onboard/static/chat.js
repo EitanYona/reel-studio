@@ -10,9 +10,14 @@ const thread = $("thread");
 const scroller = document.querySelector(".scroll");
 const S = { ans: {}, token: "", dashboard: "http://localhost:4020", lastWho: "", lastCC: null,
   upJob: null, initDone: false, slug: "", shown: [], set: [], idea: "", bible: null, postiz: "none",
-  busy: false, looks: [], voices: [] };
-const STEPS = ["hello", "connect", "about", "audience", "format", "length", "pace", "look", "voice",
-  "ideas", "bible", "sample", "done"];
+  busy: false, looks: [], voices: [], samples: null, audio: null, upStale: false };
+const STEPS = ["hello", "connect", "about", "audience", "language", "format", "telling", "length", "pace", "post",
+  "look", "voice", "ideas", "bible", "sample", "done"];
+const LANGS = { english: "en", hebrew: "he", spanish: "es", french: "fr", german: "de", portuguese: "pt", italian: "it",
+  arabic: "ar", russian: "ru", japanese: "ja", chinese: "zh", hindi: "hi", dutch: "nl", turkish: "tr", polish: "pl",
+  korean: "ko", greek: "el", swedish: "sv", ukrainian: "uk", indonesian: "id", "עברית": "he", "español": "es" };
+const PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
+const STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 const RECOMMENDED_VOICES = ["af_heart", "am_michael", "bf_emma"];
 const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   twenty: 20, thirty: 30 };
@@ -288,40 +293,108 @@ async function audience() {
   progress("audience");
   await typing();
   say("Love it. Who is watching?");
-  const pick = (v) => { S.ans.audience = v; format(); };
+  const pick = (v) => { S.ans.audience = v; language(); };
   ask({ text: pick, placeholder: "Or describe them", chips: ["Kids 6 to 10 and their parents", "Curious teens", "Grown-ups who love science", "Everyone"]
     .map((l, i) => ({ label: l, rec: i === 0, pick: () => pick(l) })) });
+}
+// A language name or code typed by the person -> a code `channel create --language` accepts.
+function langCode(t) {
+  const s = String(t || "").toLowerCase().trim();
+  if (LANGS[s]) return LANGS[s];
+  if (/^[a-z]{2}(-[a-z]{2,4})?$/.test(s)) return s.length > 2 ? s.slice(0, 3) + s.slice(3).toUpperCase() : s;
+  return "";
+}
+const langName = (code) => Object.keys(LANGS).find((k) => LANGS[k] === code.slice(0, 2)) || code;
+async function language(again) {
+  progress("language");
+  await typing();
+  say(again ? "I don't know that language. Type its name in English (like French) or its code (like fr)."
+    : "Which language are the videos in?");
+  const pick = (code) => {
+    S.ans.language = code;
+    S.ans.langName = cap(langName(code));
+    if (code !== "en") say(`Good to know. The free voice that runs on this Mac (Kokoro) speaks English only, so for ${S.ans.langName} I'll set you up with ElevenLabs when we get to the voice. You'll need an ElevenLabs account and its API key.`);
+    format();
+  };
+  const other = () => { say("Which one? Type its name."); ask({ placeholder: "e.g. French", text: (t) => langCode(t) ? pick(langCode(t)) : language(true) }); };
+  ask({ placeholder: "Or type a language", text: (t) => langCode(t) ? pick(langCode(t)) : language(true), chips: [
+    { label: "English", rec: true, pick: () => pick("en") }, { label: "Hebrew", pick: () => pick("he") },
+    { label: "Spanish", pick: () => pick("es") }, { label: "Other", pick: other }] });
 }
 async function format(again) {
   progress("format");
   await typing();
-  if (!again) say("Two ways to go. Standalone Reels: each video is complete on its own, good for facts, tips and news. A series: short episodes that each end on a cliffhanger, so people come back for the next one; good for true stories.");
-  say(again ? "Sorry, I didn't catch that. A series, or standalone Reels?" : "A series, or standalone Reels?");
-  const pick = (v) => { S.ans.format = v; length(); };
-  ask({ chips: [{ label: "A series", rec: true, pick: () => pick("series") }, { label: "Standalone Reels", pick: () => pick("shorts") }],
-    text: (t) => /reel|short|standalone|single|one.?off|separate/i.test(t) ? pick("shorts")
+  if (!again) say("Two ways to go. Standalone videos: each one is complete on its own, good for facts, tips and news. A series: short episodes that each end on a cliffhanger, so people come back for the next one; good for true stories.");
+  say(again ? "Sorry, I didn't catch that. A series, or standalone videos?" : "A series, or standalone videos?");
+  const pick = (v) => { S.ans.format = v; telling(); };
+  ask({ chips: [{ label: "A series", rec: true, pick: () => pick("series") }, { label: "Standalone videos", pick: () => pick("shorts") }],
+    text: (t) => /reel|short|standalone|single|one.?off|separate|video/i.test(t) ? pick("shorts")
       : /series|serial|episode|story/i.test(t) ? pick("series") : format(true) });
+}
+async function telling(again) {
+  progress("telling");
+  await typing();
+  say(again ? "Sorry, I didn't catch that. A narrator, the characters, or both?"
+    : "How is it told? A narrator tells the story, or the characters talk to each other with their own voices, or both.");
+  const next = () => (S.ans.format === "series" ? length() : which());
+  const pick = (v) => { S.ans.telling = v; next(); };
+  ask({ chips: [{ label: "A narrator", rec: true, pick: () => pick("narrator") }, { label: "The characters talk", pick: () => pick("dialogue") },
+    { label: "Both", pick: () => pick("both") }],
+    text: (t) => /both|mix/i.test(t) ? pick("both") : /character|dialog|talk/i.test(t) ? pick("dialogue")
+      : /narrat|voice.?over/i.test(t) ? pick("narrator") : telling(true) });
+}
+async function which(again) {
+  progress("length");
+  await typing();
+  say(again ? "Reels only, Reels and long videos, or long videos only?"
+    : "Which videos? Reels are vertical and under a minute. Long videos are wide YouTube videos of about six to ten minutes. Making both costs more, because every long video takes Claude much more work.");
+  const pick = (v) => { S.ans.format = v; S.ans.episodes = null; if (v === "long") { S.ans.perDay = null; perWeek(); } else length(); };
+  ask({ chips: [{ label: "Reels only", rec: true, pick: () => pick("shorts") }, { label: "Reels and long videos", pick: () => pick("both") },
+    { label: "Long videos only", pick: () => pick("long") }],
+    text: (t) => /both|and/i.test(t) ? pick("both") : /long/i.test(t) ? pick("long") : /reel|short/i.test(t) ? pick("shorts") : which(true) });
 }
 async function length(again) {
   progress("length");
   await typing();
-  const reels = S.ans.format === "shorts";
+  const reels = S.ans.format !== "series";
   const ok = reels ? [1, 2, 3, 5] : [6, 10, 20, 30];
   const rec = reels ? 3 : 10;
-  const pick = (n) => { if (reels) { S.ans.perDay = n; S.ans.episodes = null; look(); } else { S.ans.episodes = n; pace(); } };
+  const pick = (n) => {
+    if (!reels) { S.ans.episodes = n; return pace(); }
+    S.ans.perDay = n; S.ans.episodes = null;
+    if (S.ans.format === "both") perWeek(); else postWhere();
+  };
   say(again ? `I can do ${listWords(ok.map(String))}. Which one?`
     : reels ? "How many Reels a day? Three is a good start."
     : "How long should season one be? Every season starts with a bible (the cast, the places, the rules and every episode's beats), and you approve it before anything is made.");
   ask({ placeholder: "Or type a number", text: (t) => ok.includes(parseNum(t)) ? pick(parseNum(t)) : length(true),
     chips: ok.map((n) => ({ label: reels ? `${n} a day` : `${n} episodes`, rec: n === rec, pick: () => pick(n) })) });
 }
+async function perWeek(again) {
+  progress("pace");
+  await typing();
+  say(again ? "I can do one, two or three a week. Which one?" : "How many long videos a week? Two is a good start.");
+  const pick = (n) => { S.ans.perWeek = n; if (S.ans.format === "long") { S.ans.platforms = null; look(); } else postWhere(); };
+  ask({ placeholder: "Or type a number", text: (t) => [1, 2, 3].includes(parseNum(t)) ? pick(parseNum(t)) : perWeek(true),
+    chips: [1, 2, 3].map((n) => ({ label: `${n} a week`, rec: n === 2, pick: () => pick(n) })) });
+}
 async function pace(again) {
   progress("pace");
   await typing();
   say(again ? "I can do one, two or three a day. Which one?" : "And how many episodes a day?");
-  const pick = (n) => { S.ans.perDay = n; look(); };
+  const pick = (n) => { S.ans.perDay = n; postWhere(); };
   ask({ placeholder: "Or type a number", text: (t) => [1, 2, 3].includes(parseNum(t)) ? pick(parseNum(t)) : pace(true),
     chips: [1, 2, 3].map((n) => ({ label: `${n} a day`, rec: n === 1, pick: () => pick(n) })) });
+}
+async function postWhere() {
+  progress("post");
+  await typing();
+  const what = S.ans.format === "series" ? "the episodes" : "the Reels";
+  say(`Where should ${what} go? You connect the accounts at the end${S.ans.format === "both" ? "; long videos always go to YouTube" : ""}.`);
+  const pick = (v, label) => { S.ans.platforms = v; S.ans.platformsLabel = label; look(); };
+  ask({ chips: [{ label: "All: YouTube, TikTok, Instagram, Facebook", rec: true, pick: () => pick(null, "YouTube, TikTok, Instagram, Facebook") },
+    { label: "YouTube only", pick: () => pick(["youtube"], "YouTube") },
+    { label: "TikTok and Instagram", pick: () => pick(["tiktok", "instagram"], "TikTok, Instagram") }] });
 }
 
 async function look() {
@@ -386,8 +459,34 @@ async function useSkill(src, name) {
   await voice();
 }
 
+// ---- the voice: Kokoro (free, English, on this Mac) or ElevenLabs (any language, a voice made from a description)
+function playButton(urlP, label) {
+  const b = el("button", { class: "play", type: "button", disabled: true, "aria-label": "Loading a sample of " + label, title: "Loading the sample" },
+    el("span", { class: "spin sm2", "aria-hidden": "true" }));
+  let url = "";
+  b.addEventListener("click", () => {
+    if (!url) return;
+    const a = S.audio || (S.audio = new Audio());
+    const mine = a.dataset.src === url && !a.paused;
+    a.pause();
+    document.querySelectorAll("button.play.on").forEach((x) => { x.classList.remove("on"); x.innerHTML = PLAY; });
+    if (mine) return;
+    a.src = url; a.dataset.src = url;
+    a.onended = () => { b.classList.remove("on"); b.innerHTML = PLAY; };
+    a.play().then(() => { b.classList.add("on"); b.innerHTML = STOP; }).catch(() => { b.title = "Couldn't play it"; });
+  });
+  Promise.resolve(urlP).then((u) => {
+    if (!u) throw new Error("no sample");
+    url = u; b.disabled = false; b.innerHTML = PLAY;
+    b.setAttribute("aria-label", "Play a sample of " + label); b.title = "Play a sample";
+  }).catch(() => { b.innerHTML = ""; b.append("–"); b.title = "No sample this time"; b.setAttribute("aria-label", "No sample of " + label); });
+  return b;
+}
+const voiceUrl = (file) => { const n = String(file || "").split("/").pop(); return /^[A-Za-z0-9_-]{1,80}\.mp3$/.test(n) ? "/voice/" + n : ""; };
+
 async function voice(again) {
   progress("voice");
+  if (S.ans.language && S.ans.language !== "en") return elevenKey();
   await typing();
   if (!S.voices.length) {
     pose("listen", "sway", "Rocco listening to his headset");
@@ -398,12 +497,18 @@ async function voice(again) {
   const voices = S.voices;
   const recs = RECOMMENDED_VOICES.map((id) => voices.find((v) => v.id === id)).filter(Boolean);
   const list = (recs.length ? recs : voices).slice(0, 6);
+  if (!S.samples) {     // one job makes a short sample of every listed voice; each play button waits for it
+    S.samples = startJob("voice_sample", { voices: list.map((v) => v.id) }).then(waitJob)
+      .then((r) => Object.fromEntries((r.samples || []).map((s) => [s.voice, voiceUrl(s.file)])))
+      .catch(() => ({}));
+  }
   const pick = (v) => { S.ans.voice = v.id; S.ans.voiceName = v.name || v.id; step(createChannel); };
   if (again) say("I don't have a voice by that name. Pick one of these.");
   else {
-    say("Who narrates? You'll hear the voice in your sample video.");
+    say("Who narrates? Press play to hear each one. These are free and run on this Mac, in English.");
     card(el("section", { class: "card", "aria-label": "Narrator voices" }, el("div", { class: "voices" },
       list.map((v, i) => el("div", { class: "vo" },
+        playButton(S.samples.then((m) => m[v.id]), v.name || v.id),
         el("div", { style: "flex:1 1 auto;min-width:0" },
           el("div", { class: "t1" }, v.name || v.id, " ", i === 0 ? el("span", { class: "rec" }, "Suggested") : null),
           el("div", { class: "t2" }, v.description || v.id)),
@@ -411,14 +516,66 @@ async function voice(again) {
   }
   ask({ placeholder: "Or type a voice's name",
     text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase().trim())); return v ? pick(v) : voice(true); },
-    chips: list.slice(0, 3).map((v, i) => ({ label: v.name || v.id, rec: i === 0, pick: () => pick(v) })) });
+    chips: [...list.slice(0, 3).map((v, i) => ({ label: v.name || v.id, rec: i === 0, pick: () => pick(v) })),
+      { label: "Use ElevenLabs instead", pick: () => elevenKey() }] });
+}
+async function elevenKey(again) {
+  await typing();
+  const foreign = S.ans.language && S.ans.language !== "en";
+  if (again) say("Paste it once more. You'll find it on elevenlabs.io, under Developers, API keys.");
+  else {
+    if (foreign) say(`Now the voice. Kokoro speaks English only, so the ${S.ans.langName} voice comes from ElevenLabs (a paid service). I'll make a voice from your description.`);
+    say("Paste your ElevenLabs API key below. You'll find it on elevenlabs.io, under Developers, API keys. It stays on this Mac.");
+  }
+  const chips = foreign ? [{ label: "Make the videos in English instead", pick: () => { S.ans.language = "en"; S.ans.langName = "English"; step(voice); } }]
+    : [{ label: "Back to the free voices", pick: () => step(voice) }];
+  ask({ chips, placeholder: "Your ElevenLabs API key", password: true, text: async (key) => {
+    if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) { say("That doesn't look like an ElevenLabs API key.", "err"); return elevenKey(true); }
+    try { await work("Saving your ElevenLabs key", "save_eleven", { key, language: S.ans.language || "en" }); }
+    catch (e) { errorBubble(e); return elevenKey(true); }
+    S.upStale = true;          // .env changed: the studio has to start again to pick it up
+    card(el("section", { class: "card conn", "aria-label": "ElevenLabs connected" }, el("span", { class: "lock", html: SVG.lock }),
+      el("div", {}, el("div", { class: "t1" }, "ElevenLabs key saved on this Mac"), el("div", { class: "t2" }, "Stored safely. It is never shown again."))));
+    describeVoice();
+  } });
+}
+async function describeVoice(again) {
+  await typing();
+  say(again ? "Tell me a bit more: who is speaking, how old, how they sound." : "Describe the voice you want: who is speaking and how they sound. ElevenLabs makes a few voices from it to try.");
+  const go = (t) => step(() => designVoice(t));
+  ask({ placeholder: "Describe the voice", text: (t) => t.length < 20 ? describeVoice(true) : go(t), chips: [
+    "A warm grandmother telling bedtime stories", "An excited young sports announcer", "A calm British documentary narrator"]
+    .map((l, i) => ({ label: l, rec: i === 0, pick: () => go(l) })) });
+}
+async function designVoice(describe) {
+  const r = await work("Making voices from your description", "voice_design", { describe }, { sub: "ElevenLabs is recording a few takes.", remove: true });
+  const previews = (r.previews || []).slice(0, 3);
+  if (!previews.length) throw { error: "ElevenLabs didn't send any voices back", hint: "try describing it another way" };
+  const use = (p, i) => step(() => saveVoice(p, i, describe));
+  say("Here they are. Press play, then pick the one you like.");
+  card(el("section", { class: "card", "aria-label": "Voices made for you" }, el("div", { class: "voices" },
+    previews.map((p, i) => el("div", { class: "vo" },
+      playButton(voiceUrl(p.file), `voice ${i + 1}`),
+      el("div", { style: "flex:1 1 auto;min-width:0" }, el("div", { class: "t1" }, `Voice ${i + 1}`),
+        el("div", { class: "t2" }, p.seconds ? `${Math.round(p.seconds)} second sample` : "a short sample")),
+      ansButton("sm", `Use voice ${i + 1}`, () => use(p, i), "Use this one"))))));
+  ask({ chips: [...previews.map((p, i) => ({ label: `Use voice ${i + 1}`, rec: i === 0, pick: () => use(p, i) })),
+    { label: "Describe again", pick: () => describeVoice() }] });
+}
+async function saveVoice(p, i, describe) {
+  const name = (describe.replace(/[^\w ,.'-]+/g, " ").trim().slice(0, 40) || `Voice ${i + 1}`).replace(/^-+/, "");
+  const r = await work("Saving the voice to your ElevenLabs library", "voice_save", { id: p.id, name, describe });
+  S.ans.voice = r.voice_id;
+  S.ans.voiceName = (r.name || name) + " (ElevenLabs)";
+  step(createChannel);
 }
 
 async function createChannel() {
   const a = S.ans;
   const r = await work(S.slug ? "Updating your channel" : "Creating your channel", "channel_create", { slug: S.slug || undefined,
-    niche: a.niche, audience: a.audience, format: a.format, per_day: a.perDay, episodes: a.episodes,
-    look: a.look, skill: a.skill, voice: a.voice });
+    niche: a.niche, idea: a.niche, audience: a.audience, language: a.language || "en", telling: a.telling || "narrator",
+    format: a.format, per_day: a.format === "long" ? undefined : a.perDay, per_week: ["both", "long"].includes(a.format) ? a.perWeek : undefined,
+    episodes: a.episodes, platforms: a.platforms || undefined, look: a.look, skill: a.skill, voice: a.voice });
   S.slug = r.channel || S.slug;
   step(research);
 }
@@ -544,8 +701,11 @@ async function done() {
   pose("cheer", "cheer", "Rocco jumping for joy");
   say("That's everything. Your studio is ready!");
   const a = S.ans;
-  const rows = [["About", a.niche], ["Watching", a.audience],
-    ["Format", a.format === "series" ? `Series, ${a.episodes} episodes, ${a.perDay} a day` : `Reels, ${a.perDay} a day`],
+  const fmt = { series: `Series, ${a.episodes} episodes, ${a.perDay} a day`, shorts: `Reels, ${a.perDay} a day`,
+    both: `Reels, ${a.perDay} a day, and ${a.perWeek} long videos a week`, long: `Long videos, ${a.perWeek} a week` }[a.format];
+  const told = { narrator: "A narrator", dialogue: "The characters", both: "A narrator and the characters" }[a.telling || "narrator"];
+  const rows = [["About", a.niche], ["Watching", a.audience], ["Language", a.langName || "English"],
+    ["Format", fmt], ["Told by", told],
     ["First up", (S.bible && S.bible.title) || S.idea], ["Look", a.look ? cap(a.look) : a.skillName], ["Voice", a.voiceName || "Default"]];
   S.postTitle = el("div", { class: "t1" }, "Post automatically (optional)");
   S.postSub = el("div", { class: "t2" }, "Connect Postiz to post for you. Skip it and nothing is posted; finished videos wait in the dashboard.");
@@ -555,8 +715,14 @@ async function done() {
     el("div", { class: "ct" }, el("h3", {}, "Your channel"), el("span", { class: "pill okp" }, "Ready")),
     el("div", { class: "sum" }, rows.map(([k, v]) => el("div", {}, el("div", { class: "sk2" }, k), el("div", { class: "sv" }, v || "")))),
     el("div", { class: "post" }, el("div", { style: "flex:1 1 260px;min-width:0" }, S.postTitle, S.postSub,
-      el("div", { class: "plats", style: "margin-top:6px" }, ["YouTube", "TikTok", "Instagram", "Facebook"].map((p) => el("span", { class: "plat" }, p)))))));
+      el("div", { class: "plats", style: "margin-top:6px" }, platformNames().map((p) => el("span", { class: "plat" }, p)))))));
   finalAsk();
+}
+function platformNames() {
+  const names = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook" };
+  if (S.ans.format === "long") return ["YouTube"];
+  const list = (S.ans.platforms || ["youtube", "tiktok", "instagram", "facebook"]).map((p) => names[p] || cap(p));
+  return S.ans.format === "both" && !list.includes("YouTube") ? ["YouTube", ...list] : list;
 }
 function finalAsk() {
   const chips = [{ label: "Start making videos", rec: true, pick: () => step(go) }];
@@ -585,13 +751,18 @@ function ownPostiz() {
           catch (e) { errorBubble(e); return ownPostiz(); }
           S.postiz = "own";
           S.postTitle.textContent = "Postiz connected";
-          S.postSub.textContent = "Finished videos go out on the schedule you picked.";
+          S.postSub.textContent = "Finished videos go out at your channel's default posting times. You can change them later.";
           finalAsk();
         } });
     } });
 }
 
 async function go() {
+  if (S.upStale) {     // the voice moved to ElevenLabs after the studio began starting: let that start end, then start it again
+    if (S.upJob) { try { await work("Finishing the first start", null, null, { job: S.upJob, remove: true }); } catch (_) { /* started again below */ } }
+    S.upJob = null;
+    S.upStale = false;
+  }
   if (!S.upJob) S.upJob = await startJob("up", {});
   try {
     await work("Starting the studio", null, null, { job: S.upJob, sub: "The first time downloads the voice. A few minutes." });

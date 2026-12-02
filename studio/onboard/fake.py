@@ -4,16 +4,23 @@ running the command, a job waits a moment, prints a few log lines and returns a 
 the same shape as the real `--json` output. The example channel is dinosaurs for kids."""
 from __future__ import annotations
 
+import hashlib
 import itertools
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from studio.onboard import actions
 
 SCALE = 1.0          # tests set this to 0 so jobs finish at once
+# Fake voice samples go under a temp folder, never the repo's previews/ (a real run must not find them).
+ROOT = Path(tempfile.gettempdir()) / "reel-studio-setup-fake"
+VOICE_DIR = "previews/voices"                    # where the voice samples go (served at /voice/<name>.mp3)
 
-SLOW = {"research": 3.0, "season_draft": 3.0, "season_revise": 3.0, "sample": 3.0, "up": 4.0}
+SLOW = {"research": 3.0, "season_draft": 3.0, "season_revise": 3.0, "sample": 3.0, "up": 4.0,
+        "voice_sample": 2.5, "voice_design": 3.0}
 
 LOGS = {
     "detect": ["looking for Docker", "checking memory and CPUs", "looking for Claude Code"],
@@ -29,6 +36,10 @@ LOGS = {
     "season_draft": ["writing the premise", "planning two arcs of five episodes", "checking the cliffhangers"],
     "season_revise": ["reading your notes", "rewriting the season", "checking the cliffhangers"],
     "sample": ["writing the script", "timing the lines", "checking the hook"],
+    "voice_sample": ["warming up Kokoro", "reading a short line in each voice"],
+    "save_eleven": ["saving the ElevenLabs key in .env", "switching the voice to ElevenLabs"],
+    "voice_design": ["sending your description to ElevenLabs", "making three voices"],
+    "voice_save": ["saving the voice in your ElevenLabs library"],
 }
 
 LOOKS = [
@@ -133,6 +144,33 @@ SCRIPT = {
     ],
 }
 
+def silent_mp3(seconds: float = 1.0) -> bytes:
+    """A valid, silent MP3: MPEG-1 Layer III frames, 128 kb/s, 44.1 kHz, mono, all-zero data."""
+    frame = b"\xff\xfb\x90\xc4" + bytes(413)        # 417 bytes = 144 * 128000 / 44100
+    return frame * max(1, int(seconds * 44100 / 1152))
+
+
+def write_voice(name: str) -> str:
+    """Write previews/voices/<name>.mp3 (a silent stand-in) and return its path from the repo root."""
+    rel = f"{VOICE_DIR}/{name}.mp3"
+    path = ROOT / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_bytes(silent_mp3())
+    return rel
+
+
+def _design(describe: str) -> Dict[str, Any]:
+    tag = hashlib.sha1(describe.encode()).hexdigest()[:10]
+    previews = []
+    for i, secs in enumerate((6.4, 7.1, 5.8)):
+        pid = f"fake{tag}{i}"
+        previews.append({"id": pid, "file": write_voice(f"design-{pid}"), "seconds": secs})
+    return {"ok": True, "text": "Once upon a time, in a little house at the edge of the woods, "
+                                "there lived a curious girl who loved to ask questions.",
+            "previews": previews}
+
+
 _ideas = itertools.cycle(range(len(IDEAS)))
 _ideas_lock = threading.Lock()
 
@@ -197,6 +235,16 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
                                                      "lines": [dict(x) for x in SCRIPT["lines"]]}}
     if name == "channel_on":
         return {"ok": True, "channel": s, "enabled": True}
+    if name == "voice_sample":
+        return {"ok": True, "provider": "kokoro",
+                "samples": [{"voice": v, "file": write_voice(f"kokoro-{v}")} for v in p.get("voices") or []]}
+    if name == "voice_design":
+        return _design(str(p.get("describe") or ""))
+    if name == "voice_save":
+        vid = "Fk" + hashlib.sha1(str(p.get("id")).encode()).hexdigest()[:18]
+        return {"ok": True, "voice_id": vid, "name": p.get("name") or "My voice"}
+    if name == "save_eleven":
+        return {"ok": True, "saved": ["ELEVENLABS_API_KEY", "TTS_PROVIDER"], "changed": ["TTS_PROVIDER"]}
     return {"ok": True}          # init, save_key, postiz_*
 
 

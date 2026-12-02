@@ -16,6 +16,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+ELEVEN_ID = re.compile(r"^[A-Za-z0-9]{16,40}$")          # an ElevenLabs voice id, e.g. 21m00Tcm4TlvDq8ikWAM
+PREVIEW_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")         # a designed-voice preview id
+LANGUAGE = re.compile(r"^[a-z]{2}(-[A-Za-z]{2,4})?$")    # what `channel create --language` accepts
+PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "threads", "pinterest")
+TELLINGS = {"narrator", "dialogue", "both"}
 TOKEN = re.compile(r"(sk-ant-oat\d\d-[A-Za-z0-9_-]+)")
 TOKEN_CONT = re.compile(r"^[\s│┃|]*([A-Za-z0-9_-]{8,})[\s│┃|]*$")
 ESC = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\r")
@@ -48,6 +53,13 @@ def choice(params: Dict[str, Any], key: str, allowed) -> Any:
     v = params.get(key)
     if v not in allowed:
         raise ValueError(f"{key} must be one of {sorted(allowed, key=str)}")
+    return v
+
+
+def describe(params: Dict[str, Any]) -> str:
+    v = text(params, "describe", 1000)
+    if len(v) < 20:
+        raise ValueError("describe the voice in a few more words (at least 20 characters)")
     return v
 
 
@@ -231,17 +243,59 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(func=lambda _note: {"ok": True, "skill": src})
     if name == "voices":
         return Spec(studio("voices", "list"))
+    if name == "voice_sample":
+        names = p.get("voices") or []
+        if not isinstance(names, list) or not 1 <= len(names) <= 8:
+            raise ValueError("bad voices list")
+        for v in names:
+            if not isinstance(v, str) or not NAME.match(v):
+                raise ValueError("bad voice")
+        return Spec(studio("voices", "sample", *names))
+    if name == "save_eleven":
+        key = str(p.get("key") or "").strip()
+        if not re.match(r"^[A-Za-z0-9_-]{20,200}$", key):
+            raise ValueError("that doesn't look like an ElevenLabs API key")
+        argv = ["auth", "elevenlabs", "--from-env", "STUDIO_SECRET"]
+        if p.get("language"):
+            lang = str(p["language"])
+            if not LANGUAGE.match(lang):
+                raise ValueError("bad language")
+            argv += ["--language", lang.split("-")[0]]
+        return Spec(studio(*argv), env={"STUDIO_SECRET": key})
+    if name == "voice_design":
+        return Spec(studio("voices", "design", "--describe", describe(p)))
+    if name == "voice_save":
+        vid = str(p.get("id") or "")
+        if not PREVIEW_ID.match(vid):
+            raise ValueError("bad voice preview id")
+        return Spec(studio("voices", "save", vid, "--name", text(p, "name", 60), "--describe", describe(p)))
     if name == "channel_create":
         niche = text(p, "niche")
         again = str(p.get("slug") or "")
         update = bool(SLUG.match(again)) and (root / "channels" / again).is_dir()
         s = again if update else make_slug(niche, root)
+        language = str(p.get("language") or "en")
+        if not LANGUAGE.match(language):
+            raise ValueError("bad language")
+        telling = p.get("telling") or "narrator"
+        if telling not in TELLINGS:
+            raise ValueError(f"telling must be one of {sorted(TELLINGS)}")
         argv = ["channel", "create", s, *(["--update"] if update else []), "--niche", niche, "--audience", text(p, "audience", 200),
-                "--telling", "narrator", "--timezone", host_timezone(), "--language", "en"]
-        fmt = choice(p, "format", {"series", "shorts"})
-        argv += ["--format", fmt, "--per-day", str(choice(p, "per_day", {1, 2, 3, 5}))]
+                "--telling", telling, "--timezone", host_timezone(), "--language", language]
+        fmt = choice(p, "format", {"series", "shorts", "both", "long"})
+        argv += ["--format", fmt]
+        if fmt != "long":
+            argv += ["--per-day", str(choice(p, "per_day", {1, 2, 3, 5}))]
+        if fmt in ("both", "long"):
+            argv += ["--per-week", str(choice(p, "per_week", {1, 2, 3}))]
         if fmt == "series":
             argv += ["--episodes", str(choice(p, "episodes", {6, 10, 20, 30}))]
+        if p.get("platforms"):
+            plats = p["platforms"]
+            if fmt == "long" or not isinstance(plats, list) or not 1 <= len(plats) <= len(PLATFORMS) \
+                    or any(x not in PLATFORMS for x in plats):
+                raise ValueError("bad platforms")
+            argv += ["--platforms", ",".join(dict.fromkeys(plats))]
         if p.get("skill"):
             argv += ["--look", "midnight", "--skill", skill_source(text(p, "skill", 400))]
         else:
@@ -251,7 +305,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             argv += ["--look", look]
         if p.get("voice"):
             v = str(p["voice"])
-            if not NAME.match(v):
+            if not (NAME.match(v) or ELEVEN_ID.match(v)):
                 raise ValueError("bad voice")
             argv += ["--voice", v]
         if p.get("idea"):

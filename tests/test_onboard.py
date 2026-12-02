@@ -36,6 +36,14 @@ def build(name, **params):
     ("season_draft", {"slug": "dinos", "premise": "A girl finds a sea dragon"}),
     ("sample", {"slug": "dinos", "topic": "Mary Anning"}),
     ("postiz_own", {"url": "https://postiz.example.com/api", "key": "abc123"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "both", "per_day": 3, "per_week": 2,
+                        "language": "he", "telling": "dialogue", "platforms": ["youtube"],
+                        "voice": "21m00Tcm4TlvDq8ikWAM", "idea": "real discoveries"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "long", "per_week": 1, "language": "pt-BR"}),
+    ("voice_sample", {"voices": ["af_heart", "am_michael"]}),
+    ("save_eleven", {"key": "sk_" + "a" * 48, "language": "he"}),
+    ("voice_design", {"describe": "A warm grandmother telling bedtime stories"}),
+    ("voice_save", {"id": "abc_DEF-123", "name": "Grandma", "describe": "A warm grandmother telling stories"}),
 ])
 def test_build_accepts_good_params(name, params):
     spec = actions.build(name, params, ROOT)
@@ -53,7 +61,29 @@ def test_build_accepts_good_params(name, params):
     ("research", {"slug": "-x"}),
     ("channel_create", {"niche": "--rm", "audience": "kids", "format": "shorts", "per_day": 1}),
     ("channel_create", {"niche": "x" * 301, "audience": "kids", "format": "shorts", "per_day": 1}),
-    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "long", "per_day": 1}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "long", "per_week": 7}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "both", "per_day": 3}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "language": "Hebrew"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "language": "en;rm"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "telling": "mime"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "platforms": ["myspace"]}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "platforms": "youtube"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "long", "per_week": 2, "platforms": ["tiktok"]}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "voice": "../x"}),
+    ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "idea": "--evil"}),
+    ("voice_sample", {"voices": []}),
+    ("voice_sample", {"voices": ["af_heart"] * 9}),
+    ("voice_sample", {"voices": ["../af_heart"]}),
+    ("voice_sample", {"voices": "af_heart"}),
+    ("save_eleven", {"key": "short"}),
+    ("save_eleven", {"key": "has space " + "a" * 30}),
+    ("save_eleven", {"key": "sk_" + "a" * 48, "language": "hebrew!"}),
+    ("voice_design", {"describe": ""}),
+    ("voice_design", {"describe": "--model x"}),
+    ("voice_design", {"describe": "x" * 1001}),
+    ("voice_design", {"describe": "too short"}),
+    ("voice_save", {"id": "../x", "name": "n", "describe": "d"}),
+    ("voice_save", {"id": "abc", "name": "", "describe": "d"}),
     ("channel_create", {"niche": "dinos", "audience": "kids", "format": "shorts", "per_day": 1, "look": "a b"}),
     ("init", {"llm": "openai"}),
     ("save_key", {"key": "sk-ant-oat01-" + "A" * 40}),
@@ -86,6 +116,32 @@ def test_postiz_own_passes_url_as_positional_not_in_script():
     assert spec.argv[:2] == ["bash", "-c"]
     assert url not in spec.argv[2] and spec.argv[-1] == url
     assert "k3y" not in " ".join(spec.argv) and spec.env == {"STUDIO_SECRET": "k3y"}
+
+
+def test_channel_create_new_flags():
+    spec = build("channel_create", niche="dinos", audience="kids", format="both", per_day=3, per_week=2,
+                 language="he", telling="both", platforms=["tiktok", "instagram"], idea="my idea")
+    a = spec.argv
+    assert a[a.index("--format") + 1] == "both" and a[a.index("--per-week") + 1] == "2"
+    assert a[a.index("--language") + 1] == "he" and a[a.index("--telling") + 1] == "both"
+    assert a[a.index("--platforms") + 1] == "tiktok,instagram" and a[a.index("--idea") + 1] == "my idea"
+    a = build("channel_create", niche="dinos", audience="kids", format="long", per_week=1).argv
+    assert "--per-day" not in a and a[a.index("--per-week") + 1] == "1" and "--platforms" not in a
+    a = build("channel_create", niche="dinos", audience="kids", format="shorts", per_day=1).argv
+    assert a[a.index("--telling") + 1] == "narrator" and a[a.index("--language") + 1] == "en"
+
+
+def test_eleven_actions_argv():
+    key = "sk_" + "b" * 48
+    spec = build("save_eleven", key=key, language="pt-BR")
+    assert spec.env == {"STUDIO_SECRET": key} and not any(key in x for x in spec.argv)
+    assert spec.argv[:4] == ["./studio.sh", "auth", "elevenlabs", "--from-env"]
+    assert spec.argv[spec.argv.index("--language") + 1] == "pt"
+    assert build("voice_sample", voices=["af_heart"]).argv == ["./studio.sh", "voices", "sample", "af_heart", "--json"]
+    assert build("voice_design", describe="a calm narrator with a low voice").argv == \
+        ["./studio.sh", "voices", "design", "--describe", "a calm narrator with a low voice", "--json"]
+    assert actions.build("voice_save", {"id": "p1", "name": "Calm", "describe": "a calm narrator with a low voice"}, ROOT).argv == \
+        ["./studio.sh", "voices", "save", "p1", "--name", "Calm", "--describe", "a calm narrator with a low voice", "--json"]
 
 
 def test_save_key_only_in_env():
@@ -164,6 +220,24 @@ def test_fake_results_shapes():
     assert len(a) == 3 and a != b
     spec = build("channel_create", niche="Dinosaurs for kids", audience="kids", format="shorts", per_day=1)
     assert fake.result("channel_create", {}, spec)["channel"] == actions.make_slug("Dinosaurs for kids", ROOT)
+
+
+def test_fake_voice_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(fake, "ROOT", tmp_path)
+    r = fake.result("voice_sample", {"voices": ["af_heart", "bm_george"]}, actions.Spec())
+    assert r["ok"] and r["provider"] == "kokoro"
+    assert [s["voice"] for s in r["samples"]] == ["af_heart", "bm_george"]
+    assert r["samples"][0]["file"] == "previews/voices/kokoro-af_heart.mp3"
+    data = (tmp_path / r["samples"][0]["file"]).read_bytes()
+    assert data[:2] == b"\xff\xfb" and len(data) % 417 == 0
+    d = fake.result("voice_design", {"describe": "a calm narrator with a low voice"}, actions.Spec())
+    assert d["ok"] and d["text"] and 2 <= len(d["previews"]) <= 3
+    for p in d["previews"]:
+        assert set(p) == {"id", "file", "seconds"} and (tmp_path / p["file"]).is_file()
+        assert actions.PREVIEW_ID.match(p["id"])
+    s = fake.result("voice_save", {"id": d["previews"][0]["id"], "name": "Calm"}, actions.Spec())
+    assert s["ok"] and s["name"] == "Calm" and actions.ELEVEN_ID.match(s["voice_id"])
+    build("channel_create", niche="dinos", audience="kids", format="shorts", per_day=1, voice=s["voice_id"])
 
 
 # ---- the HTTP server in fake mode ---------------------------------------------------------------
@@ -246,3 +320,23 @@ def test_http_fake_flow(live):
     assert code == 404
     code, _ = call(port, "GET", "/static/../server.py")
     assert code == 404
+
+
+def test_http_voice_route(live, tmp_path, monkeypatch):
+    app, port = live
+    monkeypatch.setattr(fake, "ROOT", tmp_path)
+    (tmp_path / "previews" / "voices").mkdir(parents=True)
+    (tmp_path / "previews" / "voices" / "kokoro-af_heart.mp3").write_bytes(fake.silent_mp3())
+    (tmp_path / "previews" / "secret.mp3").write_bytes(b"no")
+    (tmp_path / "previews" / "voices" / "notes.txt").write_bytes(b"no")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", "/voice/kokoro-af_heart.mp3")
+    r = conn.getresponse()
+    body = r.read()
+    conn.close()
+    assert r.status == 200 and r.getheader("Content-Type") == "audio/mpeg" and body[:2] == b"\xff\xfb"
+    assert "media-src 'self'" in r.getheader("Content-Security-Policy")
+    for bad in ("/voice/../secret.mp3", "/voice/%2e%2e%2fsecret.mp3", "/voice/..%2Fsecret.mp3", "/voice/notes.txt",
+                "/voice/missing.mp3", "/voice/a/b.mp3", "/voice/.mp3", "/voice/" + "a" * 81 + ".mp3"):
+        code, _ = call(port, "GET", bad)
+        assert code == 404, bad

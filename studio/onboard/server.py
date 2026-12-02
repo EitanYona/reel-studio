@@ -3,6 +3,7 @@
   GET  /                    the chat (static/index.html, chat.css, chat.js, Rocco's pictures)
   GET  /api/hello           {"token": ...} the per-run token every POST must carry (X-Setup-Token)
   POST /api/do              {"action": NAME, "params": {...}} -> {"job": ID}; NAME is one of ACTIONS
+  GET  /voice/<name>.mp3     a voice sample from previews/voices (only plain names, no folders)
   GET  /api/job/<id>        {"done", "ok", "result", "log"}: the command's --json object and the
                             last lines it printed on stderr
   POST /api/finish          stop this server (the stack's dashboard takes over at localhost:4020)
@@ -40,10 +41,12 @@ STATIC_FILES = {
     "chat.js": "text/javascript; charset=utf-8",
     **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read", "clap", "listen")},
 }
-CSP = ("default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline' "
+CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' "
        "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 JOB = re.compile(r"^/api/job/([0-9a-f]{12})$")
+VOICE = re.compile(r"^/voice/([A-Za-z0-9_-]{1,80}\.mp3)$")
+VOICE_DIR = "previews/voices"
 LOG_LINES = 40
 JOB_KEEP = 3600.0
 
@@ -204,6 +207,8 @@ def make_handler(app: App):
             if path == "/api/hello":
                 return self._json({"token": app.token, "fake": app.fake,
                                    "dashboard": "http://localhost:%s" % actions.dashboard_port(ROOT)})
+            if m := VOICE.match(path):
+                return self._voice(m.group(1))
             if m := JOB.match(path):
                 job = app.jobs.get(m.group(1))
                 return self._json(job.view()) if job else self._json({"error": "no such job"}, 404)
@@ -236,6 +241,14 @@ def make_handler(app: App):
             if name not in STATIC_FILES:
                 return self._json({"error": "not found"}, 404)
             self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
+
+        def _voice(self, name: str) -> None:
+            root = fake.ROOT if app.fake else ROOT
+            folder = (root / VOICE_DIR).resolve()
+            f = (folder / name).resolve()
+            if f.parent != folder or not f.is_file():
+                return self._json({"error": "not found"}, 404)
+            self._send(200, f.read_bytes(), "audio/mpeg")
 
     return Handler
 

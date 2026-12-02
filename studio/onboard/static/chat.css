@@ -162,3 +162,10 @@ tr:last-child td{border-bottom:0}
 button.ans[disabled]{opacity:.55;cursor:default;transform:none;box-shadow:none}
 .look.ans[disabled]:hover,.sk.ans[disabled]:hover,.idea:has(.ans[disabled]):hover{transform:none;box-shadow:none}
 .comp{animation:rise .3s ease both}
+/* voice samples: a round play button per voice, a small spinner until the sample is ready */
+.play{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;border:1px solid #DCD4E8;background:#fff;color:#4E2FB0;cursor:pointer;font:600 14px Rubik,system-ui,sans-serif}
+.play:hover:not([disabled]){background:#F4F0FF;border-color:#B9A8FF}
+.play.on{background:#7553FF;border-color:#7553FF;color:#fff}
+.play[disabled]{cursor:default;color:#9A90AD}
+.play:focus-visible{outline:3px solid #B9A8FF;outline-offset:2px}
+.spin.sm2{width:16px;height:16px;border-width:2px}

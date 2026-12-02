@@ -19,18 +19,32 @@ makes `setup.sh` use the terminal.
 1. **Machine check**: Docker, Compose, disk, Claude Code (`./studio.sh detect`).
 2. **Connect Claude**: sign in with your Claude plan (`claude setup-token`; the chat picks up the
    token) or paste an Anthropic API key.
-3. **Channel idea**: what the channel is about, in your own words.
+3. **Channel idea**: what the channel is about, in your own words (saved as the channel's niche and
+   its `--idea`).
 4. **Audience**: who it is for.
-5. **Series or Reels**: a series made season by season, or standalone Reels.
-6. **Length and pace**: how long each video is and how many a day.
-7. **Look**: a built-in look, or your own Claude Code skill (Lemo-Opuscar is suggested; it is not
+5. **Language**: English, Hebrew, Spanish or another one (`--language`). The free Kokoro voice speaks
+   English only, so any other language goes to ElevenLabs at the voice step.
+6. **Series or standalone videos**: a series made season by season, or standalone videos.
+7. **Who tells it**: a narrator, the characters talking, or both (`--telling`).
+8. **How many**: for a series, the season length (6, 10, 20 or 30 episodes) and episodes a day. For
+   standalone videos: Reels only, Reels and long videos, or long videos only (`--format
+   shorts|both|long`; both costs more), then Reels a day and long videos a week.
+9. **Where to post**: all of YouTube, TikTok, Instagram and Facebook, YouTube only, or TikTok and
+   Instagram (`--platforms`; not asked for long videos only, which go to YouTube). Posting times are
+   the channel's defaults.
+10. **Look**: a built-in look, or your own Claude Code skill (Lemo-Opuscar is suggested; it is not
    bundled, you install it yourself).
-8. **Narrator voice**: a Kokoro voice.
-9. **Ideas**: Claude researches what is trending in the niche and proposes 3 ideas. Swap one, or ask
+11. **Narrator voice**: a Kokoro voice, each with a play button (`./studio.sh voices sample`, files in
+   `previews/voices/`, served by the chat at `/voice/<name>.mp3`). Or **Use ElevenLabs instead** (the
+   only way for a language other than English): paste the ElevenLabs API key (`auth elevenlabs
+   --from-env`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
+   one (`voices save`); its id becomes the channel's voice. Saving the key changes `.env`, so **Start
+   making videos** starts the stack again before switching the channel on.
+12. **Ideas**: Claude researches what is trending in the niche and proposes 3 ideas. Swap one, or ask
    for 3 others.
-10. **Season bible** (series only): approve it, ask for changes, or have Claude write another.
-11. **Sample script**: one script shown as a table, in the structure every video follows.
-12. **Done**: a summary card, optional Postiz publishing, and **Start making videos**, which starts the
+13. **Season bible** (series only): approve it, ask for changes, or have Claude write another.
+14. **Sample script**: one script shown as a table, in the structure every video follows.
+15. **Done**: a summary card, optional Postiz publishing, and **Start making videos**, which starts the
     stack, switches the channel on and opens the dashboard at http://localhost:4020.
 
 ## Security
@@ -39,10 +53,11 @@ makes `setup.sh` use the terminal.
 - Each run makes a new token; every POST must carry it (`X-Setup-Token`).
 - The page can only start a fixed list of actions (`studio/onboard/actions.py`); nothing from the page
   reaches a shell.
-- Secrets (Claude token, API key, Postiz key) go to `./studio.sh auth ... --from-env` in the
+- Secrets (Claude token, API key, ElevenLabs key, Postiz key) go to `./studio.sh auth ... --from-env` in the
   environment. They are never logged, written to a file by the chat, or sent back to the page.
 
 ## Fake mode
 
 `--fake` runs the whole chat with canned answers. It installs nothing, writes no `.env`, starts no
-stack and needs no Claude account. Use it to see the flow or to work on the page.
+stack and needs no Claude or ElevenLabs account. The only files it writes are silent stand-in
+voice samples in a temp folder, so the play buttons work. Use it to see the flow or to work on the page.
