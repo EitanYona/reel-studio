@@ -277,3 +277,8 @@ button.nx:hover { border-color: var(--brand); transform: translateY(-1px); box-s
 /* review notes sit inside a timeline row: plain list items, not the row's 14px-first-column grid */
 .steps .notes li { display: list-item; padding: 0 0 6px; border-bottom: 0; line-height: 1.45; color: var(--ink2); }
 .steps .notes li::marker { color: var(--brand); }
+/* script lines sit inside a timeline row too: left-aligned cards with their own padding */
+.steps .script li { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 12px 14px; border: 1px solid var(--ln2); text-align: left; line-height: 1.45; }
+.steps .script li b { font-size: 12px; font-weight: 600; }
+.steps .script .scr { margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--ln2); font-size: 12px; }
+.steps .outb { padding: 4px 14px 14px; }
