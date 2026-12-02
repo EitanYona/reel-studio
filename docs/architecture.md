@@ -1,6 +1,6 @@
 # Architecture
 
-reel-studio is one Python package (`studio`) run in several roles, plus Postgres and an optional TTS server. There is no message broker and no web server. Postiz, when you post through it, is separate software you run yourself.
+reel-studio is one Python package (`studio`) run in several roles, plus Postgres and an optional TTS server. There is no message broker. The only web server is the read-only status dashboard, which listens on this machine only. Postiz, when you post through it, is separate software you run yourself.
 
 ## Components
 
@@ -13,6 +13,7 @@ reel-studio is one Python package (`studio`) run in several roles, plus Postgres
 | **worker-tts** | `studio worker --role tts` | Voice stage: narration audio plus word timings, through the TTS provider. |
 | **worker-render** | `studio worker --role render` | Render stage: Pillow frames + ffmpeg into `final.mp4` and `cover.jpg`. |
 | **worker-publish** | `studio worker --role publish` | Publish stage: takes the channel's next free slot and schedules the video through the publish provider. Network only. |
+| **dashboard** | `studio dashboard` | Read-only status page on port 4020 (`127.0.0.1` by default, no login): every video by bucket, the real post state from Postiz, worker health. Opens the database read-only ([dashboard.md](dashboard.md)). |
 | **kokoro** | `kokoro` service | Local Kokoro-FastAPI TTS server (CPU). Not needed with `tts.provider: fake`. |
 | **storage** | `/data` volume or a bucket | Artifact files, addressed by key. `local` (one machine) or `s3` (any S3-compatible service). |
 | **notify** | inside every worker and the orchestrator | Messages to you on Telegram and/or email. Best effort. |
@@ -118,7 +119,7 @@ Details: [providers/llm.md](providers/llm.md#the-agent-workspace).
 
 ## Health and limits
 
-**Heartbeat.** The orchestrator and every worker start a background thread when they run as long-lived services (not with `--once`). Every 15 seconds, the thread runs `select 1` on the database and then touches `/tmp/studio-heartbeat`. You can change that path with `STUDIO_HEARTBEAT`. If the database check fails, the file is not touched, and a warning is logged. A long job, such as a 10-minute render, does not stop the beat.
+**Heartbeat.** The orchestrator, the dashboard and every worker start a background thread when they run as long-lived services (not with `--once`). Every 15 seconds, the thread runs `select 1` on the database and then touches `/tmp/studio-heartbeat`. You can change that path with `STUDIO_HEARTBEAT`. If the database check fails, the file is not touched, and a warning is logged. A long job, such as a 10-minute render, does not stop the beat.
 
 **Healthcheck.** `studio health` is the Docker healthcheck of every studio service. It passes while the heartbeat file is at most 90 seconds old, and fails when the file is older or missing. Compose runs it every 30 s (timeout 10 s, 3 retries, 30 s start period). `migrate` has no healthcheck. `docker compose ps` shows the result. Docker only marks a service unhealthy; nothing restarts it automatically. `restart: unless-stopped` acts only when the process exits.
 
@@ -128,7 +129,7 @@ Details: [providers/llm.md](providers/llm.md#the-agent-workspace).
 |---|---|---|
 | `postgres` | 1 | 1G |
 | `kokoro` | 2 | 3G |
-| `migrate`, `orchestrator` | 0.5 | 512M |
+| `migrate`, `orchestrator`, `dashboard` | 0.5 | 512M |
 | `worker-llm` | 1 | 1G |
 | `worker-tts` | 1 | 1536M |
 | `worker-publish` | 0.5 | 768M |

@@ -29,4 +29,7 @@ build-backend = "setuptools.build_meta"
 include = ["studio*"]
 
 [tool.setuptools.package-data]
-studio = ["migrations/*.sql"]
+studio = ["migrations/*.sql", "dashboard/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

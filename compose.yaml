@@ -50,6 +50,7 @@ x-studio: &studio
     SMTP_FROM: ${SMTP_FROM:-}
     SMTP_TLS: ${SMTP_TLS:-starttls}
     NOTIFY_EMAIL_TO: ${NOTIFY_EMAIL_TO:-}
+    DASHBOARD_POSTIZ_REFRESH: ${DASHBOARD_POSTIZ_REFRESH:-300}
   # lets the stack reach services on the host, e.g. Postiz from compose.postiz.yml
   extra_hosts:
     - "host.docker.internal:host-gateway"
@@ -186,6 +187,14 @@ services:
         limits:
           cpus: "2"
           memory: 2G
+
+  # Read-only status page (docs/dashboard.md). NO LOGIN: it listens on 127.0.0.1 (this machine)
+  # unless DASHBOARD_BIND in .env says otherwise. Open http://localhost:4020
+  dashboard:
+    <<: *studio
+    command: ["dashboard"]
+    ports:
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-4020}:4020"
 
 volumes:
   studio-data:
