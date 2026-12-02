@@ -1,7 +1,7 @@
 # Status dashboard
 
-One page in the browser that shows, for every channel, what is being made right now, what is ready,
-what goes live next and when, and what is stuck.
+One page in the browser, laid out like a video editing suite, that shows each channel apart: what is
+being made right now, what is ready, what goes live next and when, and what is stuck.
 
 Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.sh up` start it with the rest).
 
@@ -9,8 +9,21 @@ Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.s
 > It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
 > login, VPN or tunnel in front of it.
 
-It is view-only: you can filter by channel and by bucket, search by title, play a video and download it.
+It is view-only: you can pick a channel, a stage or a video, play a video and download it.
 Nothing on the page changes anything.
+
+## The layout
+
+| Part | What it shows |
+|---|---|
+| **Top bar** | Autopilot on or off (how many channels are on), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
+| **Media pool** (left) | One bin per channel, with its on/off light and "made today / pace". Inside, every video the buckets below list, with its state and time. Click a bin to see only that channel. |
+| **Viewer** (centre) | The selected video: the player when `final.mp4` exists, else the cover, else the stage it is at. With no video selected it is the **monitor**: made today against the pace, how many are on the line and working now, the next post, and the next topics into the factory. |
+| **Inspector** (right) | Three tabs. **Factory log**: job events of the last 24 hours (stage started, done and how long it took, or failed and why). **Video**: slot, length, AI cost, the pipeline steps, each platform, caption. **Channel**: on/off, formats, pace and slots, look, the skill that renders it, 7-day spend, the topic bank or, for a series, the current season with every episode's state. |
+| **Timeline** (bottom) | One track per channel, from 24 hours ago to 48 hours ahead. Each video with a slot sits at its slot, with a stripe for its state; the red playhead is now. Click a track to see only that channel. |
+| **Production line** (bottom bar) | Every pipeline stage, then Ready, Scheduled, Posted and Needs you, with how many videos are at each. A moving stripe marks a stage with a job running. Click one to filter the media pool. |
+
+Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 
 ## How it runs
 
