@@ -77,3 +77,52 @@ def test_bad_answers(tmp_path, kw, message):
 def test_bad_slug(tmp_path):
     with pytest.raises(ValueError, match="slug"):
         channelgen.create_channel(SETTINGS, "Bad Slug", niche="n", audience="a", formats=BOTH, dest_root=tmp_path)
+
+
+SERIES = {"series": {"episodes": 6, "per_day": 2, "platforms": ["youtube", "tiktok"]}}
+
+
+def test_create_series_channel(tmp_path):
+    dest = create(tmp_path, formats=SERIES, look="ocean", timezone="Europe/London", language="de")
+    ch = config.load_channel(dest / "channel.yaml")           # the config validator accepts it
+    assert ch["formats"] == {} and ch["series"] == {"episodes": 6} and ch["stories_in_flight"] == 1
+    assert ch["niche"] == "surprising space facts" and ch["look"] == "ocean" and ch["language"] == "de"
+    assert ch["video"]["width"] == 1080 and ch["video"]["height"] == 1920 and ch["video"]["max_seconds"] == 55
+    assert ch["video"]["palette"]                             # filled from the look
+    assert ch["publish"]["slots"] == ["10:00", "18:00"] and ch["publish"]["timezone"] == "Europe/London"
+    assert [p["platform"] for p in ch["publish"]["platforms"]] == ["youtube", "tiktok"]
+    assert ch["max_per_day"] == 2
+    assert [s["stage"] for s in ch["pipeline"]] == ["outline", "script", "review", "voice", "render", "publish"]
+    for name in ("outline", "writer", "reviewer"):
+        text = (dest / "prompts" / "series" / f"{name}.md").read_text()
+        assert "{niche}" in text and "{episodes}" in text
+    assert not (dest / "prompts" / "shorts").exists()
+
+
+def test_series_defaults_and_idempotence(tmp_path):
+    dest = create(tmp_path, formats={"series": {}})
+    ch = config.load_channel(dest / "channel.yaml")
+    assert ch["series"] == {"episodes": 4} and ch["max_per_day"] == 1 and ch["publish"]["slots"] == ["12:00"]
+    assert [p["platform"] for p in ch["publish"]["platforms"]] == ["youtube", "tiktok", "instagram"]
+    before = (dest / "channel.yaml").stat().st_mtime_ns
+    assert create(tmp_path, formats={"series": {}}) == dest
+    assert (dest / "channel.yaml").stat().st_mtime_ns == before
+    with pytest.raises(ValueError, match="--update"):
+        create(tmp_path, formats={"series": {"episodes": 5}})
+    create(tmp_path, formats={"series": {"episodes": 5}}, update=True)
+    assert config.load_channel(dest / "channel.yaml")["series"] == {"episodes": 5}
+    create(tmp_path, formats={"shorts": {"per_day": 1}}, update=True)     # and back to a formats channel
+    ch = config.load_channel(dest / "channel.yaml")
+    assert list(ch["formats"]) == ["shorts"] and "series" not in ch
+
+
+@pytest.mark.parametrize("formats, message", [
+    ({"series": {"episodes": 1}}, "2 to 12"),
+    ({"series": {"episodes": 13}}, "2 to 12"),
+    ({"series": {"per_week": 2}}, "unknown key"),
+    ({"series": {}, "shorts": {}}, "cannot be combined"),
+])
+def test_bad_series_answers(tmp_path, formats, message):
+    with pytest.raises(ValueError, match=message):
+        create(tmp_path, formats=formats)
+    assert not (tmp_path / "space").exists()

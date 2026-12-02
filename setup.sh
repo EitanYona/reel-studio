@@ -133,12 +133,15 @@ llm_secret() { # make sure the chosen LLM has its secret
     fi
     if [ "$choice" = 1 ]; then
       claude_login
+      # claude setup-token prints the token: wipe the screen and the scrollback so it isn't left there
+      printf '\033[H\033[2J\033[3J'; welcome; ui_step "Connect Claude"
+      ui_note "the screen was cleared so your token is not left on it"
       if [ -n "$TOKEN" ]; then
         ui_ok "signed in; token received from Claude Code"
         SECRET="$TOKEN"; TOKEN=""
       else
         ui_warn "could not read a token from claude setup-token"
-        ui_note "if it printed one, copy it and paste it below"
+        ui_note "run  claude setup-token  in another terminal, copy the token and paste it below"
         paste_secret "Your Claude token (sk-ant-oat…)" "$prefix"
       fi
     else
@@ -216,10 +219,123 @@ optional_services() {
   fi
 }
 
+# ---------- first channel ----------
+
+user_channels() { # slugs of the channels you made (not the bundled demo), one per line
+  local f
+  for f in channels/*/channel.yaml; do [ -f "$f" ] && basename "$(dirname "$f")"; done | grep -vx demo || true
+}
+slugify() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-30 | sed -E 's/-+$//'
+}
+host_tz() {
+  local t; t="$(readlink /etc/localtime 2>/dev/null | sed 's#.*zoneinfo/##' || true)"
+  [ -n "$t" ] || t="$(cat /etc/timezone 2>/dev/null || true)"
+  printf '%s' "${t:-UTC}"
+}
+
+CH_SLUG=""; CH_SUMMARY=""; CH_LOOK=""; CH_ON=0; CH_ARGS=()
+# channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
+channel_questions() {
+  local niche="" audience kind pace weekly eps lk look slug def existing
+  local -a looks=() opts=()
+  existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
+  if [ -n "$existing" ]; then
+    ui_step "A new channel"
+    ui_select kind "You have: $existing. Add another channel?" 2 "Add a new channel" "No, keep what I have"
+    [ "$kind" = 1 ] || return 0
+  else
+    ui_step "Your first channel"
+  fi
+  ui_note "Tell reel-studio what to make. You can change all of it later."
+  while [ -z "$niche" ]; do
+    ui_input niche "What is the channel about?" ""
+    [ -n "$niche" ] || ui_note "for example: surprising space facts, true crime from the 1920s, money tips for students"
+  done
+  ui_input audience "Who is it for?" "curious adults"
+
+  ui_select kind "What should it make?" 1 \
+    "Reels / Shorts|vertical, under a minute" \
+    "Long videos|horizontal, 6-10 minutes, YouTube" \
+    "Reels and long videos|uses much more Claude" \
+    "A series|one story told in episodes"
+  # menu answers are 1-based indexes; map them to the values
+  case "$kind" in
+    1|3)
+      ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day"
+      pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace") ;;
+  esac
+  case "$kind" in
+    2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
+  esac
+  case "$kind" in
+    1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reels a day" ;;
+    2) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
+    3) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
+    4)
+      ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
+      eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
+      ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
+      CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day" ;;
+  esac
+
+  ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
+  if ls previews/looks/*.png >/dev/null 2>&1; then
+    if command -v open >/dev/null 2>&1; then
+      open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
+    else
+      ui_note "the samples are in previews/looks/"
+    fi
+  fi
+  while IFS= read -r line; do
+    looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
+    opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
+  done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
+  if [ "${#looks[@]}" -gt 0 ]; then
+    ui_select lk "Which look?" 1 "${opts[@]}"; look="${looks[$((lk - 1))]}"
+  else
+    look=midnight
+  fi
+
+  def="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$def" ] || def=my-channel
+  while [ -e "channels/$def" ]; do def="$def-2"; done
+  while :; do
+    ui_input slug "Short name (letters, digits, -)" "$def"
+    if ! printf '%s' "$slug" | grep -Eq '^[a-z0-9][a-z0-9-]{0,39}$'; then
+      ui_note "use lowercase letters, digits and - only"
+    elif [ -e "channels/$slug" ]; then
+      ui_note "there is already a channel called $slug: pick another name"
+    else
+      break
+    fi
+  done
+  CH_SLUG="$slug"; CH_LOOK="$look"
+  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+}
+
+# channel_go: create the channel, write its first topics, switch it on (videos start right away)
+channel_go() {
+  [ -n "$CH_SLUG" ] || return 0
+  ui_run "Creating the channel $CH_SLUG" "$LOGDIR/channel.log" ./studio.sh channel create "$CH_SLUG" "${CH_ARGS[@]}" \
+    || { ui_warn "the channel was not created; fix the error above and run ./setup.sh again"; CH_SLUG=""; return 0; }
+  if ui_run "Writing 20 topic ideas with Claude" "$LOGDIR/topics.log" ./studio.sh topics generate "$CH_SLUG" --count 20; then
+    ui_note "for example:"
+    head -n 5 "channels/$CH_SLUG/topics.txt" 2>/dev/null | sed "s/^/      · /"
+  else
+    ui_warn "no topics yet: add some with ./studio.sh topics add $CH_SLUG \"...\""
+  fi
+  if ui_confirm "Start making videos now?" y; then
+    ui_run "Switching $CH_SLUG on" "$LOGDIR/channel-on.log" ./studio.sh channel on "$CH_SLUG" && CH_ON=1 || true
+  fi
+}
+
 # ---------- main ----------
 
-printf '\n'
-ui_box "✻ Welcome to reel-studio" "" "Topics in, narrated short videos out." "" "cwd: $PWD"
+welcome() {
+  printf '\n'
+  ui_box "✻ Welcome to reel-studio" "" "Topics in, narrated short videos out." "" "cwd: $PWD"
+}
+welcome
 
 ui_step "Checking this machine"
 command -v docker >/dev/null || ui_die "Docker is not installed" "get it at https://docs.docker.com/get-docker/ and run ./setup.sh again"
@@ -284,8 +400,13 @@ fi
 
 # ---------- start ----------
 if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start reel-studio now?" y; }; then
-  ui_step "Starting"
-  if ui_run "Starting the stack and checking it (first time: a few minutes)" "$LOGDIR/up.log" ./studio.sh up; then
+  ui_bg "$LOGDIR/up.log" ./studio.sh up
+  if [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_note "reel-studio is starting in the background while you set up your channel"
+    channel_questions
+  fi
+  ui_step "Starting reel-studio"
+  if ui_wait "Starting the stack and checking it (first time: a few minutes)" "$LOGDIR/up.log"; then
     started=1
   else
     started=0; ui_warn "it started, but some checks fail: ./studio.sh doctor shows what to fix"
@@ -294,13 +415,33 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
     ui_run "Starting Postiz (http://localhost:4007)" "$LOGDIR/postiz-up.log" \
       docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d || true
   fi
-  printf '\n'
   if [ "$started" = 1 ]; then
+    channel_go
+  elif [ -n "$CH_SLUG" ]; then
+    ui_warn "the channel was not created because the stack is not healthy; run ./setup.sh again after ./studio.sh doctor"
+    CH_SLUG=""
+  fi
+  posting="saved here; to post them: ./setup.sh --services"
+  ./studio.sh auth status --json 2>/dev/null | grep -q '"publish": "postiz"' && posting="posted at the channel's times" || true
+  printf '\n'
+  if [ "$CH_ON" = 1 ]; then
+    ui_box "✓ reel-studio is making videos" "" \
+      "Channel:  $CH_SLUG" \
+      "Makes:    $CH_SUMMARY, $CH_LOOK look" \
+      "Videos:   $posting" \
+      "The first video is being made now." "" \
+      "Follow it:     ./studio.sh status" \
+      "Get a video:   ./studio.sh export <story id>" \
+      "Pause:         ./studio.sh channel off $CH_SLUG"
+  elif [ -n "$CH_SLUG" ]; then
     ui_box "✓ reel-studio is running" "" \
-      "Make a channel:  ./studio.sh channel create my-channel" \
-      "                   --niche \"...\" --audience \"...\"" \
-      "Try one video:   ./studio.sh preview my-channel" \
-      "Watch it:        ./studio.sh status"
+      "Channel $CH_SLUG is ready but off." \
+      "Try one video:   ./studio.sh preview $CH_SLUG" \
+      "Start it:        ./studio.sh channel on $CH_SLUG"
+  elif [ "$started" = 1 ]; then
+    ui_box "✓ reel-studio is running" "" \
+      "Add a channel:  ./setup.sh  (or /onboard in Claude Code)" \
+      "Watch it:       ./studio.sh status"
   fi
 else
   printf '\n'

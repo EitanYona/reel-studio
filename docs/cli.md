@@ -225,7 +225,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel: each topic is a premise that the outline stage plans as --episodes episodes, posted in order.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -237,10 +237,11 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--niche` | yes |  |  | what the channel is about, e.g. "surprising space facts" |
 | `--audience` | yes |  |  | who it is for, e.g. "curious teens and adults" |
 | `--name` |  |  |  | display name (default: from the slug) |
-| `--format` |  | `shorts` | shorts, long, both | shorts (1080x1920, under a minute), long (1920x1080, minutes) or both |
-| `--per-day` |  |  |  | shorts per day (default 3) |
+| `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
+| `--episodes` |  |  |  | series only: episodes planned per premise, 2 to 12 (default 4) |
+| `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
-| `--platforms` |  |  |  | comma list for shorts (default youtube,tiktok,instagram,facebook) |
+| `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |
 | `--long-platforms` |  |  |  | comma list for long videos (default youtube) |
 | `--look` |  | `midnight` |  | built-in look (./studio.sh looks list) |
 | `--timezone` |  | `UTC` |  | posting time zone, e.g. Europe/London |

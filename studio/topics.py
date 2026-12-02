@@ -69,12 +69,26 @@ SCHEMA = {
 SYSTEM = ("You plan topics for a faceless narrated video channel. Each topic is one specific, "
           "concrete idea that a single video can cover, written as a short title (at most 12 words). "
           "No numbering, no hashtags, no duplicates of the existing topics.")
+SERIES_SYSTEM = ("You plan premises for a faceless narrated channel of mini-series. Each topic is the premise "
+                 "of one whole series that is told over several short episodes: one or two sentences, at most "
+                 "25 words, naming who or what the story follows and the open question that carries it to the "
+                 "last episode. No numbering, no hashtags, no duplicates of the existing topics.")
+
+
+def is_series(channel: dict[str, Any]) -> bool:
+    """A serial channel: an outline stage plans several episodes from each topic (a premise)."""
+    return bool(channel.get("series")) or any(
+        (e.get("handler") or e.get("stage")) == "outline" for e in channel.get("pipeline") or [])
 
 
 def prompt(channel: dict[str, Any], count: int, existing: list[str]) -> str:
     formats = channel.get("formats") or {}
     kinds = []
-    if "shorts" in formats or not formats:
+    if is_series(channel):
+        episodes = int((channel.get("series") or {}).get("episodes", 3))
+        kinds.append(f"mini-series of {episodes} short vertical episodes posted in order;"
+                     " each topic is the premise of a whole series, not of one episode")
+    elif "shorts" in formats or not formats:
         kinds.append("short vertical videos under a minute")
     if "long" in formats:
         kinds.append("longer landscape videos of several minutes")
@@ -104,7 +118,7 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
     model = (conf.get("models") or {}).get("write") or "claude-sonnet-5-5"
     effort = (conf.get("effort") or {}).get("check") or "medium"
     existing = read(channel)
-    result = llm.complete_json(system=SYSTEM, prompt=prompt(channel, int(count), existing),
+    result = llm.complete_json(system=SERIES_SYSTEM if is_series(channel) else SYSTEM, prompt=prompt(channel, int(count), existing),
                                schema=SCHEMA, model=model, effort=effort)
     raw = result.data.get("topics") or []
     if not isinstance(raw, list):

@@ -13,3 +13,5 @@ to edit them. Create a channel from it with the guided command:
 or copy it as is (`./studio.sh channel new <slug> --from niche`) and change `niche`, `audience`, `look`,
 the slots and `topics.txt`. Drop a format by deleting its block under `formats:`. The channel starts
 disabled: `./studio.sh channel on <slug>`. See [docs/configuration.md](../../docs/configuration.md#formats).
+
+`--format series` uses `prompts/series/` (outline, writer, reviewer) for a 9:16 serial channel instead.

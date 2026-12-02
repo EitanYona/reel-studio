@@ -12,7 +12,9 @@ from studio.cli_common import CliError, Out, rel
 
 FORMATS = ("shorts", "long")
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "threads", "pinterest")
-DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "long": ["youtube"]}
+DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "long": ["youtube"],
+                     "series": ["youtube", "tiktok", "instagram", "facebook"]}
+EPISODES = (2, 12)                 # --episodes for --format series (channelgen.EPISODES)
 
 
 def _settings(args) -> dict[str, Any]:
@@ -56,10 +58,24 @@ def _platforms(raw: str | None, default: list[str], flag: str) -> list[str]:
 
 
 def build_formats(args) -> dict[str, dict[str, Any]]:
-    kinds = list(FORMATS) if args.format == "both" else [args.format]
+    """The formats answer for channelgen; --format series gives {"series": {...}} (a serial channel)."""
     for n, flag in ((args.per_day, "--per-day"), (args.per_week, "--per-week")):
         if n is not None and not 1 <= n <= 50:
             raise CliError(f"{flag} must be between 1 and 50")
+    episodes = getattr(args, "episodes", None)
+    if args.format == "series":
+        for value, flag in ((args.per_week, "--per-week"), (args.long_platforms, "--long-platforms")):
+            if value is not None:
+                raise CliError(f"{flag} is not used with --format series",
+                               "--per-day sets the episodes posted per day")
+        if episodes is not None and not EPISODES[0] <= episodes <= EPISODES[1]:
+            raise CliError(f"--episodes must be between {EPISODES[0]} and {EPISODES[1]}")
+        return {"series": {"episodes": episodes if episodes is not None else 4,
+                           "per_day": args.per_day if args.per_day is not None else 1,
+                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms")}}
+    if episodes is not None:
+        raise CliError("--episodes is only for --format series")
+    kinds = list(FORMATS) if args.format == "both" else [args.format]
     out: dict[str, dict[str, Any]] = {}
     for kind in kinds:
         block: dict[str, Any] = {}
@@ -127,6 +143,7 @@ def _summary(ch: dict[str, Any]) -> dict[str, Any]:
     return {"slug": ch["slug"], "name": ch.get("name"), "niche": ch.get("niche"),
             "audience": ch.get("audience"), "look": ch.get("look"), "language": ch.get("language"),
             "enabled_in_yaml": bool(ch.get("enabled")), "planner": ch.get("planner") or "pipeline",
+            "series_episodes": (ch.get("series") or {}).get("episodes"),
             "formats": ({f: block(_view(ch, f), fmts[f] or {}) for f in fmts} if fmts
                         else {"default": block(ch, {})})}
 
@@ -158,6 +175,8 @@ def cmd_channel_show(args, out: Out) -> int:
                                for f in (list(_formats_of(ch)) or [None])})
     out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {summary['look'] or '-'}")
     out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}")
+    if summary["series_episodes"]:
+        out.say(f"  series: {summary['series_episodes']} episodes per premise, posted in order")
     for f, b in summary["formats"].items():
         out.say(f"  {f:<8} {b['video']} max {b['max_seconds']}s  per day {b['per_day'] or '-'}"
                 f"  per week {b['per_week'] or '-'}  slots {', '.join(b['slots'] or [])}"
@@ -356,16 +375,20 @@ def add_parsers(sub, leaf) -> None:
                              metavar="{create,show,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
-             "(an existing topics.txt is kept). The channel starts off. Same spec again: no change.")
+             "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
+             "--format series makes a serial channel: each topic is a premise that the outline stage "
+             "plans as --episodes episodes, posted in order.")
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
     p.add_argument("--name", help="display name (default: from the slug)")
-    p.add_argument("--format", choices=["shorts", "long", "both"], default="shorts",
-                   help="shorts (1080x1920, under a minute), long (1920x1080, minutes) or both")
-    p.add_argument("--per-day", type=int, help="shorts per day (default 3)")
+    p.add_argument("--format", choices=["shorts", "long", "both", "series"], default="shorts",
+                   help="shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series "
+                        "(1080x1920 episodes of a serial story, posted in order)")
+    p.add_argument("--episodes", type=int, help="series only: episodes planned per premise, 2 to 12 (default 4)")
+    p.add_argument("--per-day", type=int, help="shorts per day (default 3); series: episodes per day (default 1)")
     p.add_argument("--per-week", type=int, help="long videos per week (default 2)")
-    p.add_argument("--platforms", help="comma list for shorts (default youtube,tiktok,instagram,facebook)")
+    p.add_argument("--platforms", help="comma list for shorts or series (default youtube,tiktok,instagram,facebook)")
     p.add_argument("--long-platforms", help="comma list for long videos (default youtube)")
     p.add_argument("--look", default="midnight", help="built-in look (./studio.sh looks list)")
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")

@@ -1,7 +1,9 @@
 """Make a channel from a few answers (niche, audience, formats, look) instead of editing YAML.
 
 The channel.yaml is generated; the prompts come from templates/niche/prompts/<format>/. Running it
-again with the same answers changes nothing, so a setup script can call it every time."""
+again with the same answers changes nothing, so a setup script can call it every time.
+The pseudo-format `series` makes a 9:16 serial channel instead (no formats: block; each topic is a
+premise that the outline stage plans as series.episodes episodes, posted in order)."""
 from __future__ import annotations
 
 import shutil
@@ -18,6 +20,12 @@ PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram"], "long": ["youtube"]}
 LINES = {"shorts": [4, 7], "long": [35, 60]}
 LONG_SLOT = "16:30"
 VOICE = {"name": "af_heart", "speed": 1.0}
+SERIES = "series"                      # a serial channel, not a key of formats:
+EPISODES = (2, 12)                     # allowed series.episodes
+SERIES_EPISODES = 4
+SERIES_PLATFORMS = PLATFORMS["shorts"]
+SERIES_LINES = [5, 8]
+SERIES_VIDEO = {"width": 1080, "height": 1920, "fps": 30, "max_seconds": 55}
 
 
 def _hhmm(minutes: int) -> str:
@@ -89,6 +97,42 @@ def _format_block(fmt: str, spec: dict[str, Any], taken: set[str]) -> dict[str, 
     return block
 
 
+def _series_data(spec: dict[str, Any]) -> dict[str, Any]:
+    """The keys a serial channel has instead of formats: (series, video, slots, platforms, pipeline)."""
+    where = SERIES
+    if not isinstance(spec, dict):
+        raise ValueError(f"{where} must be a mapping")
+    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots"})
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}")
+    episodes = spec.get("episodes", SERIES_EPISODES)
+    if isinstance(episodes, bool) or not isinstance(episodes, int) or not EPISODES[0] <= episodes <= EPISODES[1]:
+        raise ValueError(f"{where}.episodes must be a whole number from {EPISODES[0]} to {EPISODES[1]}")
+    per_day = _count(spec, "per_day", where) or 1
+    slots = [str(s) for s in spec["slots"]] if spec.get("slots") else derive_slots(per_day)
+    platforms = spec.get("platforms") or SERIES_PLATFORMS
+    if not isinstance(platforms, list) or not all(isinstance(p, str) and p for p in platforms):
+        raise ValueError(f"{where}.platforms must be a list of platform names")
+    return {
+        "series": {"episodes": episodes},
+        "max_per_day": per_day,        # stories started per day, episodes included
+        "video": dict(SERIES_VIDEO),
+        "slots": slots,
+        "platforms": [{"platform": p} for p in platforms],
+        "pipeline": [
+            {"stage": "outline", "handler": "outline", "role": "llm", "prompt": f"prompts/{SERIES}/outline.md",
+             "model": "write"},
+            {"stage": "script", "role": "llm", "prompt": f"prompts/{SERIES}/writer.md", "model": "write",
+             "lines": list(SERIES_LINES)},
+            {"stage": "review", "role": "llm", "prompt": f"prompts/{SERIES}/reviewer.md", "model": "check",
+             "on_fail": "script"},
+            {"stage": "voice", "role": "tts"},
+            {"stage": "render", "role": "render"},
+            {"stage": "publish", "role": "publish"},
+        ],
+    }
+
+
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
                 voice: str | None = None) -> str:
@@ -100,16 +144,14 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
     if look not in LOOKS:
         raise ValueError(f"unknown look {look!r}; available: {', '.join(LOOKS)}")
     if not formats or not isinstance(formats, dict):
-        raise ValueError(f"pick at least one format: {', '.join(FORMATS)}")
-    unknown = sorted(set(formats) - set(FORMATS))
+        raise ValueError(f"pick at least one format: {', '.join((*FORMATS, SERIES))}")
+    unknown = sorted(set(formats) - {*FORMATS, SERIES})
     if unknown:
-        raise ValueError(f"unknown format(s) {', '.join(unknown)}; use {', '.join(FORMATS)}")
-    taken: set[str] = set()
-    for fmt in formats:                    # explicit slots first, so derived ones avoid them
-        taken.update(str(s) for s in (formats[fmt] or {}).get("slots") or [])
-    blocks = {fmt: _format_block(fmt, formats[fmt] or {}, taken)
-              for fmt in FORMATS if fmt in formats}
-    data = {
+        raise ValueError(f"unknown format(s) {', '.join(unknown)}; use {', '.join((*FORMATS, SERIES))}")
+    if SERIES in formats and len(formats) > 1:
+        raise ValueError(f"{SERIES} is a channel of its own; it cannot be combined with {', '.join(FORMATS)}")
+    series = _series_data(formats[SERIES] or {}) if SERIES in formats else None
+    data: dict[str, Any] = {
         "name": name or slug.replace("-", " ").title(),
         "language": language,
         "enabled": False,
@@ -117,13 +159,22 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "audience": audience.strip(),
         "look": look,
         "topics_file": "topics.txt",
-        "stories_in_flight": 1,
-        "voice": {**VOICE, "name": voice} if voice else dict(VOICE),
-        "budget": {"daily_usd": 4},
-        "publish": {"timezone": timezone, "days_ahead": 7},
-        "review": {"max_rounds": 2},
-        "formats": blocks,
+        "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
     }
+    publish: dict[str, Any] = {"timezone": timezone, "days_ahead": 7}
+    if series:
+        data.update(series=series["series"], max_per_day=series["max_per_day"], video=series["video"])
+        publish.update(slots=series["slots"], platforms=series["platforms"])
+    data.update(voice={**VOICE, "name": voice} if voice else dict(VOICE), budget={"daily_usd": 4},
+                publish=publish, review={"max_rounds": 2})
+    if series:
+        data["pipeline"] = series["pipeline"]
+    else:
+        taken: set[str] = set()
+        for fmt in formats:                # explicit slots first, so derived ones avoid them
+            taken.update(str(s) for s in (formats[fmt] or {}).get("slots") or [])
+        data["formats"] = {fmt: _format_block(fmt, formats[fmt] or {}, taken)
+                           for fmt in FORMATS if fmt in formats}
     head = (f"# Made by `studio channel create {slug}`. Edit freely; running the command again with\n"
             "# other answers needs --update (it rewrites this file). See docs/configuration.md.\n")
     return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)

@@ -229,7 +229,8 @@ def test_help_json_lists_every_command_with_transport(repo, capsys):
     assert cmds["status"]["transport"] == "stack"
     args = {a["name"]: a for a in cmds["channel create"]["args"]}
     assert args["slug"]["required"] and args["--niche"]["required"]
-    assert args["--format"]["choices"] == ["shorts", "long", "both"] and args["--format"]["default"] == "shorts"
+    assert args["--format"]["choices"] == ["shorts", "long", "both", "series"]
+    assert args["--format"]["default"] == "shorts" and "--episodes" in args
     assert "--json" not in args
 
 
@@ -258,7 +259,30 @@ def test_channel_create_show_and_idempotence(repo, capsys):
     assert ch["formats"]["long"]["video"] == "1920x1080"
 
 
+def test_channel_create_series(repo, capsys):
+    argv = ["channel", "create", "tales", "--niche", "true sea mysteries", "--audience", "adults",
+            "--format", "series", "--episodes", "5", "--per-day", "2", "--look", "ocean", "--json"]
+    rc, data, _ = run(capsys, *argv)
+    assert rc == 0, data
+    assert data["formats"] == {"series": {"episodes": 5, "per_day": 2,
+                                          "platforms": ["youtube", "tiktok", "instagram", "facebook"]}}
+    rc, data, _ = run(capsys, *argv)
+    assert rc == 0 and data["existed"] is True                   # same answers: no-op
+    rc, data, _ = run(capsys, *[a if a != "5" else "6" for a in argv[:-1]], "--json")
+    assert rc == 1 and "--update" in data["error"]
+    rc, data, _ = run(capsys, *[a if a != "5" else "6" for a in argv[:-1]], "--update", "--json")
+    assert rc == 0
+    rc, data, _ = run(capsys, "channel", "show", "tales", "--json")
+    ch = data["channel"]
+    assert ch["series_episodes"] == 6 and ch["formats"]["default"]["video"] == "1080x1920"
+    assert ch["formats"]["default"]["per_day"] == 2 and ch["formats"]["default"]["slots"] == ["10:00", "18:00"]
+    assert ch["formats"]["default"]["max_seconds"] == 55
+
+
 @pytest.mark.parametrize("extra,message", [
+    (["--format", "series", "--episodes", "1"], "--episodes"),
+    (["--format", "series", "--per-week", "2"], "--per-week"),
+    (["--episodes", "4"], "only for --format series"),
     (["--platforms", "youtube,myspace"], "myspace"),
     (["--look", "neon"], "unknown look"),
     (["--timezone", "Mars/Olympus"], "time zone"),

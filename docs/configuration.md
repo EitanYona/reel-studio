@@ -271,6 +271,8 @@ pipeline:
   ...
 ```
 
+`studio channel create <slug> --niche "..." --audience "..." --format series --episodes 4` writes such a channel (prompts from `templates/niche/prompts/series/`, `--per-day` episodes a day); `topics generate` then asks for series premises.
+
 Each topic is a series premise. The `outline` stage of the first story asks for `{series_title, logline, episodes: [{title, summary}]}`, then queues one story per later episode (they skip the LLM call and reuse the plan). Episode *n* is posted only after episode *n-1* has its slot; if an earlier episode failed or was parked, later ones fail with a note saying so.
 
 ### Templates

@@ -40,6 +40,7 @@ switch the channel on and connect publishing.
    2. Format: **Shorts/Reels** (vertical 9:16, under 60 s; YouTube Shorts, Instagram, TikTok,
       Facebook), **long** (16:9, about 6 to 10 minutes; YouTube) or **both**. Say that both costs
       much more Claude usage. Default: Shorts.
+      Or **series** (9:16 episodes of one story, posted in order: `--format series --episodes N`, 2 to 12, default 4; `--per-day` = episodes a day).
    3. How often: Shorts per day (default 3), long videos per week (default 2).
    4. Look: run `./studio.sh looks preview --json`, give the user the PNG paths to open and one line
       per look from its description. Default: midnight.

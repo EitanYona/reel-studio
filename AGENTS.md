@@ -44,6 +44,7 @@ long videos (16:9, about 6 to 10 minutes) or both (`--format both`; this costs m
 has its own pace (`--per-day` for Shorts, `--per-week` for long), posting times and platforms. The
 pace is a hard production limit: an enabled channel never starts more stories than that, whether or
 not publishing is set up. New channels start off; `preview` works while a channel is off.
+`--format series --episodes N` makes a 9:16 serial channel instead: each topic is a premise, planned as N episodes posted in order (`--per-day` episodes a day).
 Config details: [docs/configuration.md](docs/configuration.md).
 
 ## When something fails
