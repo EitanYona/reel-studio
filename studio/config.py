@@ -236,7 +236,7 @@ def load_channel(file: Path) -> dict[str, Any]:
         ch["slug"] = file.parent.name
         ch["dir"] = file.parent
         return ch
-    for key in ("niche", "audience"):
+    for key in ("niche", "audience", "idea"):
         if ch.get(key) is not None and not isinstance(ch[key], str):
             raise ValueError(f"{where}: {key} must be text")
     raw_formats = ch.get("formats") or {}

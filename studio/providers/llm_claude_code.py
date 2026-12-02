@@ -84,6 +84,31 @@ class ClaudeCodeLLM:
 
         return parse_result(proc.stdout, proc.stderr, proc.returncode, model)
 
+    def research_json(self, *, system: str, prompt: str, schema: dict[str, Any], model: str,
+                      effort: str, timeout: float | None = None, workdir: Any = None) -> LLMResult:
+        """Like complete_json, with WebSearch and WebFetch allowed (and nothing else)."""
+        web = "WebSearch,WebFetch"
+        args = [self.binary, "-p", "--output-format", "json",
+                "--tools", web, "--allowedTools", web, "--strict-mcp-config",
+                "--model", model, "--effort", effort,
+                "--system-prompt", system,
+                "--json-schema", json.dumps(strict_schema(schema))]
+        limit = float(timeout or self.timeout)
+        try:
+            with tempfile.TemporaryDirectory(prefix="research-", dir=workdir) as cwd:
+                os.chmod(cwd, 0o700)
+                has_token = any(os.environ.get(v) for v in TOKEN_VARS)
+                home = os.path.join(cwd, "home") if has_token else None
+                if home:
+                    os.mkdir(home, 0o700)
+                proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
+                                      cwd=cwd, env=agent_env(home), timeout=limit)
+        except FileNotFoundError as e:
+            raise ProviderError(f"'{self.binary}' not found (install Claude Code)", retryable=False) from e
+        except subprocess.TimeoutExpired as e:
+            raise ProviderError(f"research timed out after {limit:.0f}s") from e
+        return parse_result(proc.stdout, proc.stderr, proc.returncode, model)
+
 
 def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMResult:
     """Turn `claude -p --output-format json` output into an LLMResult (or a ProviderError)."""

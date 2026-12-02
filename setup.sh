@@ -270,7 +270,7 @@ choose_skill() {
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
 channel_questions() {
-  local niche="" audience kind pace weekly eps style lk look slug existing
+  local niche="" idea audience kind fmt pace weekly eps style lk look slug existing
   local -a looks=() opts=()
   existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
   if [ -n "$existing" ]; then
@@ -282,35 +282,43 @@ channel_questions() {
   fi
   ui_note "Tell reel-studio what to make. You can change all of it later."
   while [ -z "$niche" ]; do
-    ui_input niche "What is the channel about?" ""
+    ui_input niche "In a few words, what is the channel about?" ""
     [ -n "$niche" ] || ui_note "for example: surprising space facts, true crime from the 1920s, money tips for students"
   done
+  ui_note "Now describe the channel you have in mind, in your own words: how the videos should feel,"
+  ui_note "what a viewer should get from them, channels or videos you like. Claude writes from this."
+  ui_input idea "Your idea (Enter to skip)" ""
   ui_input audience "Who is it for?" "curious adults"
 
-  ui_select kind "What should it make?" 1 \
-    "Reels / Shorts|vertical, under a minute" \
-    "Long videos|horizontal, 6-10 minutes, YouTube" \
-    "Reels and long videos|uses much more Claude" \
-    "A series|one story told in episodes"
-  # menu answers are 1-based indexes; map them to the values
-  case "$kind" in
-    1|3)
-      ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day"
-      pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace") ;;
-  esac
-  case "$kind" in
-    2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
-  esac
-  case "$kind" in
-    1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
-    2) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
-    3) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
-    4)
-      ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
-      eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
-      ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
-      CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day" ;;
-  esac
+  ui_note "A series tells one story over several episodes, posted in order."
+  ui_note "Reels are standalone videos: each one makes sense on its own."
+  ui_select kind "A series, or standalone Reels?" 1 \
+    "Standalone Reels|each video stands on its own" \
+    "A series|one story told over episodes, in order"
+  if [ "$kind" = 2 ]; then
+    ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
+    eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
+    ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day"
+  else
+    ui_select fmt "Which videos?" 1 \
+      "Reels / Shorts|vertical, under a minute" \
+      "Reels and long videos|long: horizontal, 6-10 minutes, uses much more Claude" \
+      "Long videos only|horizontal, 6-10 minutes, YouTube"
+    case "$fmt" in
+      1|2)
+        ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day"
+        pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace") ;;
+    esac
+    case "$fmt" in
+      2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
+    esac
+    case "$fmt" in
+      1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
+      2) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
+      3) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
+    esac
+  fi
 
   ui_select style "How should the videos look?" 1 \
     "A built-in look|5 colour styles, fast and cheapest" \
@@ -344,19 +352,105 @@ channel_questions() {
   while [ -e "channels/$slug" ]; do slug="$slug-2"; done
   CH_SLUG="$slug"; CH_NICHE="$niche"
   CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+  [ -z "$idea" ] || CH_ARGS+=(--idea "$idea")
   [ -z "$CH_SKILL" ] || CH_ARGS+=(--skill "$CH_SKILL")
 }
 
-# channel_go: create the channel, write its first topics, switch it on (videos start right away)
+# propose_ideas COUNT [SHOWN...] -> NEW_T / NEW_W: topic ideas from the research, each with its reason
+# (setup reads the two line shapes `topics propose` prints: "N. topic" and "   why: reason")
+NEW_T=(); NEW_W=()
+propose_ideas() {
+  local count="$1" log="$LOGDIR/propose.log" t line; shift
+  local -a avoid=()
+  for t in "$@"; do avoid+=(--avoid "$t"); done
+  NEW_T=(); NEW_W=()
+  ui_run "Picking $count topic$([ "$count" = 1 ] || echo s) from the research" "$log" \
+    ./studio.sh topics propose "$CH_SLUG" --count "$count" ${avoid[@]+"${avoid[@]}"} || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "   why: "*) if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=("${line#   why: }"); fi ;;
+      [0-9]". "*|[0-9][0-9]". "*)
+        if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=(""); fi
+        NEW_T+=("${line#*. }") ;;
+    esac
+  done < <(tr -d '\r' <"$log")
+  if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=(""); fi
+  [ "${#NEW_T[@]}" -gt 0 ]
+}
+fit() { # fit TEXT: one menu line (a wrapped line would break the menu's redraw)
+  local w=$(( $(tui_cols) - 12 )); [ "$w" -ge 30 ] || w=30
+  printf '%s' "$1" | tr '|' '/' | awk -v w="$w" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
+}
+
+# channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
 channel_go() {
   [ -n "$CH_SLUG" ] || return 0
+  local act which k pick
+  local -a ideas=() whys=() shown=() labels=()
   ui_run "Creating the channel $CH_SLUG" "$LOGDIR/channel.log" ./studio.sh channel create "$CH_SLUG" "${CH_ARGS[@]}" \
     || { ui_warn "the channel was not created; fix the error above and run ./setup.sh again"; CH_SLUG=""; return 0; }
-  if ui_run "Writing 20 topic ideas with Claude" "$LOGDIR/topics.log" ./studio.sh topics generate "$CH_SLUG" --count 20; then
-    ui_note "for example:"
-    head -n 5 "channels/$CH_SLUG/topics.txt" 2>/dev/null | sed "s/^/      · /"
+
+  ui_step "Topics"
+  ui_note "Claude first searches the web for what is trending in this niche now (news, Shorts and"
+  ui_note "TikTok trends, searches, Reddit) and what works in it, then picks topics from that."
+  if ui_run "Researching what is trending in $CH_NICHE (a few minutes)" "$LOGDIR/research.log" \
+       ./studio.sh topics research "$CH_SLUG"; then
+    if grep -q '^trend: ' "$LOGDIR/research.log"; then
+      ui_note "trending now:"
+      tr -d '\r' <"$LOGDIR/research.log" | grep '^trend: ' | head -n 3 | sed 's/^trend: /      · /'
+    else
+      ui_warn "no web access this time, so nothing trending; the topics come from Claude's own knowledge"
+    fi
   else
-    ui_warn "no topics yet: add some with ./studio.sh topics add $CH_SLUG \"...\""
+    ui_warn "no research this time; the topics come from Claude's own knowledge"
+  fi
+  if propose_ideas 3; then
+    ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown=("${NEW_T[@]}")
+    while :; do
+      printf '\n'
+      for k in "${!ideas[@]}"; do
+        printf '  %s%d. %s%s\n' "$C_B" $((k + 1)) "${ideas[$k]}" "$C_0"
+        [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
+      done
+      printf '\n'
+      ui_select act "Your first ${#ideas[@]} topics. What now?" 1 \
+        "Keep these|more come later by themselves" "Swap one" "Show me ${#ideas[@]} others"
+      case "$act" in
+        1) break ;;
+        2)
+          labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+          ui_select which "Which one should go?" 1 "${labels[@]}"
+          if propose_ideas 1 "${shown[@]}"; then
+            ideas[$((which - 1))]="${NEW_T[0]}"; whys[$((which - 1))]="${NEW_W[0]}"; shown+=("${NEW_T[0]}")
+          else
+            ui_warn "no new idea this time; try again"
+          fi ;;
+        3)
+          if propose_ideas "${#ideas[@]}" "${shown[@]}"; then
+            ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown+=("${NEW_T[@]}")
+          else
+            ui_warn "no new ideas this time; try again"
+          fi ;;
+      esac
+    done
+    ui_run "Saving the topics" "$LOGDIR/topics.log" ./studio.sh topics add "$CH_SLUG" "${ideas[@]}" || true
+
+    ui_step "A sample script"
+    ui_note "Before anything is made, here is how a video on one of them would sound."
+    labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+    ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
+    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "${ideas[$((pick - 1))]}" \
+       && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
+      printf '\n'
+      sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"
+      printf '\n'
+      ui_note "Every video is written this way: a hook, a picture, the turn, a payoff that loops back."
+      ui_note "Not your style? Change channels/$CH_SLUG/prompts/ (and the research in channels/$CH_SLUG/research.md)."
+    else
+      ui_warn "no sample this time: ./studio.sh topics sample $CH_SLUG \"<topic>\" writes one"
+    fi
+  else
+    ui_warn "no topic ideas yet: add some with ./studio.sh topics add $CH_SLUG \"...\""
   fi
   if ui_confirm "Start making videos now?" y; then
     ui_run "Switching $CH_SLUG on" "$LOGDIR/channel-on.log" ./studio.sh channel on "$CH_SLUG" && CH_ON=1 || true

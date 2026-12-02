@@ -128,7 +128,7 @@ def cmd_channel_create(args, out: Out) -> int:
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
                                          update=args.update, skill_source=skill, skill_from=args.skill_from,
-                                         no_skill=args.no_skill)
+                                         no_skill=args.no_skill, idea=args.idea)
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
     look = config.load_channel(dest / "channel.yaml").get("look")
@@ -293,6 +293,37 @@ def cmd_topics(args, out: Out) -> int:
         for t in items:
             out.say(t)
         return 0
+    if args.topics_cmd == "research":
+        r = topics.research(settings, ch)
+        out.set(channel=ch["slug"], file=rel(topics.research_path(ch)), web=r["web"], sources=r["sources"],
+                brief=r["brief"], trending=r["trending"])
+        out.say(f"wrote {rel(topics.research_path(ch))} ({'web research' if r['web'] else 'no web access'}, "
+                f"{len(r['sources'])} source(s))")
+        for t in r["trending"]:                 # setup.sh shows the first lines of this shape
+            out.say(f"trend: {t['what']} ({t['when']})")
+        out.say(r["brief"])
+        return 0
+    if args.topics_cmd == "propose":
+        if args.fresh:
+            topics.research(settings, ch)
+        ideas = topics.propose(settings, ch, args.count, args.avoid or [])
+        added = topics.add(ch, [i["topic"] for i in ideas]) if args.add else []
+        out.set(channel=ch["slug"], ideas=ideas, research=rel(topics.research_path(ch)), added=added)
+        for n, i in enumerate(ideas, 1):            # setup.sh reads these two line shapes
+            out.say(f"{n}. {i['topic']}")
+            out.say(f"   why: {i['why']}")
+        return 0
+    if args.topics_cmd == "sample":
+        topic = " ".join(args.topic).strip()
+        if not topic:
+            raise CliError("give the topic to write the sample for")
+        result = topics.sample(settings, ch, topic)
+        text = topics.sample_text(topic, result)
+        path = topics.path(ch).parent / topics.SAMPLE_FILE
+        path.write_text(text)
+        out.set(channel=ch["slug"], file=rel(path), **result)
+        out.say(text.rstrip())
+        return 0
     if args.topics_cmd == "add":
         new = topics.add(ch, args.topics)
     else:
@@ -403,6 +434,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
+    p.add_argument("--idea", help="in the creator's words: what the channel should be, what a viewer gets, "
+                                   "videos they like (writers and topic ideas follow it)")
     p.add_argument("--name", help="display name (default: from the slug)")
     p.add_argument("--format", choices=["shorts", "long", "both", "series"], default="shorts",
                    help="shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series "
@@ -447,7 +480,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--landscape", action="store_true", help="1920x1080 instead of 1080x1920")
 
     tp = sub.add_parser("topics", help="A channel's topic bank")
-    tsub = tp.add_subparsers(dest="topics_cmd", required=True, metavar="{generate,list,add}")
+    tsub = tp.add_subparsers(dest="topics_cmd", required=True,
+                             metavar="{generate,list,add,research,propose,sample}")
     p = leaf(tsub, "generate", cmd_topics, "Ask the LLM for new topics and append them (deduped)",
              "Uses the channel's niche, audience, formats and existing topics.")
     p.add_argument("channel", help="channel")
@@ -457,6 +491,26 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(tsub, "add", cmd_topics, "Append topics (case-insensitive dedupe)", "Each argument is one topic.")
     p.add_argument("channel", help="channel")
     p.add_argument("topics", nargs="+", metavar="TOPIC", help="topic text")
+    p = leaf(tsub, "research", cmd_topics, "Find what is trending in the channel's niche now; write research.md",
+             "Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, "
+             "Reddit, coming anniversaries; each with its date and link), plus what works in the niche and "
+             "what is overdone. Run it again any time for what is trending then. "
+             "Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); "
+             "without web access it writes the brief from Claude's own knowledge. Topic ideas and "
+             "`topics generate` read it.")
+    p.add_argument("channel", help="channel")
+    p = leaf(tsub, "propose", cmd_topics, "Suggest a few topics, each with a reason, from the research",
+             "Researches first when the channel has no research.md. Prints the ideas; --add appends them.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("--count", type=int, default=3, help="how many ideas (1-20)")
+    p.add_argument("--avoid", action="append", metavar="TOPIC", help="an idea already shown (repeatable)")
+    p.add_argument("--fresh", action="store_true", help="research again first")
+    p.add_argument("--add", action="store_true", help="append the ideas to the topic bank")
+    p = leaf(tsub, "sample", cmd_topics, "Write a sample script for a topic, as the channel's writer would",
+             "Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and "
+             "writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("topic", nargs="+", help="topic text")
 
     p = leaf(sub, "preview", cmd_preview, "Make one video now without posting it",
              "Runs a story in-process with publishing off (it can't post) and prints the story id, status "

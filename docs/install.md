@@ -42,16 +42,19 @@ git clone <this repo> reel-studio && cd reel-studio
 | 7 | Telegram message when a video is ready? | If yes: chat id, bot token | `auth telegram --chat-id ID` |
 | 8 | Start reel-studio now? | yes (default), no | `./studio.sh up` in the background (builds, starts, waits for `doctor`) |
 | 9 | Add another channel? (asked only when you already have channels besides `demo`) | add a new channel, keep what you have | |
-| 10 | What is the channel about? Who is it for? | free text, e.g. "surprising space facts", "curious adults" | `channel create --niche ... --audience ...` |
-| 11 | What should it make? | Reels / Shorts (default), long videos, both, a series told in episodes | `channel create --format shorts\|long\|both\|series` |
-| 12 | How often? | Reels a day: 1, 2, 3 (default), 5. Long videos a week: 1, 2 (default), 3. Series: episodes per story 3, 4 (default), 6, 8, and episodes a day 1 (default), 2, 3 | `--per-day N`, `--per-week N`, `--episodes N --per-day N` |
-| 13 | Which look? | one of the looks; setup draws a sample of each into `previews/looks/` first (and opens them on macOS) | `looks preview`, then `channel create --look ...` |
-| 14 | A short name for the channel | lowercase letters, digits and `-` (default: made from the topic) | the channel's folder, `channels/<name>/` |
-| 15 | Start making videos now? | yes (default), no | `channel on <name>` |
+| 10 | In a few words, what is the channel about? | free text, e.g. "surprising space facts" | `channel create --niche ...` |
+| 11 | Your idea | in your own words: how the videos should feel, what a viewer should get, channels or videos you like (Enter skips it). Topic ideas, the research and every script follow it | `channel create --idea ...` |
+| 12 | Who is it for? | free text (default "curious adults") | `--audience ...` |
+| 13 | A series, or standalone Reels? | standalone Reels (default): each video stands on its own. A series: one story told over episodes, posted in order | `--format series` |
+| 14 | Which videos? How often? | Reels / Shorts (default), Reels and long videos, long videos only; Reels a day 1, 2, 3 (default), 5; long videos a week 1, 2 (default), 3. A series: episodes per story 3, 4 (default), 6, 8, and episodes a day 1 (default), 2, 3 | `--format shorts\|both\|long`, `--per-day N`, `--per-week N`, `--episodes N` |
+| 15 | How should the videos look? | a built-in look (setup draws a sample of each into `previews/looks/` and opens them on macOS) or a Claude skill you pick | `channel create --look ...` or `--skill ...` |
+| 16 | Your first 3 topics: keep these, swap one, or show 3 others | after the research (below); each idea comes with one line on why it works | `topics propose`, then `topics add` |
+| 17 | Which topic should Claude write a sample script for? | one of the 3 | `topics sample` |
+| 18 | Start making videos now? | yes (default), no | `channel on <name>` |
 
 Questions 5 to 7 are optional, and `--yes` skips them.
 
-Questions 9 to 14 are asked while the stack starts in the background, so you don't wait for it. The time zone comes from this computer. When the stack is up, setup creates the channel (`channel create`), writes 20 topic ideas with Claude (`topics generate --count 20`) and shows five of them, then asks question 15. On yes it runs `channel on` and the first video starts right away. Without Postiz, finished videos are kept and you fetch them with `./studio.sh export`. `--yes` skips the channel questions; make a channel by hand as in [First video](#first-video). Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
+Questions 9 to 15 are asked while the stack starts in the background, so you don't wait for it. The time zone comes from this computer, and the channel's ID (its folder, `channels/<id>/`) is made from question 10. When the stack is up, setup creates the channel (`channel create`) and Claude searches the web for what is trending in the niche now (`topics research`, usually a few minutes): news and stories from the last thirty days, what is taking off on YouTube Shorts, TikTok and Reels, rising searches, busy Reddit threads, coming anniversaries, each with its date and link. It also notes what gets watched and what is overdone. Setup shows the top three trends. It writes `channels/<id>/research.md`. With a Claude subscription the research uses Claude Code's WebSearch and WebFetch tools; with an API key, Anthropic's web search tool. If it fails or takes longer than four minutes, the brief is written from Claude's own knowledge. From that research Claude proposes 3 topics, at least two of them riding a current trend, each with one line on why it works (question 16; `topics propose`). You keep them, swap one, or ask for 3 others. More topics come later with `topics generate`. Then Claude writes a sample script for one of them (`topics sample`, saved as `channels/<id>/sample-script.md`) with the channel's own writer prompt. Every video is written that way: a hook that opens on a problem or a surprise, one concrete picture, the turn, and a payoff that loops back to the start, with no call to action. Question 18 follows. On yes it runs `channel on` and the first video starts right away. Without Postiz, finished videos are kept and you fetch them with `./studio.sh export`. `--yes` skips the channel questions; make a channel by hand as in [First video](#first-video). Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
 
 You can also skip `setup.sh` and run the same steps yourself:
 
@@ -125,6 +128,8 @@ Otherwise nothing is made until you switch a channel on. The demo channel (`chan
 ./studio.sh looks list                                   # pick a look (./studio.sh looks preview renders samples)
 ./studio.sh channel create space --niche "surprising space facts" --audience "curious teens and adults"
 # a series instead: add --format series --episodes 4 --per-day 1 (each topic is a story told in 4 episodes, posted in order)
+./studio.sh topics propose space --add                    # find what is trending, then 3 ideas with a reason each
+./studio.sh topics sample space "Why Saturn has rings"   # how a script for one would sound
 ./studio.sh topics generate space --count 20             # or: ./studio.sh topics add space "Why Saturn has rings"
 ./studio.sh preview space                                # one video, never posted: previews/space-<id>.mp4
 ./studio.sh channel on space
@@ -150,7 +155,7 @@ docker compose cp orchestrator:/data/stories ./out
 
 ## `./studio.sh`
 
-`./studio.sh <command>` runs any `studio` command in the reel-studio image; [cli.md](cli.md) lists them all. Commands that need no database (`init`, `auth`, `help`, `looks`, `channel create|new|templates|show`, `topics add|list`, `publish connect`) run with a plain `docker run` as your user, with the repo mounted, so they work before `.env` exists and write files on the host. `topics generate` and `export` run in the stack's environment as your user, with `channels/` and `previews/` writable. Everything else runs like `docker compose run --rm orchestrator <command>`. `up`, `down` and `detect` run on the host. The image is built first if it is missing.
+`./studio.sh <command>` runs any `studio` command in the reel-studio image; [cli.md](cli.md) lists them all. Commands that need no database (`init`, `auth`, `help`, `looks`, `channel create|new|templates|show`, `topics add|list`, `publish connect`) run with a plain `docker run` as your user, with the repo mounted, so they work before `.env` exists and write files on the host. `topics generate|research|propose|sample` and `export` run in the stack's environment as your user, with `channels/` and `previews/` writable. Everything else runs like `docker compose run --rm orchestrator <command>`. `up`, `down` and `detect` run on the host. The image is built first if it is missing.
 
 ```sh
 ./studio.sh status

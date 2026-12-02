@@ -25,7 +25,7 @@ class FakeLLM:
             says = [f"Here is something about {t}.", f"Most people get {t} wrong.",
                     f"The first thing to know about {t} is simple.",
                     "The second thing is where it gets interesting.",
-                    f"Follow for more on {t}."]
+                    f"And that is the real story of {t}."]
             m = re.search(r"(\d+)\s*(?:to|-)\s*\d+\s*lines", prompt)   # honour "12 to 30 lines"
             want = int(m.group(1)) if m else len(says)
             while len(says) < want:
@@ -42,6 +42,21 @@ class FakeLLM:
             data = {"series_title": t[:60], "logline": f"A short series about {t}.",
                     "episodes": [{"title": f"Part {i + 1}", "summary": f"Part {i + 1} of the story about {t}."}
                                  for i in range(n)]}
+        elif "brief" in props:             # studio/topics.py research
+            niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
+            niche = niche.group(1).strip() if niche else "the channel"
+            data = {"brief": f"- What works in {niche}: real stories with a turn.\n- Overdone: listicles.",
+                    "sources": [],
+                    "trending": [{"what": f"A new find in {niche}", "when": "2026-11",
+                                  "why": "People are talking about it.", "url": "https://example.com/news"}]}
+        elif "topics" in props and (props["topics"].get("items") or {}).get("type") == "object":
+            m = re.search(r"exactly (\d+) topic ideas", prompt)        # studio/topics.py propose
+            n = int(m.group(1)) if m else 3
+            niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
+            niche = niche.group(1).strip() if niche else "the channel"
+            seen = len(re.findall(r"^- ", prompt, re.MULTILINE))
+            data = {"topics": [{"topic": f"{niche}: idea {seen + i}", "why": f"A fake reason {seen + i}."}
+                               for i in range(1, n + 1)]}
         elif "topics" in props:            # studio/topics.py: numbered on from the existing ones
             m = re.search(r"exactly (\d+) new topics", prompt)
             n = int(m.group(1)) if m else 5

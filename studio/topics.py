@@ -98,8 +98,13 @@ def prompt(channel: dict[str, Any], count: int, existing: list[str]) -> str:
         f"Audience: {channel.get('audience') or 'a general audience'}",
         f"Language: {channel.get('language') or 'en'}",
         f"Videos: {' and '.join(kinds)}",
-        f"Write exactly {count} new topics.",
     ]
+    if channel.get("idea"):
+        lines.append(f"What the creator wants the channel to be: {channel['idea']}")
+    brief = read_research(channel)
+    if brief:
+        lines += ["Research brief (from when the channel was made):", brief[:4000]]
+    lines.append(f"Write exactly {count} new topics.")
     if existing:
         recent = existing[-80:]
         lines.append(f"The channel already has {len(existing)} existing topics; do not repeat these:")
@@ -124,3 +129,248 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
     if not isinstance(raw, list):
         raise ValueError("the LLM returned no topic list")
     return dedupe([str(t) for t in raw], existing)[: int(count)]
+
+
+# ---------- onboarding: research the niche, propose a few topics, write a sample script ----------
+# A new channel starts from what its creator wants (channel.yaml `idea:`). Claude first researches
+# the niche on the web (research.md in the channel folder), then proposes a few topics with a reason
+# each, and writes one sample script with the channel's own writer prompt.
+
+RESEARCH_FILE = "research.md"
+SAMPLE_FILE = "sample-script.md"
+RESEARCH_TIMEOUT = 240.0      # seconds a web research may take before topics come without it
+
+RESEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "trending": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"what": {"type": "string"}, "when": {"type": "string"},
+                           "why": {"type": "string"}, "url": {"type": "string"}},
+            "required": ["what", "when", "why", "url"]}},
+        "brief": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "string"}}},
+    "required": ["trending", "brief", "sources"],
+}
+TREND_DAYS = 30               # "trending" means found in the last this many days
+PROPOSE_SCHEMA = {
+    "type": "object",
+    "properties": {"topics": {"type": "array", "items": {
+        "type": "object", "properties": {"topic": {"type": "string"}, "why": {"type": "string"}},
+        "required": ["topic", "why"]}}},
+    "required": ["topics"],
+}
+
+RESEARCH_SYSTEM = (
+    "You research a niche for a new faceless narrated video channel before anyone picks topics. "
+    "Use web search and fetch pages; never rely on memory for what is current. "
+    "First find what is trending in this niche right now, in the last thirty days before today's date "
+    "(given in the prompt): news and stories people are talking about, new findings or releases, "
+    "videos and sounds taking off on YouTube Shorts, TikTok and Instagram Reels, rising searches "
+    "(Google Trends), busy threads on Reddit and forums, anniversaries and events in the coming weeks. "
+    "Search several of these places, with the month and year in your queries. Put five to eight items in "
+    "`trending`, newest and strongest first: `what` (one specific thing, at most 15 words), `when` "
+    "(its date or the date of the source, YYYY-MM-DD or YYYY-MM), `why` (why this channel's viewers "
+    "would care now, one sentence) and `url` (the page you found it on). Only items you actually found "
+    "on a page with a date in that window; nothing older, nothing invented; each item a different story "
+    "(the same story from two sites is one item). "
+    "Then write `brief` for the channel's writers: what videos in this niche get watched and shared, "
+    "what people search for and ask about, the kinds of stories that hold viewers (a problem, a "
+    "surprising turn, a real person, a number), and what is overdone or risky. Plain bullet points "
+    "under short headings, concrete (names, events, findings, dates), at most 400 words. "
+    "List every URL you relied on in `sources`.")
+RESEARCH_SYSTEM_OFFLINE = (
+    "You prepare a niche brief for a new faceless narrated video channel before anyone picks topics. "
+    "You have no web access: say so in the first line of the brief and work from what you know. "
+    "Cover what videos in this niche get watched and shared, what people ask about, the kinds of "
+    "stories that hold viewers, and what is overdone or risky. Plain bullet points under short "
+    "headings, concrete, at most 300 words. `trending` and `sources` stay empty: without the web you "
+    "cannot know what is trending now.")
+PROPOSE_SYSTEM = (
+    "You pick the first topics for a new faceless narrated video channel, using the creator's own "
+    "description and a research brief with a list of what is trending in the niche now. At least two "
+    "of the topics ride a trending item: the story behind it, or an older true story it makes timely "
+    "again; name the item and its date in `why`. The rest may be evergreen. Each topic is one specific, true, concrete story or question a "
+    "single video can carry: a problem or a surprise first, a real person, place or number inside, "
+    "and a turn the viewer does not see coming. Avoid listicles, generic tips and anything the brief "
+    "calls overdone. `topic` is a short title (at most 12 words; for a series, the premise of the "
+    "whole series in at most 25 words). `why` is one plain sentence (at most 25 words) on why it "
+    "works for this channel's viewers, citing the brief where it can. The topics differ from each "
+    "other in kind, and none repeats a topic the user has already seen.")
+
+
+def research_path(channel: dict[str, Any]) -> Path:
+    return Path(channel["dir"]) / RESEARCH_FILE
+
+
+def read_research(channel: dict[str, Any]) -> str:
+    p = research_path(channel)
+    return p.read_text().strip() if p.is_file() else ""
+
+
+def describe(channel: dict[str, Any]) -> list[str]:
+    """The lines every onboarding prompt starts with: who the channel is for and what it makes."""
+    if is_series(channel):
+        episodes = int((channel.get("series") or {}).get("episodes", 3))
+        kind = f"a series: one story told over {episodes} short vertical episodes, posted in order"
+    else:
+        formats = channel.get("formats") or {}
+        kinds = [k for k, on in (("short vertical videos under a minute (Reels, Shorts, TikTok)",
+                                  "shorts" in formats or not formats),
+                                 ("longer landscape videos of several minutes", "long" in formats)) if on]
+        kind = "standalone videos: " + " and ".join(kinds)
+    lines = [f"Channel: {channel.get('name') or channel.get('slug')}",
+             f"Niche: {channel.get('niche') or channel.get('name') or channel.get('slug')}",
+             f"Audience: {channel.get('audience') or 'a general audience'}",
+             f"Language: {channel.get('language') or 'en'}",
+             f"Videos: {kind}"]
+    if channel.get("idea"):
+        lines.append(f"What the creator wants the channel to be: {channel['idea']}")
+    return lines
+
+
+def _models(settings: dict[str, Any]) -> tuple[str, str]:
+    conf = settings.get("llm") or {}
+    return ((conf.get("models") or {}).get("write") or "claude-sonnet-5-5",
+            (conf.get("effort") or {}).get("check") or "medium")
+
+
+def research(settings: dict[str, Any], channel: dict[str, Any], llm=None) -> dict[str, Any]:
+    """Research the niche (on the web when the LLM can) and write research.md. Returns
+    {brief, sources, web}. A web research that fails or times out falls back to Claude's own
+    knowledge, so onboarding never stops here."""
+    if llm is None:
+        from studio.providers import make_llm
+        llm = make_llm(settings)
+    model, effort = _models(settings)
+    timeout = float((settings.get("llm") or {}).get("research_timeout_seconds") or RESEARCH_TIMEOUT)
+    import datetime
+    today = datetime.date.today()
+    prompt = "\n".join(describe(channel) + [
+        f"Today's date: {today.isoformat()}. Trending means since "
+        f"{(today - datetime.timedelta(days=TREND_DAYS)).isoformat()}.",
+        "Research this niche for the channel above."])
+    data, web = None, False
+    if hasattr(llm, "research_json"):
+        try:
+            data = llm.research_json(system=RESEARCH_SYSTEM, prompt=prompt, schema=RESEARCH_SCHEMA,
+                                     model=model, effort=effort, timeout=timeout).data
+            web = True
+        except Exception as e:          # noqa: BLE001 - any failure: fall back to no web
+            import logging
+            logging.getLogger("studio.topics").warning("web research failed, going on without it: %s", e)
+    if data is None:
+        data = llm.complete_json(system=RESEARCH_SYSTEM_OFFLINE, prompt=prompt, schema=RESEARCH_SCHEMA,
+                                 model=model, effort=effort).data
+    brief = str(data.get("brief") or "").strip()
+    sources = [str(s).strip() for s in data.get("sources") or [] if str(s).strip()]
+    trending = []
+    for t in (data.get("trending") or []) if web else []:   # without the web nothing is "now"
+        if isinstance(t, dict) and str(t.get("what") or "").strip():
+            trending.append({k: re.sub(r"\s+", " ", str(t.get(k) or "")).strip()
+                             for k in ("what", "when", "why", "url")})
+    text = (f"# Research for {channel.get('name') or channel.get('slug')}\n\n"
+            f"{'Researched on the web' if web else 'Written without web access'} on "
+            f"{today.isoformat()}. Topic ideas and the sample script use it; edit it freely, or run "
+            f"`./studio.sh topics research {channel.get('slug')}` again for what is trending then.\n\n")
+    if trending:
+        text += "## Trending now\n\n" + "".join(
+            f"- {t['what']} ({t['when']}): {t['why']}{' ' + t['url'] if t['url'] else ''}\n" for t in trending) + "\n"
+    text += "## Brief\n\n" + brief + "\n"
+    if sources:
+        text += "\n## Sources\n\n" + "".join(f"- {s}\n" for s in sources)
+    research_path(channel).write_text(text)
+    return {"brief": brief, "trending": trending, "sources": sources, "web": web}
+
+
+def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
+            avoid: list[str] = (), llm=None) -> list[dict[str, str]]:
+    """`count` topic ideas with a reason each, from the research brief (researched first when the
+    channel has none). Deduped against the bank and `avoid` (ideas already shown). Not written."""
+    if not 1 <= int(count) <= 20:
+        raise ValueError("count must be between 1 and 20")
+    if llm is None:
+        from studio.providers import make_llm
+        llm = make_llm(settings)
+    brief = read_research(channel)
+    if not brief:
+        research(settings, channel, llm)
+        brief = read_research(channel)
+    model, effort = _models(settings)
+    existing = read(channel)
+    seen = list(existing) + [str(a) for a in avoid]
+    lines = describe(channel) + ["", "Research brief:", brief, "", f"Write exactly {count} topic ideas."]
+    if seen:
+        lines.append("Do not repeat or closely resemble these topics the user has already seen:")
+        lines += [f"- {t}" for t in seen[-80:]]
+    data = llm.complete_json(system=PROPOSE_SYSTEM, prompt="\n".join(lines), schema=PROPOSE_SCHEMA,
+                             model=model, effort=effort).data
+    out: list[dict[str, str]] = []
+    keys = {_key(t) for t in seen}
+    for item in data.get("topics") or []:
+        if not isinstance(item, dict):
+            continue
+        t = clean(item.get("topic") or "")
+        if not t or len(t) > MAX_LEN or _key(t) in keys:
+            continue
+        keys.add(_key(t))
+        out.append({"topic": t, "why": re.sub(r"\s+", " ", str(item.get("why") or "")).strip()})
+    return out[: int(count)]
+
+
+def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None) -> dict[str, Any]:
+    """A sample script for `topic`, written with the channel's own writer prompt (a series: the
+    outline first, then episode one). Returns {script, outline}; nothing is queued or voiced."""
+    from studio import stages
+    from studio.config import channel_view
+    if llm is None:
+        from studio.providers import make_llm
+        llm = make_llm(settings)
+    formats = list(channel.get("formats") or {})
+    view = channel_view(channel, ("shorts" if "shorts" in formats else formats[0]) if formats else None)
+    pipe = view.get("pipeline") or []
+    find = lambda h: next((e for e in pipe if (e.get("handler") or e.get("stage")) == h and e.get("prompt")), None)  # noqa: E731
+    entry = find("script")
+    if entry is None:
+        raise ValueError(f"channel {channel.get('slug')} has no script stage with a prompt")
+    conf = settings.get("llm") or {}
+    system = stages.SYSTEM.replace("{name}", str(channel.get("name") or channel.get("slug"))).replace(
+        "{language}", str(channel.get("language") or "en"))
+
+    def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+        key = e.get("model", "write")
+        prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values)
+        return llm.complete_json(system=system, prompt=prompt, schema=schema,
+                                 model=(conf.get("models") or {}).get(key, key),
+                                 effort=e.get("effort") or (conf.get("effort") or {}).get(key, "medium")).data
+
+    max_seconds = (view.get("video") or {}).get("max_seconds", 60)
+    lo, hi = entry.get("lines") or [4, 8]
+    values = {"topic": clean(topic), "max_seconds": max_seconds, "notes": "", "script_json": "",
+              "min_lines": lo, "max_lines": hi, "niche": channel.get("niche") or "",
+              "audience": channel.get("audience") or "", "idea": channel.get("idea") or "not given",
+              "format": view.get("format") or ""}
+    outline = None
+    o = find("outline")
+    if o is not None:
+        episodes = int((channel.get("series") or {}).get("episodes", 3))
+        outline = call(o, {**values, "episodes": episodes}, stages.OUTLINE_SCHEMA)
+        values.update(stages.series_values(outline, 1, clean(topic)))
+    script = call(entry, values, stages.SCRIPT_SCHEMA)
+    return {"script": script, "outline": outline}
+
+
+def sample_text(topic: str, result: dict[str, Any]) -> str:
+    """The sample as plain text (what sample-script.md holds and setup shows)."""
+    s, o = result.get("script") or {}, result.get("outline")
+    says = [str(line.get("say") or "") for line in s.get("lines") or []]
+    words = sum(len(x.split()) for x in says)
+    out = [f"# Sample script: {s.get('title') or topic}", "", f"Topic: {topic}"]
+    if o:
+        out += [f"Series: {o.get('series_title') or ''} ({len(o.get('episodes') or [])} episodes)",
+                "This is episode one."]
+    out += [f"About {round(words / 2.6)} seconds, {words} words.", ""]
+    out += [f"{i}. {x}" for i, x in enumerate(says, 1)]
+    if s.get("caption"):
+        out += ["", f"Caption: {s['caption']} {' '.join(s.get('hashtags') or [])}".rstrip()]
+    return "\n".join(out) + "\n"
