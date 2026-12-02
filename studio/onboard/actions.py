@@ -226,12 +226,17 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("looks", "list"))
     if name == "skills":
         return Spec(func=local_skills(root))
+    if name == "skill_check":
+        src = skill_source(text(p, "skill", 400))
+        return Spec(func=lambda _note: {"ok": True, "skill": src})
     if name == "voices":
         return Spec(studio("voices", "list"))
     if name == "channel_create":
         niche = text(p, "niche")
-        s = make_slug(niche, root)
-        argv = ["channel", "create", s, "--niche", niche, "--audience", text(p, "audience", 200),
+        again = str(p.get("slug") or "")
+        update = bool(SLUG.match(again)) and (root / "channels" / again).is_dir()
+        s = again if update else make_slug(niche, root)
+        argv = ["channel", "create", s, *(["--update"] if update else []), "--niche", niche, "--audience", text(p, "audience", 200),
                 "--telling", "narrator", "--timezone", host_timezone(), "--language", "en"]
         fmt = choice(p, "format", {"series", "shorts"})
         argv += ["--format", fmt, "--per-day", str(choice(p, "per_day", {1, 2, 3, 5}))]

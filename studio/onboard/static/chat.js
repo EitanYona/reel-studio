@@ -1,14 +1,21 @@
 // The setup chat: Rocco asks one question at a time; every step runs a real ./studio.sh command
 // through the local setup server (studio/onboard/server.py). No framework, no build step.
+//
+// The thread reads top to bottom. The answer buttons for the current question sit in the thread,
+// right under Rocco's latest message; the text box at the bottom shows only when typing is an option.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 const thread = $("thread");
-const S = { ans: {}, token: "", dashboard: "http://localhost:4020", lastWho: "", upJob: null,
-  slug: "", shown: [], idea: "", bible: null, postiz: "none", busy: false };
+const scroller = document.querySelector(".scroll");
+const S = { ans: {}, token: "", dashboard: "http://localhost:4020", lastWho: "", lastCC: null,
+  upJob: null, initDone: false, slug: "", shown: [], set: [], idea: "", bible: null, postiz: "none",
+  busy: false, looks: [], voices: [] };
 const STEPS = ["hello", "connect", "about", "audience", "format", "length", "pace", "look", "voice",
   "ideas", "bible", "sample", "done"];
 const RECOMMENDED_VOICES = ["af_heart", "am_michael", "bf_emma"];
+const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  twenty: 20, thirty: 30 };
 const SVG = {
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
   warn: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>',
@@ -26,7 +33,6 @@ function el(tag, attrs, ...kids) {
     if (k === "class") n.className = v;
     else if (k === "html") n.innerHTML = v;            // only ever our own SVG constants
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else if (k === "style") n.setAttribute("style", v);
     else n.setAttribute(k, v === true ? "" : v);
   }
   for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false)
@@ -34,6 +40,13 @@ function el(tag, attrs, ...kids) {
   return n;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
+const short = (s) => (s.length > 48 ? s.slice(0, 46) + "…" : s);
+
+function scrollDown() {
+  requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
+}
+thread.addEventListener("load", scrollDown, true);     // pictures change the height as they load
 
 function progress(step) {
   const pct = Math.round((STEPS.indexOf(step) / (STEPS.length - 1)) * 100);
@@ -43,59 +56,84 @@ function progress(step) {
 
 // ---- the thread ----------------------------------------------------------------------------
 function claudeRow() {
-  const first = S.lastWho !== "claude";
+  if (S.lastWho === "claude" && S.lastCC) return S.lastCC;
   S.lastWho = "claude";
-  const cc = el("div", { class: "cc" }, first ? el("div", { class: "who" }, "Rocco") : null);
-  const row = el("div", { class: "rowc msg" },
-    el("div", { class: "avc" }, first ? el("img", { class: "av", src: "/static/rocco-head.png", alt: "Rocco" }) : null), cc);
-  thread.append(row);
+  const cc = el("div", { class: "cc" }, el("div", { class: "who" }, "Rocco"));
+  thread.append(el("div", { class: "rowc msg" },
+    el("div", { class: "avc" }, el("img", { class: "av", src: "/static/rocco-head.png", alt: "Rocco" })), cc));
+  S.lastCC = cc;
   return cc;
 }
-function say(text, cls) { const n = el("div", { class: "btext" + (cls ? " " + cls : "") }, text); claudeRow().append(n); return n; }
-function card(node) { claudeRow().append(node); return node; }
-function pose(name, anim, alt) {
-  claudeRow().append(el("img", { class: "pose " + (anim || ""), src: `/static/rocco-${name}.png`, alt }));
-}
+function add(node) { claudeRow().append(node); scrollDown(); return node; }
+function say(text, cls) { return add(el("div", { class: "btext msg" + (cls ? " " + cls : "") }, text)); }
+function card(node) { node.classList.add("msg"); return add(node); }
+function pose(name, anim, alt) { add(el("img", { class: "pose " + (anim || ""), src: `/static/rocco-${name}.png`, alt })); }
 function user(text) {
   S.lastWho = "user";
+  S.lastCC = null;
   thread.append(el("div", { class: "rowu msg" }, el("div", { class: "bu" }, text)));
+  scrollDown();
 }
 async function typing(ms) {
-  const row = el("div", { class: "rowc msg" }, el("div", { class: "avc" }),
-    el("div", { class: "cc" }, el("div", { class: "typing", "aria-label": "Rocco is typing" }, el("span"), el("span"), el("span"))));
-  thread.append(row);
-  await sleep(ms || 700);
-  row.remove();
+  const dots = add(el("div", { class: "typing", "aria-label": "Rocco is typing" }, el("span"), el("span"), el("span")));
+  await sleep(ms || 650);
+  dots.remove();
 }
 
-// ---- the composer: suggestion chips plus free text -----------------------------------------
+// ---- answering: buttons in the thread, and the text box when typing makes sense --------------
 let onText = null;
-function ask({ chips = [], placeholder = "Or type your own answer", text = null, password = false } = {}) {
-  const box = $("chips");
-  box.replaceChildren(...chips.map((c) => el("button", {
-    class: "chip" + (c.rec ? " r" : ""), type: "button",
-    onclick: () => { if (S.busy) return; clearAsk(); user(c.label); c.pick(); },
-  }, c.rec ? el("span", { html: SVG.star, style: "display:inline-flex" }) : null, c.label)));
+// An answer button (a chip, or a button on a card). It works once, only for the current question.
+function answer(label, fn) {
+  if (S.busy) return;
+  clearAsk();
+  user(label);
+  fn();
+}
+function ansButton(cls, label, fn, ...kids) {
+  return el("button", { class: cls + " ans", type: "button", onclick: (ev) => { if (!ev.currentTarget.disabled) answer(label, fn); } },
+    ...(kids.length ? kids : [label]));
+}
+function ask({ chips = [], placeholder = "Type your own answer", text = null, password = false } = {}) {
+  clearAsk(true);
+  if (chips.length) {
+    add(el("div", { class: "answers", role: "group", "aria-label": "Your answer" }, chips.map((c) =>
+      ansButton("chip" + (c.rec ? " r" : ""), c.label, c.pick, c.rec ? el("span", { html: SVG.star, style: "display:inline-flex" }) : null, c.label))));
+  }
   const input = $("say");
+  onText = text;
+  $("comp").hidden = !text;
   input.type = password ? "password" : "text";
   input.placeholder = placeholder;
   input.value = "";
-  input.disabled = !text;
-  onText = text;
-  $("comp").hidden = false;
-  if (text) setTimeout(() => input.focus(), 50);
+  if (text) setTimeout(() => input.focus({ preventScroll: true }), 60);
 }
-function clearAsk() { $("chips").replaceChildren(); $("say").value = ""; $("say").disabled = true; onText = null; }
+function clearAsk(keepCards) {
+  thread.querySelectorAll(".answers").forEach((n) => n.remove());
+  if (!keepCards) thread.querySelectorAll("button.ans").forEach((b) => { b.disabled = true; });
+  $("comp").hidden = true;
+  onText = null;
+}
 $("form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const v = $("say").value.trim();
   if (!v || !onText || S.busy) return;
   const fn = onText, secret = $("say").type === "password";
   clearAsk();
-  user(secret ? "•••••••• (saved, never shown)" : v);
+  user(secret ? "•••••••• (hidden)" : v);
   fn(v);
 });
-$("restart").addEventListener("click", () => location.reload());
+$("restart").addEventListener("click", () => {
+  if (S.busy && !confirm("Something is still running. Start over anyway? What it made so far stays on this Mac.")) return;
+  location.reload();
+});
+
+// Words people type for numbers: "10", "ten", "10 episodes", "two a day".
+function parseNum(t) {
+  const m = String(t).toLowerCase().match(/\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty/);
+  if (!m) return NaN;
+  return /\d/.test(m[0]) ? parseInt(m[0], 10) : NUMBERS[m[0]];
+}
+const listWords = (xs) => xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1];
 
 // ---- the server ----------------------------------------------------------------------------
 async function post(path, body) {
@@ -115,14 +153,16 @@ async function waitJob(id, onLog) {
       if (!v.ok) throw { error: (v.result && v.result.error) || "it didn't work", hint: v.result && v.result.hint, log: v.log };
       return v.result || {};
     }
-    await sleep(1200);
+    await sleep(1000);
   }
 }
-// A card that shows a command running (spinner, its last line of output) and then a tick.
+const quick = async (action, params) => waitJob(await startJob(action, params));
+// A card that shows a command running (spinner and its latest line), then a tick.
 async function work(title, action, params, opts = {}) {
   const spin = el("span", { class: "spin", "aria-hidden": "true" });
   const t2 = el("div", { class: "t2" }, opts.sub || "");
-  const box = card(el("section", { class: "card work", "aria-label": title }, spin, el("div", { style: "min-width:0" }, el("div", { class: "t1" }, title), t2)));
+  const box = card(el("section", { class: "card work", "aria-label": title }, spin,
+    el("div", { style: "min-width:0" }, el("div", { class: "t1" }, title), t2)));
   S.busy = true;
   try {
     const id = opts.job || await startJob(action, params);
@@ -130,20 +170,23 @@ async function work(title, action, params, opts = {}) {
       const last = (v.log || []).filter((l) => !/^\s*[{[]/.test(l)).slice(-1)[0];
       t2.textContent = (last ? last.slice(0, 140) : opts.sub || "") + (v.seconds > 20 ? `  ·  ${v.seconds} s` : "");
     });
-    spin.replaceWith(el("span", { class: "tick", html: SVG.check }));
-    t2.textContent = opts.done || "Done";
+    if (opts.remove) box.remove();
+    else { spin.replaceWith(el("span", { class: "tick", html: SVG.check })); t2.textContent = opts.done || "Done"; }
     return res;
   } catch (e) {
     box.remove();
     throw e;
   } finally { S.busy = false; }
 }
-// Run one step; on failure Rocco says what broke and offers to try again.
+function errorBubble(e) {
+  const b = say(e.error || String(e), "err");
+  if (e.hint) b.append(el("div", { class: "t2", style: "margin-top:4px;color:#7A1426" }, e.hint));
+  if (e.log && e.log.length) b.append(el("pre", {}, e.log.slice(-6).join("\n")));
+}
+// Run one step; when it fails Rocco says what broke and offers to run that step again.
 async function step(fn) {
   try { await fn(); } catch (e) {
-    const b = say(e.error || String(e), "err");
-    if (e.hint) b.append(el("div", { class: "t2", style: "margin-top:4px;color:#7A1426" }, e.hint));
-    if (e.log && e.log.length) b.append(el("pre", {}, e.log.slice(-6).join("\n")));
+    errorBubble(e);
     ask({ chips: [{ label: "Try again", rec: true, pick: () => step(fn) }] });
   }
 }
@@ -157,7 +200,7 @@ async function hello() {
 }
 
 async function checkMac() {
-  const d = await work("Checking this Mac", "detect", {});
+  const d = await work("Checking this Mac", "detect", {}, { remove: true });
   const rows = [
     [d.docker_running, "Docker is running", d.docker_running ? "The studio runs inside it." : "Start Docker Desktop, then tell me."],
     [!!d.claude_on_path, "Claude Code is installed", d.claude_on_path ? "So you can sign in with your Claude plan." : "Not found. You can use an API key instead."],
@@ -167,16 +210,14 @@ async function checkMac() {
     el("div", { class: "ct" }, el("h3", {}, "I checked this Mac"),
       el("span", { class: "pill okp" }, rows.every((r) => r[0]) ? "All set" : "Needs a look")),
     el("div", {}, rows.map(([ok, t, s]) => el("div", { class: "chk" },
-      el("span", { class: "tick", style: ok ? "" : "background:#FFF0C7;color:#7A5300", html: ok ? SVG.check : SVG.warn }),
+      el("span", { class: "tick", style: ok ? null : "background:#FFF0C7;color:#7A5300", html: ok ? SVG.check : SVG.warn }),
       el("div", {}, el("div", { class: "t1" }, t), el("div", { class: "t2" }, s)))))));
   S.claudeCode = !!d.claude_on_path;
-  if (!d.docker_running) {
-    return ask({ chips: [{ label: "I started Docker", rec: true, pick: () => step(checkMac) }] });
-  }
-  let auth = {};
-  try { auth = d.env_file ? await (async () => (await waitJob(await startJob("auth_status", {}))))() : {}; } catch (_) { auth = {}; }
-  const sec = auth.secrets || {};
+  if (!d.docker_running) return ask({ chips: [{ label: "I started Docker", rec: true, pick: () => step(checkMac) }] });
+  let sec = {};
+  if (d.env_file) { try { sec = (await quick("auth_status", {})).secrets || {}; } catch (_) { sec = {}; } }
   if (sec.CLAUDE_CODE_OAUTH_TOKEN || sec.ANTHROPIC_API_KEY) {
+    S.initDone = true;
     connected(sec.CLAUDE_CODE_OAUTH_TOKEN ? "plan" : "key", true);
     startUp();
     return about();
@@ -193,22 +234,32 @@ async function connect() {
   chips.push({ label: "Use an API key", rec: !S.claudeCode, pick: askKey });
   ask({ chips });
 }
+async function init(llm) {
+  if (S.initDone === llm) return;
+  await work("Getting the studio ready", "init", { llm }, { sub: "The first time builds it, which takes a few minutes." });
+  S.initDone = llm;
+}
 async function signIn() {
-  await work("Getting the studio ready", "init", { llm: "claude-code" }, { sub: "The first time builds it, which takes a few minutes." });
+  await init("claude-code");
   await work("Waiting for you in the browser", "claude_login", {}, { sub: "Approve Reel Studio in the Claude tab that just opened." });
   connected("plan");
   startUp();
   await about();
 }
-function askKey() {
-  say("Paste your Anthropic API key below. You can make one at console.anthropic.com, under Settings, API keys.");
-  ask({ placeholder: "sk-ant-api…", password: true, text: (key) => step(async () => {
-    await work("Getting the studio ready", "init", { llm: "anthropic" }, { sub: "The first time builds it, which takes a few minutes." });
-    await work("Saving your key", "save_key", { key });
+function askKey(again) {
+  say(again ? "Paste it once more. An Anthropic API key starts with sk-ant-api."
+    : "Paste your Anthropic API key below. You can make one at console.anthropic.com, under Settings, API keys.");
+  const chips = S.claudeCode ? [{ label: "Sign in with Claude instead", pick: () => step(signIn) }] : [];
+  ask({ chips, placeholder: "sk-ant-api…", password: true, text: async (key) => {
+    if (!/^sk-ant-api\d\d-[A-Za-z0-9_-]{20,}$/.test(key)) { say("That doesn't look like an API key.", "err"); return askKey(true); }
+    try {
+      await init("anthropic");
+      await work("Saving your key", "save_key", { key });
+    } catch (e) { errorBubble(e); return askKey(true); }
     connected("key");
     startUp();
     await about();
-  }) });
+  } });
 }
 function connected(how, already) {
   card(el("section", { class: "card conn", "aria-label": "Claude connected" },
@@ -226,128 +277,153 @@ async function about() {
   progress("about");
   await typing();
   pose("think", "sway", "Rocco thinking, paw on chin");
-  say("Now the fun part. What is your channel about? One sentence is plenty.");
+  say("Now the fun part. What is your channel about? Pick one, or write your own in a sentence.");
   const pick = (v) => { S.ans.niche = v; audience(); };
   ask({ placeholder: "Describe your channel in your own words", text: pick, chips: [
-    { label: "Two kids explore the world of dinosaurs; every episode is a real discovery", rec: true, pick: () => pick("Two kids explore the world of dinosaurs; every episode is a real discovery") },
-    { label: "True survival stories, one lesson each", pick: () => pick("True survival stories, one lesson each") },
-    { label: "How everyday things work", pick: () => pick("How everyday things work") }] });
+    "Two kids explore the world of dinosaurs; every episode is a real discovery",
+    "True survival stories, one lesson each", "How everyday things work", "Space facts that sound made up"]
+    .map((l, i) => ({ label: l, rec: i === 0, pick: () => pick(l) })) });
 }
 async function audience() {
   progress("audience");
   await typing();
   say("Love it. Who is watching?");
   const pick = (v) => { S.ans.audience = v; format(); };
-  ask({ text: pick, chips: ["Kids 6 to 10 and their parents", "Curious teens", "Grown-ups who love science"]
+  ask({ text: pick, placeholder: "Or describe them", chips: ["Kids 6 to 10 and their parents", "Curious teens", "Grown-ups who love science", "Everyone"]
     .map((l, i) => ({ label: l, rec: i === 0, pick: () => pick(l) })) });
 }
-async function format() {
+async function format(again) {
   progress("format");
   await typing();
-  say("For a story like this, I'd make it a series: short episodes that each end on a cliffhanger, so people come back for the next one. Standalone Reels suit one-off facts better.");
-  say("A series, or standalone Reels?");
+  if (!again) say("Two ways to go. Standalone Reels: each video is complete on its own, good for facts, tips and news. A series: short episodes that each end on a cliffhanger, so people come back for the next one; good for true stories.");
+  say(again ? "Sorry, I didn't catch that. A series, or standalone Reels?" : "A series, or standalone Reels?");
   const pick = (v) => { S.ans.format = v; length(); };
-  ask({ text: (t) => pick(/reel|short/i.test(t) ? "shorts" : "series"), chips: [
-    { label: "A series", rec: true, pick: () => pick("series") },
-    { label: "Standalone Reels", pick: () => pick("shorts") }] });
+  ask({ chips: [{ label: "A series", rec: true, pick: () => pick("series") }, { label: "Standalone Reels", pick: () => pick("shorts") }],
+    text: (t) => /reel|short|standalone|single|one.?off|separate/i.test(t) ? pick("shorts")
+      : /series|serial|episode|story/i.test(t) ? pick("series") : format(true) });
 }
-async function length() {
+async function length(again) {
   progress("length");
   await typing();
-  const num = (t, ok, fb) => { const n = parseInt(t, 10); return ok.includes(n) ? n : fb; };
-  if (S.ans.format === "shorts") {
-    say("How many Reels a day? Three is a good start.");
-    const pick = (n) => { S.ans.perDay = n; look(); };
-    return ask({ text: (t) => pick(num(t, [1, 2, 3, 5], 3)), chips: [1, 2, 3, 5].map((n) => ({ label: `${n} a day`, rec: n === 3, pick: () => pick(n) })) });
-  }
-  say("How long should season one be? Every season starts with a bible (the cast, the places, the rules and every episode's beats), and you approve it before anything is made.");
-  const pick = (n) => { S.ans.episodes = n; pace(); };
-  ask({ text: (t) => pick(num(t, [6, 10, 20, 30], 10)), chips: [6, 10, 20, 30].map((n) => ({ label: `${n} episodes`, rec: n === 10, pick: () => pick(n) })) });
+  const reels = S.ans.format === "shorts";
+  const ok = reels ? [1, 2, 3, 5] : [6, 10, 20, 30];
+  const rec = reels ? 3 : 10;
+  const pick = (n) => { if (reels) { S.ans.perDay = n; S.ans.episodes = null; look(); } else { S.ans.episodes = n; pace(); } };
+  say(again ? `I can do ${listWords(ok.map(String))}. Which one?`
+    : reels ? "How many Reels a day? Three is a good start."
+    : "How long should season one be? Every season starts with a bible (the cast, the places, the rules and every episode's beats), and you approve it before anything is made.");
+  ask({ placeholder: "Or type a number", text: (t) => ok.includes(parseNum(t)) ? pick(parseNum(t)) : length(true),
+    chips: ok.map((n) => ({ label: reels ? `${n} a day` : `${n} episodes`, rec: n === rec, pick: () => pick(n) })) });
 }
-async function pace() {
+async function pace(again) {
   progress("pace");
   await typing();
-  say("And how many episodes a day?");
+  say(again ? "I can do one, two or three a day. Which one?" : "And how many episodes a day?");
   const pick = (n) => { S.ans.perDay = n; look(); };
-  ask({ text: (t) => pick([1, 2, 3].includes(parseInt(t, 10)) ? parseInt(t, 10) : 1),
+  ask({ placeholder: "Or type a number", text: (t) => [1, 2, 3].includes(parseNum(t)) ? pick(parseNum(t)) : pace(true),
     chips: [1, 2, 3].map((n) => ({ label: `${n} a day`, rec: n === 1, pick: () => pick(n) })) });
 }
 
 async function look() {
   progress("look");
   await typing();
-  let looks = [], skills = [];
-  try {
-    const [a, b] = await Promise.all([startJob("looks", {}), startJob("skills", {})]);
-    looks = ((await waitJob(a)).looks || []);
-    skills = ((await waitJob(b)).skills || []);
-  } catch (_) { /* the chips below still work */ }
-  say("Now the look. Pick a built-in look, or use a video skill you already have.");
-  const pickLook = (name) => { S.ans.look = name; S.ans.skill = ""; step(voice); };
-  const pickSkill = (path, label) => { S.ans.skill = path; S.ans.look = ""; S.ans.skillName = label; step(voice); };
-  const choose = (fn, label) => () => { if (S.busy || $("chips").childElementCount === 0) return; clearAsk(); user(label); fn(); };
+  let skills = [];
+  if (!S.looks.length) {
+    try {
+      const [a, b] = await Promise.all([startJob("looks", {}), startJob("skills", {})]);
+      S.looks = (await waitJob(a)).looks || [];
+      skills = (await waitJob(b)).skills || [];
+    } catch (_) { /* the chips below still work */ }
+  }
+  S.skills = skills.length ? skills : S.skills || [];
+  const names = S.looks.map((l) => l.name);
+  const pickLook = (name) => { S.ans.look = name; S.ans.skill = ""; S.ans.skillName = ""; step(voice); };
   const sw = (l) => {
     const pal = (l.palette && l.palette.length ? l.palette : [l.accent || "#7553FF"]).slice(0, 3);
     return el("span", { class: "sw", "aria-hidden": "true" }, pal.map((c) => el("span", { style: `background:${/^#[0-9a-fA-F]{3,8}$/.test(c) ? c : "#ccc"}` })));
   };
+  say("Now the look. Pick a built-in look, or use a video skill you already have.");
   card(el("section", { class: "card", "aria-label": "Pick a look" },
     el("div", { class: "lab" }, "Built-in looks"),
-    el("div", { class: "looks" }, looks.map((l) => el("button", { class: "look", type: "button", title: l.description || "",
-      onclick: choose(() => pickLook(l.name), cap(l.name)) }, sw(l), el("span", { class: "ln" }, cap(l.name))))),
+    el("div", { class: "looks" }, S.looks.map((l) => ansButton("look", cap(l.name), () => pickLook(l.name), sw(l), el("span", { class: "ln" }, cap(l.name))))),
     el("div", { class: "sep" }),
     el("div", { class: "lab" }, "Or a video skill you have"),
     el("div", { class: "skills" },
-      skills.map((s) => el("button", { class: "sk", type: "button", onclick: choose(() => pickSkill(s.path, s.name), "Use my skill: " + s.name) },
+      S.skills.map((s) => ansButton("sk", "Use my skill: " + s.name, () => step(() => useSkill(s.path, s.name)),
         el("span", {}, el("span", { class: "t1" }, s.name), " ", el("span", { class: "t2" }, "on this Mac")), el("span", { html: SVG.arrow }))),
-      el("button", { class: "sk", type: "button", onclick: choose(askSkill, "Another skill") },
+      ansButton("sk", "Another skill", askSkill,
         el("span", {}, el("span", { class: "t1" }, "Another folder or a GitHub link"), " ", el("span", { class: "t2" }, "any folder with a SKILL.md")), el("span", { html: SVG.arrow }))),
     el("div", { class: "tip" }, el("span", { html: SVG.bulb }), el("span", {}, "Want a new style? ",
       el("a", { href: "https://github.com/lemomo-ai/lemo-opuscar", target: "_blank", rel: "noopener" }, "Lemo-Opuscar"),
       " has about a hundred film styles. Install it as a Claude Code skill, then point me at it. It is not bundled with Reel Studio."))));
-  const names = looks.map((l) => l.name);
   const rec = names.includes("paper") ? "paper" : names[0] || "midnight";
-  ask({ text: (t) => { const n = t.toLowerCase().trim(); names.includes(n) ? pickLook(n) : (S.ans.skill = t, S.ans.skillName = t, voice()); },
-    placeholder: "A look's name, a skill folder or a GitHub link",
-    chips: [{ label: cap(rec), rec: true, pick: () => pickLook(rec) },
-      ...names.filter((n) => n !== rec).slice(0, 2).map((n) => ({ label: cap(n), pick: () => pickLook(n) }))] });
+  ask({ placeholder: "A look's name, a skill folder or a GitHub link",
+    text: (t) => { const n = t.toLowerCase().trim(); if (names.includes(n)) return pickLook(n);
+      if (/^(~|\/|\.|https?:\/\/)/.test(t.trim())) return step(() => useSkill(t.trim(), t.trim()));
+      say(`I don't know a look called “${t}”. Pick one above, or paste a skill folder or GitHub link.`); return reaskLook(); },
+    chips: [rec, ...names.filter((n) => n !== rec).slice(0, 3)].map((n, i) => ({ label: cap(n), rec: i === 0, pick: () => pickLook(n) })) });
+}
+function reaskLook() {
+  const names = S.looks.map((l) => l.name);
+  ask({ placeholder: "A look's name, a skill folder or a GitHub link",
+    text: (t) => { const n = t.toLowerCase().trim(); if (names.includes(n)) { S.ans.look = n; S.ans.skill = ""; return step(voice); }
+      if (/^(~|\/|\.|https?:\/\/)/.test(t.trim())) return step(() => useSkill(t.trim(), t.trim()));
+      say("Still not a look I know."); return reaskLook(); },
+    chips: names.slice(0, 4).map((n) => ({ label: cap(n), pick: () => { S.ans.look = n; S.ans.skill = ""; step(voice); } })) });
 }
 function askSkill() {
   say("Paste the folder of your skill (the one with SKILL.md in it) or a GitHub link.");
-  ask({ placeholder: "~/my-skill or https://github.com/…", text: (t) => { S.ans.skill = t; S.ans.skillName = t; S.ans.look = ""; step(voice); } });
+  ask({ placeholder: "~/my-skill or https://github.com/…", text: (t) => step(() => useSkill(t, t)),
+    chips: [{ label: "Back to the built-in looks", pick: () => reaskLook() }] });
 }
-const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
+async function useSkill(src, name) {
+  let r;
+  try { r = await work("Checking your skill", "skill_check", { skill: src }, { remove: true }); }
+  catch (e) { errorBubble(e); return askSkill(); }
+  S.ans.skill = r.skill || src;
+  S.ans.skillName = name;
+  S.ans.look = "";
+  await voice();
+}
 
-async function voice() {
+async function voice(again) {
   progress("voice");
   await typing();
-  pose("listen", "sway", "Rocco listening to his headset");
-  const r = await work("Loading the narrator voices", "voices", {}, { sub: "They run right here on this Mac." });
-  const voices = r.voices || [];
-  if (!voices.length) throw { error: "I couldn't find any narrator voices", hint: "is Docker still running?" };
+  if (!S.voices.length) {
+    pose("listen", "sway", "Rocco listening to his headset");
+    const r = await work("Loading the narrator voices", "voices", {}, { sub: "They run right here on this Mac.", remove: true });
+    S.voices = r.voices || [];
+    if (!S.voices.length) throw { error: "I couldn't find any narrator voices", hint: "is Docker still running?" };
+  }
+  const voices = S.voices;
   const recs = RECOMMENDED_VOICES.map((id) => voices.find((v) => v.id === id)).filter(Boolean);
   const list = (recs.length ? recs : voices).slice(0, 6);
-  say("Who narrates? You'll hear the voice in your sample video.");
   const pick = (v) => { S.ans.voice = v.id; S.ans.voiceName = v.name || v.id; step(createChannel); };
-  card(el("section", { class: "card", "aria-label": "Narrator voices" }, el("div", { class: "voices" },
-    list.map((v, i) => el("div", { class: "vo" },
-      el("div", { style: "flex:1 1 auto;min-width:0" },
-        el("div", { class: "t1" }, v.name || v.id, " ", i === 0 ? el("span", { class: "rec" }, "Suggested") : null),
-        el("div", { class: "t2" }, v.description || v.id)),
-      el("button", { class: "sm", type: "button", onclick: () => { if (S.busy || $("chips").childElementCount === 0) return; clearAsk(); user(v.name || v.id); pick(v); } }, "Choose"))))));
-  ask({ text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase())); v ? pick(v) : pick(list[0]); },
-    placeholder: "Or type a voice's name",
+  if (again) say("I don't have a voice by that name. Pick one of these.");
+  else {
+    say("Who narrates? You'll hear the voice in your sample video.");
+    card(el("section", { class: "card", "aria-label": "Narrator voices" }, el("div", { class: "voices" },
+      list.map((v, i) => el("div", { class: "vo" },
+        el("div", { style: "flex:1 1 auto;min-width:0" },
+          el("div", { class: "t1" }, v.name || v.id, " ", i === 0 ? el("span", { class: "rec" }, "Suggested") : null),
+          el("div", { class: "t2" }, v.description || v.id)),
+        ansButton("sm", v.name || v.id, () => pick(v), "Choose"))))));
+  }
+  ask({ placeholder: "Or type a voice's name",
+    text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase().trim())); return v ? pick(v) : voice(true); },
     chips: list.slice(0, 3).map((v, i) => ({ label: v.name || v.id, rec: i === 0, pick: () => pick(v) })) });
 }
 
 async function createChannel() {
   const a = S.ans;
-  const r = await work("Creating your channel", "channel_create", { niche: a.niche, audience: a.audience,
-    format: a.format, per_day: a.perDay, episodes: a.episodes, look: a.look, skill: a.skill, voice: a.voice });
-  S.slug = r.channel;
-  step(ideas);
+  const r = await work(S.slug ? "Updating your channel" : "Creating your channel", "channel_create", { slug: S.slug || undefined,
+    niche: a.niche, audience: a.audience, format: a.format, per_day: a.perDay, episodes: a.episodes,
+    look: a.look, skill: a.skill, voice: a.voice });
+  S.slug = r.channel || S.slug;
+  step(research);
 }
 
-async function ideas() {
+async function research() {
   progress("ideas");
   await typing();
   pose("read", "", "Rocco reading a book with a magnifying glass");
@@ -362,29 +438,41 @@ async function ideas() {
   await propose(3, []);
 }
 async function propose(count, keep) {
-  const r = await work(count === 1 ? "Finding another idea" : "Thinking up ideas for season one", "propose",
-    { slug: S.slug, count, avoid: S.shown.map((i) => i.topic) });
-  const fresh = (r.ideas || []).slice(0, count);
-  const set = keep.concat(fresh).slice(0, 3);
+  const r = await work(count === 1 ? "Finding another idea" : "Thinking up ideas", "propose",
+    { slug: S.slug, count, avoid: S.shown.map((i) => i.topic).slice(-40) }, { remove: true });
+  const fresh = (r.ideas || []).filter((x) => x && x.topic).slice(0, count);
+  if (!fresh.length && S.set.length) {
+    say("That's all the new ideas I have right now. Pick one of these, or write your own.");
+    return showIdeas(S.set, true);
+  }
   S.shown = S.shown.concat(fresh);
-  say(count === 1 ? "Swapped the third one." : keep.length || S.shown.length > 3 ? "Here are three different ones." : "Here are three ideas. Pick one, swap one, or I'll show you three others.");
-  const pick = (idea) => step(() => chooseIdea(idea, set));
-  card(el("div", { class: "ideas" }, set.map((x, i) => el("article", { class: "idea" },
-    el("span", { class: "num" }, String(i + 1)), el("div", { class: "it" }, x.topic),
-    x.why ? el("div", { class: "why" }, el("b", {}, "Why it works: "), x.why) : null,
-    el("button", { class: "sm use", type: "button", onclick: () => { if (S.busy || $("chips").childElementCount === 0) return; clearAsk(); user("Let's go with: " + x.topic); pick(x); } }, "Pick this one")))));
-  ask({ text: (t) => step(() => chooseIdea({ topic: t }, set)), placeholder: "Or write your own idea", chips: [
-    { label: "Go with: " + short(set[0].topic), rec: true, pick: () => pick(set[0]) },
-    { label: "Swap one", pick: () => step(() => propose(1, set.slice(0, 2))) },
-    { label: "Show 3 others", pick: () => step(() => propose(3, [])) }] });
+  const set = keep.concat(fresh).slice(0, 3);
+  const first = !S.set.length;
+  S.set = set;
+  say(first ? "Here are three ideas. Pick one, swap one, or I'll show you three others."
+    : count === 1 ? "Swapped the third one." : "Here are three different ones.");
+  showIdeas(set);
 }
-const short = (s) => (s.length > 48 ? s.slice(0, 46) + "…" : s);
+function showIdeas(set, noCard) {
+  const pick = (idea) => step(() => chooseIdea(idea, set));
+  if (!noCard) {
+    card(el("div", { class: "ideas" }, set.map((x, i) => el("article", { class: "idea" },
+      el("span", { class: "num" }, String(i + 1)), el("div", { class: "it" }, x.topic),
+      x.why ? el("div", { class: "why" }, el("b", {}, "Why it works: "), x.why) : null,
+      ansButton("sm use", "Let's go with: " + x.topic, () => pick(x), "Pick this one")))));
+  }
+  const chips = [{ label: "Go with: " + short(set[0].topic), rec: true, pick: () => pick(set[0]) }];
+  if (set.length >= 3) chips.push({ label: "Swap the third one", pick: () => step(() => propose(1, set.slice(0, 2))) });
+  chips.push({ label: "Show 3 others", pick: () => step(() => propose(3, [])) });
+  ask({ text: (t) => pick({ topic: t, own: true }), placeholder: "Or write your own idea", chips });
+}
 
 async function chooseIdea(idea, set) {
   S.idea = idea.topic;
-  // Save the three ideas as topics and top the bank up to ten, in the background.
-  startJob("topics_add", { slug: S.slug, topics: set.map((x) => x.topic) })
-    .then(waitJob).then(() => startJob("propose", { slug: S.slug, count: 7, add: true, avoid: S.shown.map((x) => x.topic) }))
+  const keep = set.map((x) => x.topic).filter((t) => t !== idea.topic);
+  // Save the ideas as topics (yours first) and top the bank up to ten, in the background.
+  startJob("topics_add", { slug: S.slug, topics: [idea.topic, ...keep].slice(0, 10) })
+    .then(waitJob).then(() => startJob("propose", { slug: S.slug, count: 7, add: true, avoid: S.shown.map((x) => x.topic).slice(-40) }))
     .catch(() => {});
   if (S.ans.format === "series") return bible("draft");
   return sample(S.idea);
@@ -400,7 +488,7 @@ async function bible(mode, notes) {
   S.bible = b;
   const eps = [];
   (b.arcs || []).forEach((a) => (a.episodes || []).forEach((e) => eps.push(e)));
-  say(`Here is the season one bible for “${b.title || S.idea}”. Every episode follows it, so give it a read.`);
+  say(mode === "revise" ? "Done. Here is the new version." : `Here is the season one bible for “${b.title || S.idea}”. Every episode follows it, so give it a read.`);
   card(el("section", { class: "card bib", "aria-label": "Season bible" },
     el("div", { class: "ct" }, el("span", { class: "t2" }, "Season one bible"), el("span", { class: "pill okp" }, `${r.episodes || eps.length} episodes`)),
     el("h3", { class: "btitle" }, b.title || S.idea),
@@ -411,14 +499,18 @@ async function bible(mode, notes) {
       el("div", { class: "ep" }, el("span", { class: "en" }, String(i + 1)), el("div", {}, el("div", { class: "t1" }, e.title),
         e.cliffhanger ? el("div", { class: "cl" }, el("b", {}, "Cliffhanger: "), e.cliffhanger) : null))))] : null,
     eps.length > 6 ? el("div", { class: "t2", style: "margin-top:8px" }, `And ${eps.length - 6} more in the full bible: ${r.file || ""}`) : null));
+  bibleAsk();
+}
+function bibleAsk() {
+  const b = S.bible || {};
   ask({ text: (t) => step(() => bible("revise", t)), placeholder: "Or tell me what to change", chips: [
     { label: "Approve it", rec: true, pick: () => step(async () => { await work("Approving season one", "season_approve", { slug: S.slug }); await sample(b.logline || b.premise || S.idea); }) },
     { label: "Change something", pick: () => {
       say("What should change? Pick one, or tell me in your own words.");
       const rev = (t) => step(() => bible("revise", t));
       ask({ placeholder: "For example: make the kids a bit older", text: rev,
-        chips: ["Make it funnier", "Bigger cliffhangers", "Simpler words for younger kids", "Add a new character"]
-          .map((l) => ({ label: l, pick: () => rev(l) })) });
+        chips: [...["Make it funnier", "Bigger cliffhangers", "Simpler words for younger kids", "Add a new character"]
+          .map((l) => ({ label: l, pick: () => rev(l) })), { label: "Never mind, keep it", pick: () => { say("Okay, keeping it."); bibleAsk(); } }] });
     } },
     { label: "Write another", pick: () => step(() => bible("draft")) }] });
 }
@@ -455,47 +547,59 @@ async function done() {
   const rows = [["About", a.niche], ["Watching", a.audience],
     ["Format", a.format === "series" ? `Series, ${a.episodes} episodes, ${a.perDay} a day` : `Reels, ${a.perDay} a day`],
     ["First up", (S.bible && S.bible.title) || S.idea], ["Look", a.look ? cap(a.look) : a.skillName], ["Voice", a.voiceName || "Default"]];
-  const postTitle = el("div", { class: "t1" }, "Post automatically (optional)");
-  const postSub = el("div", { class: "t2" }, "Connect Postiz to post for you. Skip it and nothing is posted; finished videos wait in the dashboard.");
+  S.postTitle = el("div", { class: "t1" }, "Post automatically (optional)");
+  S.postSub = el("div", { class: "t2" }, "Connect Postiz to post for you. Skip it and nothing is posted; finished videos wait in the dashboard.");
   const conf = el("div", { class: "conf", "aria-hidden": "true" }, ["#7553FF", "#FDB81B", "#FF45A8", "#C2EF4E", "#7553FF", "#FF45A8", "#FDB81B"]
     .map((c, i) => el("span", { style: `left:${8 + i * 14}%;background:${c};animation-delay:${(i * 0.37) % 1.5}s` })));
   card(el("section", { class: "card done", "aria-label": "Your studio is ready" }, conf,
     el("div", { class: "ct" }, el("h3", {}, "Your channel"), el("span", { class: "pill okp" }, "Ready")),
     el("div", { class: "sum" }, rows.map(([k, v]) => el("div", {}, el("div", { class: "sk2" }, k), el("div", { class: "sv" }, v || "")))),
-    el("div", { class: "post" }, el("div", { style: "flex:1 1 260px;min-width:0" }, postTitle, postSub,
+    el("div", { class: "post" }, el("div", { style: "flex:1 1 260px;min-width:0" }, S.postTitle, S.postSub,
       el("div", { class: "plats", style: "margin-top:6px" }, ["YouTube", "TikTok", "Instagram", "Facebook"].map((p) => el("span", { class: "plat" }, p)))))));
-  const finish = { label: "Start making videos", rec: true, pick: () => step(go) };
-  const postiz = (label) => ({ label, pick: () => step(async () => {
-    if (/own/i.test(label)) return ownPostiz(postTitle, postSub, finish);
-    await work("Setting up Postiz", "postiz_bundled", {});
-    S.postiz = "bundled";
-    postTitle.textContent = "Postiz is set up";
-    postSub.textContent = "Once the studio starts, open localhost:4007 and connect your accounts there.";
-    ask({ chips: [finish] });
-  }) });
-  ask({ chips: [finish, postiz("Connect Postiz (built in)"), postiz("I have my own Postiz")] });
+  finalAsk();
 }
-function ownPostiz(title, sub, finish) {
-  say("What's your Postiz address?");
-  ask({ placeholder: "https://postiz.example.com", text: (url) => {
-    say("And its API key? It goes straight into this Mac's settings.");
-    ask({ placeholder: "Postiz API key", password: true, text: (key) => step(async () => {
-      await work("Connecting Postiz", "postiz_own", { url, key });
-      S.postiz = "own";
-      title.textContent = "Postiz connected";
-      sub.textContent = "Finished videos go out on the schedule you picked.";
-      ask({ chips: [finish] });
+function finalAsk() {
+  const chips = [{ label: "Start making videos", rec: true, pick: () => step(go) }];
+  if (S.postiz === "none") {
+    chips.push({ label: "Connect Postiz (built in)", pick: () => step(async () => {
+      await work("Setting up Postiz", "postiz_bundled", {});
+      S.postiz = "bundled";
+      S.postTitle.textContent = "Postiz is set up";
+      S.postSub.textContent = "Once the studio starts, open localhost:4007 and connect your accounts there.";
+      say("Postiz is set up. After the studio starts, connect your accounts at localhost:4007.");
+      finalAsk();
     }) });
-  } });
+    chips.push({ label: "I have my own Postiz", pick: ownPostiz });
+  }
+  ask({ chips });
+}
+function ownPostiz() {
+  say("What's your Postiz address?");
+  ask({ placeholder: "https://postiz.example.com", chips: [{ label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }],
+    text: (url) => {
+      if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url)) { say("That isn't a web address. It starts with https://", "err"); return ownPostiz(); }
+      say("And its API key? It goes straight into this Mac's settings.");
+      ask({ placeholder: "Postiz API key", password: true, chips: [{ label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }],
+        text: async (key) => {
+          try { await work("Connecting Postiz", "postiz_own", { url, key }); }
+          catch (e) { errorBubble(e); return ownPostiz(); }
+          S.postiz = "own";
+          S.postTitle.textContent = "Postiz connected";
+          S.postSub.textContent = "Finished videos go out on the schedule you picked.";
+          finalAsk();
+        } });
+    } });
 }
 
 async function go() {
   if (!S.upJob) S.upJob = await startJob("up", {});
-  await work("Starting the studio", null, null, { job: S.upJob, sub: "The first time downloads the voice. A few minutes." }).catch((e) => { S.upJob = null; throw e; });
+  try {
+    await work("Starting the studio", null, null, { job: S.upJob, sub: "The first time downloads the voice. A few minutes." });
+  } catch (e) { S.upJob = null; throw e; }
   await work("Switching your channel on", "channel_on", { slug: S.slug });
   if (S.postiz === "bundled") await work("Starting Postiz", "postiz_start", {});
   say("All running! Taking you to the dashboard.");
-  $("comp").hidden = true;
+  clearAsk();
   await sleep(1500);
   post("/api/finish").catch(() => {});
   location.href = S.dashboard;

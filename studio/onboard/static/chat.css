@@ -11,8 +11,8 @@ a{color:#6A45F5}a:hover{color:#4E2FB0}
 .fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#7553FF,#FF45A8);transition:width .6s cubic-bezier(.3,1.2,.5,1)}
 .ghost{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid rgba(255,255,255,.25);background:none;color:#FFFFFF;font:500 14px Rubik,system-ui,sans-serif;cursor:pointer}
 .ghost:hover{background:rgba(255,255,255,.12);color:#FFFFFF}
-.scroll{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column-reverse}
-.thread{width:100%;max-width:720px;margin:0 auto;padding:36px 20px 28px;display:flex;flex-direction:column;gap:12px}
+.scroll{flex:1 1 auto;min-height:0;overflow-y:auto}
+.thread{width:100%;max-width:720px;margin:0 auto;padding:32px 20px 48px;display:flex;flex-direction:column;gap:12px}
 .msg{animation:rise .42s cubic-bezier(.2,.9,.3,1) both}
 @keyframes rise{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
 .rowc{display:flex;gap:12px;align-items:flex-start}
@@ -156,3 +156,9 @@ tr:last-child td{border-bottom:0}
 .chip[disabled],.sm[disabled],.send[disabled]{opacity:.5;cursor:not-allowed;transform:none}
 .inrow input[type=password]{letter-spacing:.1em}
 .look img{width:100%;height:58px;object-fit:cover;border-radius:9px;display:block}
+
+.answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.answers .chip{min-height:44px}
+button.ans[disabled]{opacity:.55;cursor:default;transform:none;box-shadow:none}
+.look.ans[disabled]:hover,.sk.ans[disabled]:hover,.idea:has(.ans[disabled]):hover{transform:none;box-shadow:none}
+.comp{animation:rise .3s ease both}
