@@ -789,34 +789,63 @@ season_bible() {
   done
 }
 
-# show_sample FILE: sample-script.md on screen, its breakdown table as aligned columns
+# show_sample FILE: sample-script.md on screen, its breakdown as a table with lines. Narrow
+# terminals put the on-screen headline under the spoken line instead of in its own column.
 show_sample() {
-  local w; w=$(( $(tui_cols) - 42 )); [ "$w" -ge 24 ] || w=24
-  awk -v W="$w" -v B="$C_B" -v D="$C_DIM" -v Z="$C_0" -v A="$C_ACC" '
+  local cols; cols="$(tui_cols)"
+  LC_ALL=C awk -v C="$cols" -v B="$C_B" -v D="$C_DIM" -v Z="$C_0" -v A="$C_ACC" '
     function trim(x) { gsub(/^ +| +$/, "", x); return x }
-    function row(n, beat, tm, text, col,   k, i, words, line, out, first) {
-      k = split(text, words, " "); line = ""; first = 1
+    function dl(x) { gsub(/[\200-\277]/, "", x); return length(x) }   # characters, not bytes
+    function rep(ch, n,   o) { o = ""; while (n-- > 0) o = o ch; return o }
+    function wrap(text, w, out,   k, i, words, line, n) {     # -> out[1..n], returns n
+      k = split(text, words, " "); line = ""; n = 0
       for (i = 1; i <= k; i++) {
-        if (line != "" && length(line) + 1 + length(words[i]) > W) {
-          if (first) printf "    %s%-3s %-20s %-9s%s %s\n", col, n, beat, tm, Z, line
-          else printf "    %-34s %s\n", "", line
-          first = 0; line = words[i]
-        } else line = (line == "" ? words[i] : line " " words[i])
+        while (dl(words[i]) > w) { if (line != "") { out[++n] = line; line = "" }
+                                       out[++n] = substr(words[i], 1, w); words[i] = substr(words[i], w + 1) }
+        if (line != "" && length(line) + 1 + dl(words[i]) > w) { out[++n] = line; line = words[i] }
+        else line = (line == "" ? words[i] : line " " words[i])
       }
-      if (first) printf "    %s%-3s %-20s %-9s%s %s\n", col, n, beat, tm, Z, line
-      else if (line != "") printf "    %-34s %s\n", "", line
+      if (line != "" || n == 0) out[++n] = line
+      return n
+    }
+    function rule(l, m, r,   i, o) {
+      o = "    " D l
+      for (i = 1; i <= NC; i++) o = o rep("─", WD[i] + 2) (i < NC ? m : r)
+      print o Z
+    }
+    function cells(v, hi,   i, j, n, mx, L, o, t) {      # v[1..NC] -> one wrapped table row
+      mx = 0
+      for (i = 1; i <= NC; i++) { n = wrap(v[i], WD[i], L); for (j = 1; j <= n; j++) T[i, j] = L[j]; H[i] = n; if (n > mx) mx = n }
+      for (j = 1; j <= mx; j++) {
+        o = "    " D "│" Z
+        for (i = 1; i <= NC; i++) {
+          t = (j <= H[i]) ? T[i, j] : ""
+          o = o " " (hi[i] ? hi[i] : "") t (hi[i] ? Z : "") rep(" ", WD[i] - dl(t)) " " D "│" Z
+        }
+        print o
+      }
+    }
+    BEGIN {
+      wide = (C >= 100); NC = wide ? 5 : 4
+      WD[1] = 2; WD[2] = 14; WD[3] = 7
+      if (wide) { WD[5] = 22; WD[4] = C - 4 - 16 - WD[1] - WD[2] - WD[3] - WD[5] - 1 }
+      else WD[4] = C - 4 - 13 - WD[1] - WD[2] - WD[3] - 1
+      if (WD[4] < 20) WD[4] = 20
+      HEAD[1] = "#"; HEAD[2] = "Beat"; HEAD[3] = "Time"; HEAD[4] = "Says"; HEAD[5] = "On screen"
     }
     /^# / { sub(/^# /, ""); print "    " B $0 Z; next }
-    /^\| *# *\|/ { printf "    %s%-3s %-20s %-9s %s%s\n", D, "#", "BEAT", "TIME", "SAYS / on screen", Z; next }
+    /^\| *# *\|/ { rule("┌", "┬", "┐"); for (i = 1; i <= NC; i++) { hb[i] = B }; cells(HEAD, hb); rows = 0; next }
     /^\|[-| ]+\|$/ { next }
     /^\|/ {
       split($0, c, "|")
-      beat = substr(trim(c[3]), 1, 20)
-      row(trim(c[2]), beat, trim(c[4]), trim(c[5]), A)
-      if (trim(c[6]) != "") printf "    %-34s %son screen: %s%s\n", "", D, trim(c[6]), Z
-      next
+      rule("├", "┼", "┤")
+      v[1] = trim(c[2]); v[2] = trim(c[3]); v[3] = trim(c[4]); v[4] = trim(c[5])
+      if (wide) v[5] = trim(c[6]); else if (trim(c[6]) != "") v[4] = v[4] "  [on screen: " trim(c[6]) "]"
+      split("", hl); hl[2] = A
+      cells(v, hl); intable = 1; next
     }
-    { print "    " $0 }
+    { if (intable) { rule("└", "┴", "┘"); intable = 0 } print "    " $0 }
+    END { if (intable) rule("└", "┴", "┘") }
   ' "$1"
 }
 
