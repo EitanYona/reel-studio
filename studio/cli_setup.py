@@ -118,11 +118,11 @@ def _clean_secret(raw: str) -> str:
 
 
 def _read_hidden(label: str) -> str:
-    """Hidden input that accepts a paste wrapped over several lines; ends on an empty line.
-    One echo-off window for the whole read (repeated getpass() calls would flush queued lines)."""
-    print(f"{label}\n  Paste it, then press Enter on an empty line (input is hidden):",
-          file=sys.stderr, flush=True)
+    """Hidden input: paste, then Enter. Read key by key with echo off; a newline inside a bracketed
+    paste, or one followed at once by more input (a paste wrapped over lines), does not end it."""
+    print(f"{label}\n  Paste it, then press Enter (input is hidden):", file=sys.stderr, flush=True)
     try:
+        import select
         import termios
     except ImportError:                                   # no termios: plain getpass, one line
         import getpass
@@ -130,25 +130,52 @@ def _read_hidden(label: str) -> str:
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     new = termios.tcgetattr(fd)
-    new[3] &= ~termios.ECHO
-    parts: list[str] = []
+    new[3] &= ~(termios.ECHO | termios.ICANON)
+    new[6][termios.VMIN], new[6][termios.VTIME] = 1, 0
+    buf = bytearray()
+    pasting = False
+
+    def more(timeout: float) -> bool:
+        return bool(select.select([fd], [], [], timeout)[0])
+
     try:
         termios.tcsetattr(fd, termios.TCSADRAIN, new)
+        print("  > \033[?2004h", end="", file=sys.stderr, flush=True)
         while True:
-            line = sys.stdin.readline()
-            if not line:                                   # EOF (Ctrl-D)
+            b = os.read(fd, 1)
+            if not b or b == b"\x04":                     # EOF / Ctrl-D
                 break
-            if not line.strip():
-                if parts:
-                    break
+            if b == b"\x1b":                               # escape sequence: paste markers, keys
+                seq = b""
+                while more(0.05):
+                    c = os.read(fd, 1)
+                    seq += c
+                    if len(seq) > 1 and 0x40 <= c[0] <= 0x7e:
+                        break
+                if seq == b"[200~":
+                    pasting = True
+                elif seq == b"[201~":
+                    pasting = False
                 continue
-            parts.append(line)
+            if b in (b"\r", b"\n"):
+                if pasting or not buf or more(0.3):        # wrapped paste: keep going
+                    continue
+                break
+            if b in (b"\x7f", b"\x08"):
+                del buf[-1:]
+            elif b == b"\x15":                            # Ctrl-U
+                buf.clear()
+            elif b[0] >= 0x20:
+                buf += b
     except KeyboardInterrupt:
         raise CliError("cancelled") from None
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        print(file=sys.stderr, flush=True)
-    return "".join(parts)
+        print("\033[?2004l", file=sys.stderr, flush=True)
+    value = buf.decode("utf-8", "replace")
+    if value.strip():
+        print(f"  received ({len(_clean_secret(value))} characters)", file=sys.stderr, flush=True)
+    return value
 
 
 def read_secret(args, label: str) -> str:
@@ -305,7 +332,7 @@ def add_parsers(sub, leaf) -> None:
 
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
-                          "over lines is fine; end with an empty line). Scripts: --from-env VAR.")
+                          "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
     asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,postiz,telegram,s3,status}")
 
     def auth_leaf(name, summary, desc):
