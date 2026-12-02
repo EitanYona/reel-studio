@@ -113,6 +113,7 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `workers.job_timeout_minutes` | `30` | A `running` job older than this is reclaimed by the orchestrator. |
 | `orchestrator.tick_seconds` | `60` | How often the reconcile loop runs. |
 | `limits.daily_budget_usd` | `5` | No new LLM jobs start once today's LLM cost, across all channels, reaches this. Channels can add their own limit (`budget.daily_usd`). |
+| `topics.bank_size` | `10` *(not in the file)* | The orchestrator keeps every enabled channel at this many unused topics (the fewest across its formats; a series counts premises). When a channel has fewer, a background refill researches the niche (research younger than three days is reused) and adds just enough ideas. They are stored in the database (`./channels` is read-only in the stack), not in `topics.txt`. A failed refill is retried after an hour; a channel with no unused topic left after a failure sends one `problem` notice a day. `0` turns the refill off. Channels can override it with `topic_bank`. |
 | `limits.max_videos_per_day` | none *(not in the file)* | At most this many stories start per day (since local midnight of the server) across all channels and formats. Previews do not count. None = no limit. |
 
 ## `channels/<slug>/channel.yaml`
@@ -127,7 +128,8 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `audience` | none *(not in the file)* | Optional text: who the channel is for. Prompts get it as `{audience}`. |
 | `look` | none *(not in the file)* | Optional built-in colour set: `midnight`, `ocean`, `ember`, `forest` or `paper`. Fills `video.palette`, `video.accent` and `video.text` where they are not set. See [Looks](#looks). A channel made by its own skill has `look: {colors, skill, source}` instead: see [Videos made by your own skill](#videos-made-by-your-own-skill). |
 | `enabled` | `false` (same when absent) | Starting on/off state, used only when the channel is first seen. Later changes go through `studio channel on/off`. |
-| `topics_file` | `topics.txt` | One topic per line, relative to the channel folder. The orchestrator starts the next unused one. |
+| `topics_file` | `topics.txt` | One topic per line, relative to the channel folder. The orchestrator starts the next unused one, and once the file runs out, the ideas its refill added (see `topic_bank`). |
+| `topic_bank` | `topics.bank_size` (10) *(not in the file)* | Unused topics the stack keeps for this channel. The bank is `topics_file` first, then the ideas the stack's refill added (in the database; `studio topics list` and `studio channel show` show them). `0` = no automatic refill for this channel. A whole number of at least 0. |
 | `stories_in_flight` | `1` (same when absent) | How many active stories the channel works on at once (per format with `formats:`). Previews do not count. |
 | `max_per_day` | none *(not in the file)* | Channels without `formats:`: at most this many stories start per day, counted from midnight in `publish.timezone`. A whole number of at least 1. None = no limit. |
 | `max_per_week` | none *(not in the file)* | Channels without `formats:`: at most this many stories start in any 7 days (rolling). |

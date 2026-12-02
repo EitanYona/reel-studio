@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import logging
 import time
-from pathlib import Path
 from typing import Any
 
 import psycopg
 
-from studio import pipeline, queue
+from studio import pipeline, queue, refill
 
 log = logging.getLogger("studio.orchestrator")
 
@@ -21,12 +20,10 @@ def sync_channels(conn: psycopg.Connection, channels: dict[str, dict[str, Any]])
                      (slug, bool(ch.get("enabled"))))
 
 
-def read_topics(channel: dict[str, Any]) -> list[str]:
-    path = Path(channel["dir"]) / channel["topics_file"]
-    if not path.exists():
-        return []
-    return [t.strip() for t in path.read_text().splitlines()
-            if t.strip() and not t.strip().startswith("#")]
+def read_topics(channel: dict[str, Any], conn: psycopg.Connection | None = None) -> list[str]:
+    """The channel's topic bank: topics.txt lines first, then (with a connection) the topics the
+    stack added by itself (studio/refill.py), deduped."""
+    return refill.bank(conn, channel)
 
 
 def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
@@ -78,7 +75,7 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
         want = room
     used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}", (slug, fmt))}
     started = []
-    for topic in read_topics(channel):
+    for topic in read_topics(channel, conn):
         if len(started) >= want:
             break
         if topic in used:
@@ -89,7 +86,7 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
         log.info("channel %s: started story %s: %s", name, story_id, topic)
         pipeline.advance(conn, story_id, channels, settings)
     if len(started) < want:
-        log.info("channel %s: out of topics", name)
+        log.info("channel %s: out of topics (the refill adds more)", name)
     return started
 
 
@@ -129,6 +126,10 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
     for slug, channel in channels.items():
         if slug in enabled:
             fill_channel(conn, channel, settings, channels)
+    try:                                  # starts background refills, never waits for one
+        refill.check(conn, settings, channels, enabled, notify)
+    except Exception:
+        log.exception("topic refill check failed")
 
     stuck = conn.execute(
         """select s.id from stories s where s.status = 'active' and not exists
@@ -161,5 +162,6 @@ def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
                 raise
             log.exception("orchestrator tick failed")
         if once:
+            refill.wait(float(settings.get("workers", {}).get("job_timeout_minutes", 30)) * 60)
             return
         time.sleep(every)

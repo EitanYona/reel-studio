@@ -189,14 +189,26 @@ def cmd_channel_show(args, out: Out) -> int:
             if fn:
                 counts[f or "default"] = fn(conn, ch, f)
         row = conn.execute("select enabled from channels where slug = %s", (ch["slug"],)).fetchone()
-        out.set(database=True, produced_counts=counts, enabled=bool(row and row["enabled"]),
+        from studio import refill
+        auto = refill.db_topics(conn, ch["slug"])
+        summary["topics"]["auto"] = len(auto)
+        try:
+            summary["topics"]["bank_size"] = refill.bank_size(settings, ch)
+        except ValueError:
+            summary["topics"]["bank_size"] = None
+        out.set(channel=summary, database=True, produced_counts=counts, enabled=bool(row and row["enabled"]),
                 unused_topics={f or "default": len(unused_topics(conn, ch, f))
                                for f in (list(_formats_of(ch)) or [None])})
     lk = summary["look"]
     shown = (f"skill {lk.get('skill')}/ from {lk.get('source')} (colors {lk.get('colors') or '-'})"
              if isinstance(lk, dict) else (lk or "-"))
     out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {shown}")
-    out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}")
+    auto = summary["topics"].get("auto")
+    out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}"
+            + (f" + {auto} added by the stack (refill to {summary['topics']['bank_size']} unused)"
+               if auto is not None else ""))
+    if "unused_topics" in out.data:
+        out.say("  unused topics: " + ", ".join(f"{f} {n}" for f, n in out.data["unused_topics"].items()))
     if summary["series_episodes"]:
         out.say(f"  series: {summary['series_episodes']} episodes per premise, posted in order")
     for f, b in summary["formats"].items():
@@ -275,12 +287,27 @@ def cmd_looks(args, out: Out) -> int:
 # ---------- topics ----------
 
 def unused_topics(conn, ch: dict[str, Any], fmt: str | None) -> list[str]:
-    """Topics of the bank with no story yet for (channel, format); preview stories don't count
-    (the same predicate the orchestrator uses to pick the next topic)."""
-    from studio import pipeline, topics
-    used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}",
-                                             (ch["slug"], fmt))}
-    return [t for t in topics.read(ch) if t not in used]
+    """Topics of the bank (topics.txt, then the ones the stack added) with no story yet for
+    (channel, format); preview stories don't count (the orchestrator picks the same way)."""
+    from studio import refill
+    return refill.unused(conn, ch, fmt)
+
+
+def _auto_topics(settings: dict[str, Any], ch: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Topics the stack's refill added to the database, or None without a database."""
+    try:
+        conn = _connect(settings)
+    except Exception:  # noqa: BLE001 - no database here (plain transport): the file only
+        return None
+    try:
+        return [{"topic": r["topic"], "why": r["why"], "source": r["source"],
+                 "added": r["created_at"].isoformat()}
+                for r in conn.execute("select topic, why, source, created_at from channel_topics"
+                                      " where channel = %s order by id", (ch["slug"],))]
+    except Exception:  # noqa: BLE001 - database not migrated yet
+        return None
+    finally:
+        conn.close()
 
 
 def cmd_topics(args, out: Out) -> int:
@@ -292,6 +319,13 @@ def cmd_topics(args, out: Out) -> int:
         out.set(channel=ch["slug"], file=rel(topics.path(ch)), topics=items, count=len(items))
         for t in items:
             out.say(t)
+        auto = _auto_topics(settings, ch)
+        if auto is not None:
+            out.set(auto=auto)
+            if auto:
+                out.say(f"# added by the stack (topic refill, not in {rel(topics.path(ch))}):")
+            for t in auto:
+                out.say(t["topic"])
         return 0
     if args.topics_cmd == "research":
         r = topics.research(settings, ch)
@@ -456,7 +490,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--no-skill", action="store_true", help="with --update: drop the channel's skill, back to the built-in look")
     p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
     p = leaf(csub, "show", cmd_channel_show, "A channel's config summary (+ produced counts when the DB is reachable)",
-             "Formats, limits, slots, platforms, look and topic count.")
+             "Formats, limits, slots, platforms, look and topic count. With the database: also the topics "
+             "the stack's refill added and the unused topics per format.")
     p.add_argument("slug", help="channel")
     leaf(csub, "list", cmd_channel, "Channels and whether they are on", "Needs the database.")
     p = leaf(csub, "on", cmd_channel, "Switch a channel on (it starts making videos)", "Needs the database.")
@@ -479,14 +514,23 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--out", default="previews/looks", help="output folder")
     p.add_argument("--landscape", action="store_true", help="1920x1080 instead of 1080x1920")
 
-    tp = sub.add_parser("topics", help="A channel's topic bank")
+    tp = sub.add_parser("topics", help="A channel's topic bank (the stack refills it to 10 unused ideas)",
+                        description="A channel's topic bank: topics.txt, then the ideas the stack adds by itself. "
+                        "The orchestrator keeps every enabled channel at topics.bank_size unused topics (default 10; "
+                        "channel.yaml topic_bank:), researching the niche again when its research is over three "
+                        "days old. Those ideas live in the database, not in topics.txt.")
     tsub = tp.add_subparsers(dest="topics_cmd", required=True,
                              metavar="{generate,list,add,research,propose,sample}")
     p = leaf(tsub, "generate", cmd_topics, "Ask the LLM for new topics and append them (deduped)",
-             "Uses the channel's niche, audience, formats and existing topics.")
+             "Uses the channel's niche, audience, formats and existing topics. You rarely need it: the "
+             "stack keeps every enabled channel at topics.bank_size unused topics by itself (default 10, "
+             "channel.yaml topic_bank:), from research at most three days old, and keeps those ideas in "
+             "the database (topics list shows them).")
     p.add_argument("channel", help="channel")
     p.add_argument("--count", type=int, default=10, help="how many topics to ask for (1-100)")
-    p = leaf(tsub, "list", cmd_topics, "Print a channel's topics", "One per line.")
+    p = leaf(tsub, "list", cmd_topics, "Print a channel's topics",
+             "One per line: topics.txt, then (when the database is reachable) the ones the stack's "
+             "automatic refill added, under a '#' line. --json has them under `auto`.")
     p.add_argument("channel", help="channel")
     p = leaf(tsub, "add", cmd_topics, "Append topics (case-insensitive dedupe)", "Each argument is one topic.")
     p.add_argument("channel", help="channel")
