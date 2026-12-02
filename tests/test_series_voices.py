@@ -1,5 +1,6 @@
 """Series told by a narrator, by the characters, or both: speakers in the script, one voice per
 speaker, name tags in the built-in render and speakers in a skill's brief."""
+import pytest
 import json
 import shutil
 from pathlib import Path
@@ -11,6 +12,14 @@ from studio.contracts import StageContext
 from studio.providers.tts_fake import SECONDS_PER_WORD, FakeTTS
 from studio.render.reel import Layout, Painter, caption_chunks
 from tests.test_skills import FakeAgent, _ctx, _fake_probe, _writes_video
+
+
+@pytest.fixture(autouse=True)
+def _no_caption_burn(monkeypatch):
+    """These skill renders write a stand-in final.mp4: skip the real caption burn
+    (tests/test_captions.py covers it; a failed burn fails the video)."""
+    from studio.render import captions
+    monkeypatch.setattr(captions, "burn", lambda *a, **k: None)
 
 CAST = [{"name": "Mara", "role": "keeper", "look": "red coat, grey braid", "wants": "keep it lit", "voice": "bf_emma"},
         {"name": "Tom", "role": "boy", "look": "yellow raincoat", "wants": "go home", "voice": "am_liam"}]

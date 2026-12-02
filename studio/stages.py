@@ -671,8 +671,9 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
             (burn_fn or captions.burn)(final, work / "words.json", video, language=ch.get("language"))
             meta["captions"] = "burned"
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
-            log.warning("story %s: captions could not be burned into the skill's video, it goes out"
-                        " without them: %s", ctx.story["id"], e)
+            # every video has captions: no burn, no video (owner 2026-12-02)
+            raise ProviderError(f"captions could not be burned into the skill's video: {e}",
+                                retryable=isinstance(e, subprocess.TimeoutExpired)) from e
     return final, cover, meta
 
 

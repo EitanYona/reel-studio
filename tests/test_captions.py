@@ -126,14 +126,15 @@ def test_burn_runs_after_the_skill_and_is_skipped_when_off(tmp_path):
     assert "captions" not in json.loads((ctx2.workdir / "skill-job" / "brief.json").read_text())
 
 
-def test_a_failed_burn_keeps_the_skill_video(tmp_path):
+def test_a_failed_burn_fails_the_video(tmp_path):
     def burn(*a, **k):
         raise RuntimeError("no libass")
     ctx, *_ = _ctx(tmp_path, FakeAgent(_writes_video))
     data = stages._media_script(ctx)[1]
-    final, _, meta = stages.render_with_skill(ctx, data, ctx.load_artifact("voice")[1],
-                                              probe_fn=_fake_probe([2.1]), burn_fn=burn)
-    assert final.read_bytes() == b"mp4" and "captions" not in meta
+    with pytest.raises(stages.ProviderError, match="captions could not be burned") as e:
+        stages.render_with_skill(ctx, data, ctx.load_artifact("voice")[1],
+                                 probe_fn=_fake_probe([2.1]), burn_fn=burn)
+    assert e.value.retryable is False
 
 
 def test_burn_command_mocked(tmp_path):

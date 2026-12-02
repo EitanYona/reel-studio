@@ -335,8 +335,8 @@ captions: true            # the default; false: no captions (top level, or in a 
   `language` (Hebrew and Arabic read right to left), colours from `video.text`, `accent` and
   `palette`. 9:16: the text's bottom edge sits at 1480 of 1920 px, 120 px in from each side, clear of
   the Reels/Shorts/TikTok buttons and caption; 16:9: a lower third 9 % above the bottom. The cover
-  and the audio are left as they are; the video is re-encoded to H.264. If the burn fails the job
-  keeps the skill's video and logs a warning. With `captions: false` the skill hears nothing about
+  and the audio are left as they are; the video is re-encoded to H.264. If the burn fails, the video
+  fails (no video goes out without captions); a timeout is retried, other errors are not. With `captions: false` the skill hears nothing about
   captions and nothing is burned.
 
 ### Serial channels
