@@ -238,24 +238,34 @@ CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARG
 
 # choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
 choose_skill() {
-  local src="" mine
+  local src="" pick d n=0
+  local -a names=() paths=() opts=()
   ui_note "Any Claude Code skill that makes videos or animation can be the look of your channel."
   ui_note "Claude uses it to make every video: slower, and it uses much more of your Claude plan."
   ui_note "Ideas: Lemo-Opuscar, about 100 film styles: https://github.com/lemomo-ai/lemo-opuscar"
   ui_note "Check a skill's license before you use it on a channel that earns money."
-  mine="$(for d in "$HOME"/.claude/skills/*/; do [ -f "$d/SKILL.md" ] && basename "$d"; done 2>/dev/null | head -8 | tr '\n' ' ' || true)"
-  [ -z "$mine" ] || ui_note "Skills on this computer (~/.claude/skills): $mine"
-  while :; do
-    ui_input src "Skill folder or GitHub link" ""
-    case "$src" in "~/"*) src="$HOME/${src#??}" ;; esac
-    case "$src" in
-      "") ui_note "paste a GitHub link (https://github.com/...) or a folder path" ;;
-      https://*|git@*) break ;;
-      *) if [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break
-         elif [ -d "$HOME/.claude/skills/$src" ]; then src="$HOME/.claude/skills/$src"; break
-         else ui_note "there is no folder $src; try again"; fi ;;
-    esac
+  for d in "$HOME"/.claude/skills/*/; do
+    [ -f "$d/SKILL.md" ] || continue
+    [ "$n" -lt 7 ] || break
+    names+=("$(basename "$d")"); paths+=("${d%/}"); n=$((n + 1))
+    opts+=("$(basename "$d")|on this computer")
   done
+  opts+=("Another folder|type its path, Tab completes it" "A GitHub link|https://github.com/...")
+  ui_select pick "Which skill?" 1 "${opts[@]}"
+  if [ "$pick" -le "$n" ]; then
+    src="${paths[$((pick - 1))]}"
+  elif [ "$pick" = $((n + 1)) ]; then
+    while :; do
+      ui_path src "Skill folder"
+      if [ -n "$src" ] && [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break; fi
+      ui_note "there is no folder ${src:-with that name}; try again"
+    done
+  else
+    while :; do
+      ui_input src "GitHub link to the skill (or its repo)" ""
+      case "$src" in https://*|git@*) break ;; *) ui_note "paste a link that starts with https://github.com/" ;; esac
+    done
+  fi
   CH_SKILL="$src"; CH_LOOK="skill: $(basename "${src%.git}")"
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS

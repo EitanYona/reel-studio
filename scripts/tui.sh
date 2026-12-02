@@ -125,6 +125,18 @@ ui_input() {
   eval "$__var=\$v"
 }
 
+# ui_path VAR "Label": one line with Tab completion of files and folders (readline), ~ expanded
+ui_path() {
+  local __var="$1" label="$2" v=""
+  if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=''"; return 0; fi
+  printf '  %s%s%s %s(Tab completes)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" "$C_0"
+  IFS= read -e -r -p "  › " v || v=""
+  v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#??}" ;; esac
+  v="${v%/}"
+  eval "$__var=\$v"
+}
+
 # ui_secret VAR "Label" [prefix]: masked input. Takes a paste (bracketed paste, newlines inside the
 # paste are dropped), Enter submits, Backspace and Ctrl-U edit, Esc/Ctrl-C cancels. Shows one dot per
 # character and the count, so you can see the paste arrived. With a prefix, a wrong one is flagged.
