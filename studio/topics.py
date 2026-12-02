@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from studio.languages import language_brief, language_line
+
 MAX_LEN = 200
 
 
@@ -68,11 +70,13 @@ SCHEMA = {
 
 SYSTEM = ("You plan topics for a faceless narrated video channel. Each topic is one specific, "
           "concrete idea that a single video can cover, written as a short title (at most 12 words). "
-          "No numbering, no hashtags, no duplicates of the existing topics.")
+          "No numbering, no hashtags, no duplicates of the existing topics. Write the topics in the "
+          "channel's language (given in the prompt), as its native speakers would say them.")
 SERIES_SYSTEM = ("You plan premises for a faceless narrated channel of mini-series. Each topic is the premise "
                  "of one whole series that is told over several short episodes: one or two sentences, at most "
                  "25 words, naming who or what the story follows and the open question that carries it to the "
-                 "last episode. No numbering, no hashtags, no duplicates of the existing topics.")
+                 "last episode. No numbering, no hashtags, no duplicates of the existing topics. Write the "
+                 "premises in the channel's language (given in the prompt), as its native speakers would say them.")
 
 
 def is_series(channel: dict[str, Any]) -> bool:
@@ -96,9 +100,9 @@ def prompt(channel: dict[str, Any], count: int, existing: list[str]) -> str:
         f"Channel: {channel.get('name') or channel.get('slug')}",
         f"Niche: {channel.get('niche') or channel.get('name') or channel.get('slug')}",
         f"Audience: {channel.get('audience') or 'a general audience'}",
-        f"Language: {channel.get('language') or 'en'}",
+        language_line(channel),
         f"Videos: {' and '.join(kinds)}",
-    ]
+    ] + language_brief(channel, "every topic")
     if channel.get("idea"):
         lines.append(f"What the creator wants the channel to be: {channel['idea']}")
     brief = read_research(channel)
@@ -178,14 +182,19 @@ RESEARCH_SYSTEM = (
     "what people search for and ask about, the kinds of stories that hold viewers (a problem, a "
     "surprising turn, a real person, a number), and what is overdone or risky. Plain bullet points "
     "under short headings, concrete (names, events, findings, dates), at most 400 words. "
-    "List every URL you relied on in `sources`.")
+    "List every URL you relied on in `sources`. "
+    "The channel's language is given in the prompt: search in that language as well as in English, and "
+    "look at what is trending for that language's own audience (its country's news sites, local YouTube, "
+    "TikTok and Instagram trends, Google Trends for that country; for Hebrew, Israel). Write `what`, "
+    "`why` and `brief` in the channel's language.")
 RESEARCH_SYSTEM_OFFLINE = (
     "You prepare a niche brief for a new faceless narrated video channel before anyone picks topics. "
     "You have no web access: say so in the first line of the brief and work from what you know. "
     "Cover what videos in this niche get watched and shared, what people ask about, the kinds of "
     "stories that hold viewers, and what is overdone or risky. Plain bullet points under short "
     "headings, concrete, at most 300 words. `trending` and `sources` stay empty: without the web you "
-    "cannot know what is trending now.")
+    "cannot know what is trending now. Write the brief in the channel's language (given in the prompt), "
+    "about that language's own audience.")
 PROPOSE_SYSTEM = (
     "You pick the first topics for a new faceless narrated video channel, using the creator's own "
     "description and a research brief with a list of what is trending in the niche now. At least two "
@@ -196,7 +205,9 @@ PROPOSE_SYSTEM = (
     "calls overdone. `topic` is a short title (at most 12 words; for a series, the premise of the "
     "whole series in at most 25 words). `why` is one plain sentence (at most 25 words) on why it "
     "works for this channel's viewers, citing the brief where it can. The topics differ from each "
-    "other in kind, and none repeats a topic the user has already seen.")
+    "other in kind, and none repeats a topic the user has already seen. Write `topic` and `why` in the "
+    "channel's language (given in the prompt), natural for its native speakers, and pick stories that "
+    "audience cares about.")
 
 
 def research_path(channel: dict[str, Any]) -> Path:
@@ -222,8 +233,8 @@ def describe(channel: dict[str, Any]) -> list[str]:
     lines = [f"Channel: {channel.get('name') or channel.get('slug')}",
              f"Niche: {channel.get('niche') or channel.get('name') or channel.get('slug')}",
              f"Audience: {channel.get('audience') or 'a general audience'}",
-             f"Language: {channel.get('language') or 'en'}",
-             f"Videos: {kind}"]
+             language_line(channel),
+             f"Videos: {kind}"] + language_brief(channel, "everything you write (topics, reasons, brief)")
     if channel.get("idea"):
         lines.append(f"What the creator wants the channel to be: {channel['idea']}")
     return lines

@@ -11,6 +11,14 @@ from tests.test_queue import SETTINGS, URL, StubTTS, conn, providers, stub_rende
 from tests.test_series import SerialLLM, serial_channel
 from tests.test_skills import FakeAgent, _ctx, _fake_probe, _writes_video
 
+
+@pytest.fixture(autouse=True)
+def _no_caption_burn(monkeypatch):
+    """These skill renders write a stand-in final.mp4: skip the real caption burn
+    (tests/test_captions.py covers it; a failed burn fails the video)."""
+    from studio.render import captions
+    monkeypatch.setattr(captions, "burn", lambda *a, **k: None)
+
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates" / "niche" / "prompts" / "series"
 
 

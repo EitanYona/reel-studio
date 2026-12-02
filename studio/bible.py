@@ -6,10 +6,11 @@ approved by a person before any episode of it is made:
     channels/<slug>/seasons/<NN>/bible.json   the bible (the source of truth)
     channels/<slug>/seasons/<NN>/bible.md     the same, for people to read (written from the json)
 
-A bible holds the premise, the cast, the places, the season's rules and the arcs with every
-episode's beats and cliffhanger. `approved_at` is null until someone approves it; the stack only
-makes episodes of an approved season, in order. A new season may be written from a reference
-bible: the channel's previous season (the story goes on, same cast) or any bible file.
+A bible holds the premise, the cast (each with a voice when the series has dialogue), the
+places, the season's rules and the arcs with every episode's beats and cliffhanger. `approved_at`
+is null until someone approves it; the stack only makes episodes of an approved season, in order.
+A new season may be written from a reference bible: the channel's previous season (the story goes
+on, same cast) or any bible file.
 
 This module holds the format and reading it (used by the CLI, the orchestrator and the stages).
 Writing a bible with the LLM lives in studio/bible_write.py."""
@@ -34,9 +35,12 @@ SCHEMA: dict[str, Any] = {
         "logline": {"type": "string"},
         "cast": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
-            "required": ["name", "role", "look", "wants"],
+            "required": ["name", "role", "look", "wants", "voice"],
             "properties": {"name": {"type": "string"}, "role": {"type": "string"},
-                           "look": {"type": "string"}, "wants": {"type": "string"}}}},
+                           "look": {"type": "string"}, "wants": {"type": "string"},
+                           # a Kokoro voice (studio/voices.py VOICES) when the series has dialogue;
+                           # "" for a narrated series. Bibles written before voices have none.
+                           "voice": {"type": "string"}}}},
         "places": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["name", "look"],
             "properties": {"name": {"type": "string"}, "look": {"type": "string"}}}},
@@ -129,7 +133,8 @@ def render_md(bible: dict[str, Any]) -> str:
         lines += [f"Written with this reference: {bible['reference']}", ""]
     lines += ["## Premise", "", str(bible.get("premise", "")), "", f"*{bible.get('logline', '')}*", "", "## Cast", ""]
     for c in bible.get("cast") or []:
-        lines.append(f"- **{c.get('name')}** ({c.get('role')}). Looks: {c.get('look')}. Wants: {c.get('wants')}.")
+        voice = f" Voice: {c['voice']}." if c.get("voice") else ""
+        lines.append(f"- **{c.get('name')}** ({c.get('role')}). Looks: {c.get('look')}. Wants: {c.get('wants')}.{voice}")
     lines += ["", "## Places", ""]
     for p in bible.get("places") or []:
         lines.append(f"- **{p.get('name')}**: {p.get('look')}")
@@ -154,6 +159,7 @@ def prompt_text(bible: dict[str, Any] | None, episode: int | None = None) -> str
         return "none"
     out = [f"Season {bible.get('season')}: {bible.get('title')}", f"Premise: {bible.get('premise')}", "Cast:"]
     out += [f"- {c.get('name')} ({c.get('role')}): looks {c.get('look')}; wants {c.get('wants')}"
+            + (f"; voice {c['voice']}" if c.get("voice") else "")
             for c in bible.get("cast") or []]
     if bible.get("places"):
         out.append("Places:")

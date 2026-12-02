@@ -242,7 +242,7 @@ def test_transports():
 
 def test_channel_create_writes_bible_and_accepts_30_episodes(repo, capsys):  # noqa: F811
     ch = _make(capsys, "tales", "--episodes", "30")
-    assert ch["series"] == {"episodes": 30, "bible": True} and bible.uses_bible(ch)
+    assert ch["series"] == {"episodes": 30, "bible": True, "telling": "narrator"} and bible.uses_bible(ch)
     assert (ch["dir"] / "prompts" / "series" / "bible.md").is_file()
     rc, data, _ = run(capsys, "channel", "create", "big", "--niche", "n", "--audience", "a",
                       "--format", "series", "--episodes", "61", "--json")

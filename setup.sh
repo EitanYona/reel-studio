@@ -6,10 +6,11 @@
 #
 #   ./setup.sh                 interactive
 #   ./setup.sh --llm fake --yes            no questions, no key (try it out)
-#   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai)
+#   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai|elevenlabs)
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|openai|fake   --publish none|fake|postiz
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake|postiz
+#          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
 set -euo pipefail
@@ -17,18 +18,19 @@ cd "$(dirname "$0")"
 # shellcheck source=scripts/tui.sh
 . scripts/tui.sh
 
-LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
+CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) LLM="${2:?--llm needs a value}"; shift 2 ;;
     --tts) TTS="${2:?--tts needs a value}"; shift 2 ;;
+    --language) CH_LANG="${2:?--language needs a value}"; shift 2 ;;
     --publish) PUBLISH="${2:?--publish needs a value}"; shift 2 ;;
     --services) SERVICES_ONLY=1; shift ;;
     --database-url) DB_URL="${2:?--database-url needs a value}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
     --force) FORCE=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
 done
@@ -160,6 +162,7 @@ llm_secret() { # make sure the chosen LLM has its secret
 }
 
 tts_secret() {
+  [ "$TTS" = elevenlabs ] && { elevenlabs_secret; return; }
   [ "$TTS" = openai ] || return 0
   local base=""
   if [ -n "${STUDIO_TTS_KEY:-}" ]; then
@@ -174,6 +177,124 @@ tts_secret() {
     ui_die "no API key for the OpenAI-compatible voice" "set STUDIO_TTS_KEY, or run ./setup.sh in a terminal"
   fi
   ui_ok "voice key saved (word timings: docs/providers/tts.md)"
+}
+
+# clip_read: the clipboard's text, if this machine has a clipboard tool
+clip_read() {
+  if command -v pbpaste >/dev/null 2>&1; then pbpaste 2>/dev/null
+  elif command -v wl-paste >/dev/null 2>&1; then wl-paste -n 2>/dev/null
+  elif command -v xclip >/dev/null 2>&1; then xclip -o -selection clipboard 2>/dev/null
+  elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -Command Get-Clipboard 2>/dev/null | tr -d '\r'
+  else return 1; fi
+}
+clip_clear() {
+  if command -v pbcopy >/dev/null 2>&1; then printf '' | pbcopy
+  elif command -v wl-copy >/dev/null 2>&1; then wl-copy --clear
+  elif command -v xclip >/dev/null 2>&1; then printf '' | xclip -selection clipboard
+  elif command -v clip.exe >/dev/null 2>&1; then printf '' | clip.exe
+  fi 2>/dev/null || true
+}
+
+# eleven_from_clipboard: wait (up to 5 minutes) for an ElevenLabs key to be copied -> SECRET.
+# Returns 1 when the user presses Enter (they paste it instead) or nothing came.
+eleven_from_clipboard() {
+  local before now k t=0
+  before="$(clip_read)" || return 1
+  ui_note "waiting for the key: on the ElevenLabs page create a key and click Copy"
+  ui_note "give it only Text to Speech and Voices (read) access, and a credit limit if you like"
+  ui_note "the key is never shown here; it goes to .env (readable only by you) and the clipboard is cleared"
+  ui_note "(or press Enter to paste it yourself)"
+  while [ "$t" -lt 300 ]; do
+    if [ -t 0 ]; then read -r -s -t 1 -n 1 k 2>/dev/null && return 1; else sleep 1; fi
+    t=$((t+1))
+    now="$(clip_read | tr -d ' \n')"
+    if [ "$now" != "$before" ] && printf '%s' "$now" | grep -Eq '^sk_[A-Za-z0-9]{20,}$'; then
+      SECRET="$now"; clip_clear; return 0
+    fi
+  done
+  return 1
+}
+
+# elevenlabs_secret: connect the user's own ElevenLabs account (their key, their costs), the way
+# Claude connects: the browser opens on the key page and setup picks the key up when it is copied
+elevenlabs_secret() {
+  local url="https://elevenlabs.io/app/settings/api-keys"
+  if [ -n "${STUDIO_TTS_KEY:-}" ]; then
+    save_secret elevenlabs "$STUDIO_TTS_KEY" || ui_die "could not save the ElevenLabs key"
+  elif has_secret ELEVENLABS_API_KEY && [ "$FORCE" = 0 ]; then
+    ui_ok "ElevenLabs key already set"; return 0
+  elif [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_note "Sign in to ElevenLabs in the browser (your account and plan: ElevenLabs bills the voice minutes)"
+    if command -v open >/dev/null 2>&1; then open "$url" >/dev/null 2>&1 || true
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
+    else ui_note "open $url"; fi
+    if eleven_from_clipboard; then
+      ui_ok "key received from the browser"
+    else
+      paste_secret "Your ElevenLabs API key (sk_…)" "sk_"
+    fi
+    save_secret elevenlabs "$SECRET" || ui_die "could not save the key" "try: ./studio.sh auth elevenlabs"; SECRET=""
+  else
+    ui_die "no ElevenLabs API key" "set STUDIO_TTS_KEY, or run ./setup.sh in a terminal"
+  fi
+  ui_ok "ElevenLabs connected"
+}
+
+# ask_language: the videos' language -> CH_LANG (asked once, first thing)
+ask_language() {
+  local lch
+  [ -z "$CH_LANG" ] || return 0
+  if [ "$TUI" = 0 ] || [ "$YES" = 1 ]; then CH_LANG=en; return 0; fi
+  ui_select lch "Which language are the videos in?" 1 \
+    "English" "Hebrew" "Another language|type its code, e.g. es, de, pt-BR"
+  case "$lch" in
+    2) CH_LANG=he ;;
+    3) while [ -z "$CH_LANG" ]; do ui_input CH_LANG "Language code" ""; done ;;
+    *) CH_LANG=en ;;
+  esac
+}
+
+# lang_name: the language for menus, in English ("Hebrew", not "he")
+lang_name() {
+  case "$CH_LANG" in en) echo English ;; he|iw) echo Hebrew ;; ar) echo Arabic ;; es) echo Spanish ;;
+    de) echo German ;; fr) echo French ;; ru) echo Russian ;; pt*) echo Portuguese ;; *) echo "$CH_LANG" ;; esac
+}
+
+# ask_voice_provider: Kokoro (free, English only), ElevenLabs or an OpenAI-compatible voice -> TTS
+ask_voice_provider() {
+  local vch
+  [ -z "$TTS" ] || return 0
+  if [ "$CH_LANG" = en ]; then
+    ui_select vch "Which voice?" 1 \
+      "Kokoro|free, runs on this machine" \
+      "ElevenLabs|your ElevenLabs account, many languages" \
+      "OpenAI-compatible voice|needs an API key"
+    case "$vch" in 2) TTS=elevenlabs ;; 3) TTS=openai ;; *) TTS=kokoro ;; esac
+  else
+    ui_note "Kokoro, the free voice, speaks English only."
+    ui_select vch "Which voice for $(lang_name)?" 1 \
+      "ElevenLabs|your ElevenLabs account, speaks $(lang_name)" \
+      "OpenAI-compatible voice|any service you have with an OpenAI-style API"
+    case "$vch" in 2) TTS=openai ;; *) TTS=elevenlabs ;; esac
+  fi
+}
+
+# pick_voice: the narrator voice from the provider's list -> CH_VOICE (Enter keeps the default)
+pick_voice() {
+  local vch k=0 id name desc
+  local -a ids=() labels=()
+  CH_VOICE=""
+  [ "$TUI" = 1 ] && [ "$YES" = 0 ] || return 0
+  ui_run "Loading the voices" "$LOGDIR/voices.log" ./studio.sh voices list || {
+    ui_warn "could not list the voices; the channel starts with the default voice"; return 0; }
+  while IFS=$'\t' read -r id name desc; do
+    [ -n "$id" ] || continue
+    k=$((k+1)); [ "$k" -le 12 ] || break
+    ids+=("$id"); labels+=("$(fit "$name — $desc")")
+  done < <(awk -F'\t' 'NF>=2 && $1 !~ / /' "$LOGDIR/voices.log")
+  [ "${#ids[@]}" -gt 0 ] || { ui_warn "no voices found; the channel starts with the default voice"; return 0; }
+  ui_select vch "Which narrator voice?" 1 "${labels[@]}" "Default voice|the provider's default"
+  [ "$vch" -gt "${#ids[@]}" ] || CH_VOICE="${ids[$((vch-1))]}"
 }
 
 # ---------- optional services ----------
@@ -235,7 +356,7 @@ host_tz() {
 }
 
 CH_SERIES=0; CH_EPS=0
-CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
+CH_VOICE=""; CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
 
 # choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
 choose_skill() {
@@ -271,7 +392,7 @@ choose_skill() {
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
 channel_questions() {
-  local niche="" idea audience kind fmt pace weekly eps style lk look slug existing
+  local niche="" idea audience kind fmt pace weekly eps tell told style lk look slug existing
   local -a looks=() opts=()
   existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
   if [ -n "$existing" ]; then
@@ -301,7 +422,14 @@ channel_questions() {
     ui_select eps "How many episodes in a season?" 2 "6 episodes" "10 episodes|recommended" "20 episodes" "30 episodes"
     eps=$(echo "6 10 20 30" | cut -d' ' -f"$eps"); CH_SERIES=1; CH_EPS="$eps"
     ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
-    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series, seasons of $eps episodes, $pace a day"
+    ui_select tell "How is the story told?" 1 \
+      "A narrator|one voice tells the story" \
+      "The characters talk|each character has their own voice, no narrator" \
+      "Both|a narrator sets the scene, the characters speak the key moments"
+    tell=$(echo "narrator dialogue both" | cut -d' ' -f"$tell")
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace" --telling "$tell"); told="a narrator and the characters"
+    [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
+    CH_SUMMARY="series, seasons of $eps episodes, $pace a day, told by $told"
   else
     ui_select fmt "Which videos?" 1 \
       "Reels / Shorts|vertical, under a minute" \
@@ -353,7 +481,14 @@ channel_questions() {
   slug="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$slug" ] || slug=my-channel
   while [ -e "channels/$slug" ]; do slug="$slug-2"; done
   CH_SLUG="$slug"; CH_NICHE="$niche"
-  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+  ask_language
+  if [ "$CH_LANG" != en ] && ./studio.sh auth status --json 2>/dev/null | tr -d '\r' | grep -q '"tts": "kokoro"'; then
+    ui_warn "your voice is Kokoro, which speaks English only"
+    ui_note "for $(lang_name) videos: ./setup.sh, choose \"Change Claude, voice or database\", then ElevenLabs"
+  fi
+  pick_voice
+  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)" --language "$CH_LANG")
+  [ -z "$CH_VOICE" ] || CH_ARGS+=(--voice "$CH_VOICE")
   [ -z "$idea" ] || CH_ARGS+=(--idea "$idea")
   [ -z "$CH_SKILL" ] || CH_ARGS+=(--skill "$CH_SKILL")
 }
@@ -599,6 +734,7 @@ fi
 
 if [ "$WRITE" = 1 ]; then
   ui_step "Choices"
+  ask_language
   if [ -z "$LLM" ]; then
     ui_select choice "Which Claude should write the scripts?" 1 \
       "Claude subscription (Pro/Max)|no API billing" \
@@ -607,13 +743,10 @@ if [ "$WRITE" = 1 ]; then
     case "$choice" in 1) LLM=claude-code ;; 2) LLM=anthropic ;; 3) LLM=fake ;; esac
   fi
   case "$LLM" in claude-code|anthropic|fake) ;; *) ui_die "unknown --llm '$LLM'" "use claude-code, anthropic or fake" ;; esac
-  if [ -z "$TTS" ]; then
-    ui_select choice "Which voice?" 1 \
-      "Kokoro|free, runs on this machine" \
-      "OpenAI-compatible voice|needs an API key"
-    case "$choice" in 2) TTS=openai ;; *) TTS=kokoro ;; esac
-  fi
-  case "$TTS" in kokoro|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, openai or fake" ;; esac
+  ask_voice_provider
+  case "$TTS" in kokoro|elevenlabs|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, elevenlabs, openai or fake" ;; esac
+  [ "$TTS" != kokoro ] || [ "$CH_LANG" = en ] \
+    || ui_warn "Kokoro speaks English only; $(lang_name) videos need ElevenLabs or an OpenAI-compatible voice"
   if [ -z "$DB_URL" ] && [ "$YES" = 0 ]; then
     ui_select choice "Which database?" 1 \
       "Bundled Postgres|recommended, nothing to set up" \
@@ -635,6 +768,7 @@ if [ "$WRITE" = 1 ]; then
 
   ui_step "Connect Claude"
   llm_secret
+  [ "$TTS" != elevenlabs ] || ui_step "Connect ElevenLabs"
   tts_secret
   [ "$YES" = 1 ] || optional_services
 fi
@@ -668,7 +802,7 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
   if [ "$CH_ON" = 1 ]; then
     ui_box "✓ reel-studio is making videos" "" \
       "Channel:  $CH_NICHE" \
-      "Makes:    $CH_SUMMARY, $CH_LOOK" \
+      "Makes:    $CH_SUMMARY, $CH_LOOK, in $(lang_name)" \
       "ID:       $CH_SLUG (used in the commands below)" \
       "Videos:   $posting" \
       "The first video is being made now." "" \

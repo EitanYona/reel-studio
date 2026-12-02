@@ -85,8 +85,17 @@ FORMAT_VIDEO = {"shorts": {"width": 1080, "height": 1920, "fps": 30, "max_second
                 "long": {"width": 1920, "height": 1080, "fps": 24, "max_seconds": 600}}
 FORMAT_LINES = {"shorts": [4, 7], "long": [35, 60]}      # script lines when a stage sets none
 FORMAT_KEYS = ("video", "publish", "pipeline", "voice", "budget", "review", "stories_in_flight",
-               "per_day", "per_week")                # what a format block may set
+               "per_day", "per_week", "captions")    # what a format block may set
 _MERGED = ("video", "publish", "voice", "budget", "review")   # dict keys merged over the top level
+
+
+def _captions(value: Any, where: str) -> bool:
+    """captions: true|false (owner 2026-12-02: every video has captions unless switched off)."""
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise ValueError(f"{where} must be true or false, not {value!r}")
+    return value
 
 
 def _limit(value: Any, where: str) -> int | None:
@@ -185,6 +194,8 @@ def _format_block(top: dict[str, Any], fmt: str, block: Any, where: str, folder:
                             and e.get("lines") is None else e for e in view["pipeline"]]
     _check_pipeline(view, where, folder)
     out = {k: view[k] for k in block if k in view}
+    if "captions" in block:
+        out["captions"] = _captions(block["captions"], f"{where}.captions")
     out.update(video=view["video"], publish=view["publish"], pipeline=view["pipeline"],
                per_day=_limit(block.get("per_day"), f"{where}.per_day"),
                per_week=_limit(block.get("per_week"), f"{where}.per_week"))
@@ -217,12 +228,13 @@ SERIES_EPISODES = (2, 60)       # series.episodes: episodes per season (per prem
 
 
 def _check_series(series: Any, where: str) -> None:
-    """series: {episodes, bible}. bible: true makes the channel season by season from approved
-    season bibles (studio/bible.py); a channel without it plans each premise as before."""
+    """series: {episodes, bible, telling}. bible: true makes the channel season by season from approved
+    season bibles (studio/bible.py); a channel without it plans each premise as before. telling: how
+    the series is told (studio/voices.py TELLINGS: narrator, the default; dialogue; both)."""
     if series is None:
         return
     if not isinstance(series, dict):
-        raise ValueError(f"{where}: series must be a mapping (episodes, bible)")
+        raise ValueError(f"{where}: series must be a mapping (episodes, bible, telling)")
     n = series.get("episodes")
     if n is not None and (isinstance(n, bool) or not isinstance(n, int)
                           or not SERIES_EPISODES[0] <= n <= SERIES_EPISODES[1]):
@@ -230,6 +242,10 @@ def _check_series(series: Any, where: str) -> None:
                          f"{SERIES_EPISODES[0]} to {SERIES_EPISODES[1]}")
     if "bible" in series and not isinstance(series["bible"], bool):
         raise ValueError(f"{where}: series.bible must be true or false")
+    if "telling" in series:
+        from studio.voices import TELLINGS
+        if series["telling"] not in TELLINGS:
+            raise ValueError(f"{where}: series.telling must be one of {', '.join(TELLINGS)}")
 
 
 def load_channel(file: Path) -> dict[str, Any]:
@@ -249,6 +265,7 @@ def load_channel(file: Path) -> dict[str, Any]:
             raise ValueError(f"{where}: formats: is not supported with planner: serial")
         _require(ch, ["name", "topics_file", "stages", "voice", "video"], where)
         validate(ch, where)
+        ch["captions"] = _captions(ch.get("captions"), f"{where}: captions")
         ch.setdefault("enabled", False)
         ch.setdefault("stories_in_flight", 1)
         ch["formats"] = {}
@@ -259,6 +276,7 @@ def load_channel(file: Path) -> dict[str, Any]:
         if ch.get(key) is not None and not isinstance(ch[key], str):
             raise ValueError(f"{where}: {key} must be text")
     _check_series(ch.get("series"), where)
+    ch["captions"] = _captions(ch.get("captions"), f"{where}: captions")
     raw_formats = ch.get("formats") or {}
     if not isinstance(raw_formats, dict):
         raise ValueError(f"{where}: formats must be a mapping of {', '.join(FORMATS)}")

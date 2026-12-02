@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -11,6 +12,8 @@ from psycopg.types.json import Jsonb
 
 from studio import bible as bibles
 from studio import slots
+from studio.render import captions
+from studio import voices as voicing
 from studio.contracts import Defer, ProviderError, PublishRequest, StageContext
 from studio.pipeline import artifact_kind
 
@@ -32,6 +35,66 @@ SCRIPT_SCHEMA: dict[str, Any] = {
         "hashtags": {"type": "array", "items": {"type": "string"}},
     },
 }
+
+
+
+def script_schema(channel: dict[str, Any]) -> dict[str, Any]:
+    """SCRIPT_SCHEMA; for a series told in dialogue (or both) every line also has a `speaker`."""
+    if not voicing.has_speakers(channel):
+        return SCRIPT_SCHEMA
+    item = SCRIPT_SCHEMA["properties"]["lines"]["items"]
+    lines = {"type": "array", "items": {**item, "required": ["speaker", "say", "screen"],
+                                        "properties": {"speaker": {"type": "string"}, **item["properties"]}}}
+    return {**SCRIPT_SCHEMA, "properties": {**SCRIPT_SCHEMA["properties"], "lines": lines}}
+
+
+TELLING_TEXT = {
+    "narrator": (
+        "How it is told: one narrator tells the whole story. The characters' own words appear only as"
+        " short quotes inside the narration (\"Hold the light,\" she says), never as lines of their own."),
+    "dialogue": (
+        "How it is told: there is NO narrator. The characters speak to each other, and every line is"
+        " said by one speaker from the cast: put the name in `speaker`, exactly as written in the"
+        " speaker list. Keep lines short, with quick back-and-forth between the characters. Everything"
+        " the viewer needs (what happens, where we are, what is at stake) must come through what they"
+        " say. `say` holds only the spoken words: no stage directions, no names in front, no quotes"
+        " around it."),
+    "both": (
+        "How it is told: a narrator and the characters. The narrator (speaker \"Narrator\") opens,"
+        " sets the place and moves time on, in short lines. The characters speak the key moments"
+        " themselves, to each other: put the speaking character's name in `speaker`, exactly as"
+        " written in the speaker list. At least half of the lines are the characters'. `say` holds"
+        " only the spoken words: no stage directions, no names in front, no quotes around it."),
+}
+
+
+def telling_text(channel: dict[str, Any]) -> str:
+    """The instructions on how the story is told, for the {telling} value of writer and reviewer."""
+    return TELLING_TEXT[voicing.telling(channel)]
+
+
+def _speakers_allowed(channel: dict[str, Any], cast: list[dict[str, Any]]) -> list[str]:
+    names = [str(c.get("name") or "").strip() for c in cast]
+    names = [n for n in names if n]
+    return ([voicing.NARRATOR] if voicing.telling(channel) == "both" else []) + names
+
+
+def cast_voices_text(channel: dict[str, Any], cast: list[dict[str, Any]] | None) -> str:
+    """The {cast_voices} value: who may speak and in which voice. 'none' for one-voice channels."""
+    if not voicing.has_speakers(channel):
+        return "none"
+    allowed = _speakers_allowed(channel, cast or [])
+    if not allowed:
+        return "none (no cast yet: give each character a short name and use it every time)"
+    vmap = voicing.voices_for(allowed, cast, (channel.get("voice") or {}).get("name", ""))
+    roles = {str(c.get("name") or "").strip(): c.get("role") or "" for c in cast or []}
+    rows = []
+    for n in allowed:
+        who = "tells the story" if n == voicing.NARRATOR else (roles.get(n) or "cast")
+        desc = voicing.VOICES.get(vmap.get(n, ""), "")
+        rows.append(f"- {n}: {who}" + (f" (voice: {desc})" if desc else ""))
+    return "Speakers (use these names exactly in `speaker`):\n" + "\n".join(rows)
+
 
 REVIEW_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -120,7 +183,10 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     if outline:
         values.update(series_values(json.loads(outline[1]["outline.json"].read_text()),
                                     int(ctx.story.get("episode") or 1), ctx.story["topic"]))
-    values["bible"] = bibles.prompt_text(season_bible(ctx), int(ctx.story.get("episode") or 1))
+    season = season_bible(ctx)
+    values["bible"] = bibles.prompt_text(season, int(ctx.story.get("episode") or 1))
+    values["telling"] = telling_text(ctx.channel)
+    values["cast_voices"] = cast_voices_text(ctx.channel, (season or {}).get("cast"))
     return values
 
 
@@ -219,13 +285,24 @@ def script(ctx: StageContext) -> None:
         previous = _read_json(ctx, kind, "script.json")
         if previous:
             values["script_json"] = json.dumps(previous[1], ensure_ascii=False, indent=2)
-    data = _llm_call(ctx, values, SCRIPT_SCHEMA)
+    data = _llm_call(ctx, values, script_schema(ctx.channel))
+    if voicing.has_speakers(ctx.channel):
+        _clean_speakers(ctx.channel, data, (season_bible(ctx) or {}).get("cast") or [])
     lo, hi = _lines_range(ctx)
     n = len(data.get("lines", []))
     if not max(2, lo - 2) <= n <= hi + 2:      # a little slack; the prompt asks for lo-hi
         raise ProviderError(f"script has {n} lines, expected {lo}-{hi}")
     ctx.save_artifact(kind, {"script.json": _write_json(ctx, "script.json", data)},
                       {"title": data.get("title"), "lines": n, "rewrite": bool(notes)})
+
+
+def _clean_speakers(channel: dict[str, Any], data: dict[str, Any], cast: list[dict[str, Any]]) -> None:
+    """Every line gets a speaker: a cast name written as in the bible, or Narrator (a missing one)."""
+    canon = {n.casefold(): n for n in _speakers_allowed(channel, cast)}
+    canon[voicing.NARRATOR.casefold()] = voicing.NARRATOR
+    for line in data.get("lines", []):
+        sp = str(line.get("speaker") or "").strip().strip(":").strip()
+        line["speaker"] = canon.get(sp.casefold(), sp) or voicing.NARRATOR
 
 
 def review(ctx: StageContext) -> None:
@@ -266,18 +343,108 @@ def _media_script(ctx: StageContext) -> tuple[dict, Any] | None:
     return found[0], preview_cut(found[1], (ctx.story.get("meta") or {}).get("preview_seconds"))
 
 
+def is_dialogue(lines: list[dict[str, Any]]) -> bool:
+    """Lines spoken by more than the narrator (a dialogue or both series)."""
+    return any(str(l.get("speaker") or voicing.NARRATOR).casefold() != voicing.NARRATOR.casefold()
+               for l in lines)
+
+
+def speaker_groups(lines: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Consecutive lines of the same speaker joined: [(speaker, text)]."""
+    groups: list[tuple[str, str]] = []
+    for line in lines:
+        sp = str(line.get("speaker") or voicing.NARRATOR).strip() or voicing.NARRATOR
+        text = line["say"].strip()
+        if not text:
+            continue
+        if groups and groups[-1][0] == sp:
+            groups[-1] = (sp, groups[-1][1] + " " + text)
+        else:
+            groups.append((sp, text))
+    return groups
+
+
+def _audio_seconds(path: Path) -> float:
+    try:
+        return float(probe(path)["duration"])
+    except (ValueError, OSError):
+        return 0.0
+
+
+def join_audio(parts: list[Path], gap: float, out_path: Path) -> None:
+    """parts joined into one mp3 (24 kHz mono) with `gap` seconds of silence between them."""
+    import subprocess
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    for p in parts:
+        cmd += ["-i", str(p)]
+    chains, labels = [], ""
+    for i in range(len(parts)):
+        pad = f",apad=pad_dur={gap:.3f}" if i < len(parts) - 1 and gap > 0 else ""
+        chains.append(f"[{i}:a]aformat=sample_rates=24000:channel_layouts=mono{pad}[a{i}]")
+        labels += f"[a{i}]"
+    graph = ";".join(chains) + f";{labels}concat=n={len(parts)}:v=0:a=1[out]"
+    r = subprocess.run(cmd + ["-filter_complex", graph, "-map", "[out]", "-c:a", "libmp3lame", "-q:a", "2",
+                              str(out_path)], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise ProviderError(f"ffmpeg could not join the voices: {r.stderr[-300:]}", retryable=False)
+
+
+def voice_dialogue(tts, lines: list[dict[str, Any]], voices: dict[str, str], speed: float,
+                   gap: float, out_path: Path, duration=None) -> list[dict[str, Any]]:
+    """Each run of one speaker's lines in that speaker's voice, joined with `gap` s between them.
+    Returns the words on one timeline, each with its `speaker`."""
+    duration = duration or _audio_seconds
+    words: list[dict[str, Any]] = []
+    parts: list[Path] = []
+    offset = 0.0
+    groups = speaker_groups(lines)
+    for i, (sp, text) in enumerate(groups):
+        part = out_path.with_name(f"{out_path.stem}.part{i:02d}.mp3")
+        got = tts.synthesize(text=text, voice=voices.get(sp, ""), speed=speed, out_path=part)
+        parts.append(part)
+        for w in got:
+            words.append({**w, "start": round(float(w["start"]) + offset, 3),
+                          "end": round(float(w["end"]) + offset, 3), "speaker": sp})
+        seconds = duration(part) or (float(got[-1]["end"]) if got else 0.0)
+        offset += seconds + (gap if i < len(groups) - 1 else 0.0)
+    try:
+        if len(parts) == 1:
+            parts[0].replace(out_path)
+        else:
+            join_audio(parts, gap, out_path)
+    finally:
+        for p in parts:
+            p.unlink(missing_ok=True)
+    return words
+
+
+def episode_voices(ctx: StageContext, lines: list[dict[str, Any]]) -> dict[str, str]:
+    """Speaker -> voice for this episode's lines (bible cast voices, the narrator the channel's)."""
+    cast = (season_bible(ctx) or {}).get("cast") or []
+    speakers = [str(l.get("speaker") or voicing.NARRATOR).strip() or voicing.NARRATOR for l in lines]
+    return voicing.voices_for(speakers, cast, (ctx.channel.get("voice") or {}).get("name", ""))
+
+
 def voice(ctx: StageContext) -> None:
     found = _media_script(ctx)
     if found is None:
         raise RuntimeError("voice: no script artifact")
-    narration = " ".join(line["say"].strip() for line in found[1]["lines"])
+    lines = found[1]["lines"]
     audio = ctx.workdir / "voice.mp3"
     cfg = ctx.channel.get("voice", {})
-    words = ctx.tts.synthesize(text=narration, voice=cfg.get("name", ""),
-                               speed=float(cfg.get("speed", 1.0)), out_path=audio)
+    meta: dict[str, Any] = {}
+    if is_dialogue(lines):
+        vmap = episode_voices(ctx, lines)
+        words = voice_dialogue(ctx.tts, lines, vmap, float(cfg.get("speed", 1.0)),
+                               float(cfg.get("gap_seconds", 0.25)), audio)
+        meta["voices"] = vmap
+    else:
+        narration = " ".join(line["say"].strip() for line in lines)
+        words = ctx.tts.synthesize(text=narration, voice=cfg.get("name", ""),
+                                   speed=float(cfg.get("speed", 1.0)), out_path=audio)
     ctx.save_artifact(kind_of(ctx.stage), {"voice.mp3": audio,
                                            "words.json": _write_json(ctx, "words.json", words)},
-                      {"words": len(words), "seconds": words[-1]["end"] if words else 0})
+                      {"words": len(words), "seconds": words[-1]["end"] if words else 0, **meta})
 
 
 def render(ctx: StageContext) -> None:
@@ -288,14 +455,14 @@ def render(ctx: StageContext) -> None:
     data = found[1]
     _, vfiles = voiced
     if ctx.stage.get("skill"):
-        video, cover, meta = render_with_skill(ctx, data, vfiles)
+        video, cover, meta = render_with_skill(ctx, data, vfiles, voices=(voiced[0] or {}).get("voices"))
         _finish_render(ctx, data, video, cover, meta)
         return
     words = json.loads(vfiles["words.json"].read_text())
     out_dir = ctx.workdir / "out"
     out_dir.mkdir(exist_ok=True)
-    result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words,
-                        out_dir=out_dir, video=ctx.channel["video"])
+    result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words, out_dir=out_dir,
+                        video={**ctx.channel["video"], "captions": captions.enabled(ctx.channel)})
     _finish_render(ctx, data, result.video, result.cover)
 
 
@@ -327,17 +494,40 @@ In this folder:
 - voice.mp3: the finished narration, {seconds:.2f} seconds. It IS the video's audio track: use it
   as it is (no new voice, no cuts, no speed change). Music or sound effects under it are fine.
 - words.json: when each word is spoken: [{{"word", "start", "end"}}] in seconds, for timing
-  pictures and captions to the voice.
+  {words_use} to the voice.
+- When the characters speak (brief.json has `speakers`): each line of script.json and each word of
+  words.json has a `speaker`. brief.json `speakers` gives each one's voice and look: draw every
+  character exactly as described, the same in every episode, and make clear who is talking.
 
 The result:
 - out/final.mp4: {width}x{height}, {fps} fps, H.264 video with AAC audio, exactly as long as
   voice.mp3 ({seconds:.2f} s, within half a second), with voice.mp3 as its audio.
 - out/cover.jpg: a {width}x{height} still for the thumbnail.
-
+{captions_rule}
 Work only inside this folder. Skip any step of the skill this job cannot or must not do here
 (asking the user, making a voice, uploading or posting, paid services that need keys you don't
 have): the voice is done and publishing happens elsewhere. Before you finish, check the file with
 ffprobe. Then reply with one short paragraph: what you made and the two file paths."""
+
+
+CAPTIONS_RULE = """- No captions of your own: reel-studio burns word-by-word captions (and the speaker's name on
+  dialogue lines) into out/final.mp4 after you finish. Do NOT draw captions, subtitles or any
+  on-screen text of the spoken words, and keep the bottom of the frame from y={top} px down free of
+  text and important detail (that is where the captions go). Titles and labels that are not the
+  narration are fine above it.
+"""
+
+
+def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool) -> str:
+    """The prompt for the skill's agent. With captions on (the default) it tells the skill to leave
+    the captions and their part of the frame to reel-studio; with captions off it says nothing about them."""
+    w, h = video.get("width"), video.get("height")
+    if with_captions:
+        words_use, rule = "pictures", CAPTIONS_RULE.format(top=captions.keep_clear_from(video))
+    else:
+        words_use, rule = "pictures and captions", ""
+    return SKILL_PROMPT.format(name=name, skill=skill, seconds=seconds, width=w, height=h,
+                               fps=video.get("fps", 30), words_use=words_use, captions_rule=rule)
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -384,7 +574,8 @@ def _cover_from_video(final: Path, cover: Path, seconds: float) -> None:
                     "-frames:v", "1", "-q:v", "3", str(cover)], capture_output=True, timeout=120)
 
 
-def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], probe_fn=None):
+def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], probe_fn=None,
+                      voices: dict[str, str] | None = None, burn_fn=None):
     """The render stage of a channel whose videos its own Claude Code skill makes (`skill:` on the
     stage, role agent). One agent (`claude -p`) gets a work folder with the script, voice and word
     times and the skill as a project skill; its video is checked with ffprobe, sent back to the
@@ -430,12 +621,25 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
         brief["season"] = {"number": season.get("season"), "title": season.get("title"),
                            "episode": int(ctx.story.get("episode") or 1),
                            "cast": season.get("cast") or [], "places": season.get("places") or []}
+    lines = data.get("lines") or []
+    if is_dialogue(lines):  # who says each line, in which voice, and how they look: the same every episode
+        vmap = voices or episode_voices(ctx, lines)
+        looks = {str(c.get("name") or "").strip(): c.get("look") or "" for c in (season or {}).get("cast") or []}
+        brief["telling"] = voicing.telling(ch)
+        brief["voices"] = vmap
+        brief["lines"] = [{"speaker": l.get("speaker") or voicing.NARRATOR, "say": l.get("say", ""),
+                           "screen": l.get("screen", "")} for l in lines]
+        brief["speakers"] = [{"name": n, "voice": v, "look": looks.get(n, ""),
+                              "narrator": n == voicing.NARRATOR} for n, v in vmap.items()]
+    with_captions = captions.enabled(ch)
+    if with_captions:       # reel-studio burns them in afterwards (owner 2026-12-02)
+        brief["captions"] = {"by": "reel-studio", "draw_none_yourself": True,
+                             "keep_clear_from_y": captions.keep_clear_from(video)}
     (work / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=1))
     model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
     timeout = float(st.get("timeout_minutes", 60)) * 60
     tolerance = float(st.get("tolerance_seconds", 0.5))
-    prompt = SKILL_PROMPT.format(name=ch.get("name"), skill=name, seconds=seconds,
-                                 width=video.get("width"), height=video.get("height"), fps=video.get("fps", 30))
+    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions)
     run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
                env=(ctx.extra or {}).get("agent_env"))
     res = agent.run(prompt=prompt, **run)
@@ -461,7 +665,16 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
         if not cover.is_file():
             raise ProviderError(f"the skill {name!r} wrote no out/cover.jpg and none could be cut from"
                                 " the video", retryable=False)
-    return final, cover, {"skill": name, "skill_tries": tries}
+    meta: dict[str, Any] = {"skill": name, "skill_tries": tries}
+    if with_captions:       # after the cover: the thumbnail stays as the skill made it
+        try:
+            (burn_fn or captions.burn)(final, work / "words.json", video, language=ch.get("language"))
+            meta["captions"] = "burned"
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            # every video has captions: no burn, no video (owner 2026-12-02)
+            raise ProviderError(f"captions could not be burned into the skill's video: {e}",
+                                retryable=isinstance(e, subprocess.TimeoutExpired)) from e
+    return final, cover, meta
 
 
 def _now() -> datetime:

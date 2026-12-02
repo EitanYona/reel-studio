@@ -16,6 +16,7 @@ import yaml
 from studio.config import FORMATS, SLUG, load_channel
 from studio.looks import LOOKS
 from studio.skills import SKILL_DIR
+from studio.voices import TELLINGS
 
 TEMPLATE = "niche"
 PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram"], "long": ["youtube"]}
@@ -101,23 +102,28 @@ def _format_block(fmt: str, spec: dict[str, Any], taken: set[str]) -> dict[str, 
 
 def _series_data(spec: dict[str, Any], bible: bool | None = True) -> dict[str, Any]:
     """The keys a serial channel has instead of formats: (series, video, slots, platforms, pipeline).
-    bible: series.bible (None leaves the key out, as an older channel.yaml has it)."""
+    bible: series.bible (None leaves the key out, as an older channel.yaml has it). spec telling:
+    series.telling (studio/voices.py; missing or None leaves the key out)."""
     where = SERIES
     if not isinstance(spec, dict):
         raise ValueError(f"{where} must be a mapping")
-    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots"})
+    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots", "telling"})
     if unknown:
         raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}")
     episodes = spec.get("episodes", SERIES_EPISODES)
     if isinstance(episodes, bool) or not isinstance(episodes, int) or not EPISODES[0] <= episodes <= EPISODES[1]:
         raise ValueError(f"{where}.episodes must be a whole number from {EPISODES[0]} to {EPISODES[1]}")
+    telling = spec.get("telling")
+    if telling is not None and telling not in TELLINGS:
+        raise ValueError(f"{where}.telling must be one of {', '.join(TELLINGS)}")
     per_day = _count(spec, "per_day", where) or 1
     slots = [str(s) for s in spec["slots"]] if spec.get("slots") else derive_slots(per_day)
     platforms = spec.get("platforms") or SERIES_PLATFORMS
     if not isinstance(platforms, list) or not all(isinstance(p, str) and p for p in platforms):
         raise ValueError(f"{where}.platforms must be a list of platform names")
     return {
-        "series": {"episodes": episodes, **({} if bible is None else {"bible": bible})},
+        "series": {"episodes": episodes, **({} if bible is None else {"bible": bible}),
+                   **({} if telling is None else {"telling": telling})},
         "max_per_day": per_day,        # stories started per day, episodes included
         "video": dict(SERIES_VIDEO),
         "slots": slots,
@@ -226,6 +232,19 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
     prev_series = (yaml.safe_load(old) or {}).get("series") if old is not None else None
     if isinstance(prev_series, dict):                    # an existing series keeps its value (or none):
         bible = prev_series.get("bible")                 # adding bible: true would stop its episodes
+    spec = formats.get(SERIES) if isinstance(formats, dict) else None
+    if isinstance(spec, dict) and spec.get("telling") is None:
+        spec = {k: v for k, v in spec.items() if k != "telling"}
+        if isinstance(prev_series, dict):                # --update keeps the channel's telling (or none)
+            if prev_series.get("telling") is not None:
+                spec["telling"] = prev_series["telling"]
+        else:                                            # a new series channel says it outright
+            spec["telling"] = "narrator"
+        formats = {**formats, SERIES: spec}
+    if voice is None and old is not None:                # --update keeps the channel's voice
+        prev_voice = (yaml.safe_load(old) or {}).get("voice")
+        if isinstance(prev_voice, dict) and prev_voice.get("name"):
+            voice = str(prev_voice["name"])
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
                        language=language, timezone=timezone, voice=voice, skill_source=skill_source,
                        idea=idea, bible=bible)

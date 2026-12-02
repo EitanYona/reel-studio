@@ -27,10 +27,12 @@ never appear in any output.
 | [`auth claude`](#auth-claude) | Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
 | [`auth key`](#auth-key) | Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic | plain |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
+| [`auth elevenlabs`](#auth-elevenlabs) | ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs | plain |
 | [`auth postiz`](#auth-postiz) | Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz | plain |
 | [`auth telegram`](#auth-telegram) | Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram | plain |
 | [`auth s3`](#auth-s3) | S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3 | plain |
 | [`auth status`](#auth-status) | Which secrets are set (booleans only) and what is still missing | plain |
+| [`voices list`](#voices-list) | List the voices of the configured TTS provider (for voice.name) | stack |
 | [`up`](#up) | Host only: build and start the stack, wait for doctor | host |
 | [`down`](#down) | Host only: stop the stack (keeps volumes) | host |
 | [`detect`](#detect) | Host only: what this machine has (Docker, Compose, RAM, claude, .env) | host |
@@ -81,7 +83,7 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `--llm` |  | `claude-code` | claude-code, anthropic, fake | LLM provider |
-| `--tts` |  | `kokoro` | kokoro, openai, fake | voice provider |
+| `--tts` |  | `kokoro` | kokoro, openai, elevenlabs, fake | voice provider |
 | `--publish` |  | `none` | none, fake, postiz | publishing provider |
 | `--database-url` |  |  |  | your own Postgres (direct/session URL); default: bundled Postgres |
 | `--force` |  |  |  | replace the values init manages (the database password is kept) |
@@ -133,6 +135,24 @@ Any OpenAI-compatible speech API (docs/providers/tts.md).
 | `--env-file` |  | `.env` |  | the .env file to update |
 | `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
 | `--base-url` |  |  |  | API base URL (default https://api.openai.com/v1) |
+
+### auth elevenlabs
+
+ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs.
+
+For Hebrew and other languages Kokoro does not speak (docs/providers/tts.md). Costs are billed by ElevenLabs to your account.
+
+```sh
+./studio.sh auth elevenlabs [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
+| `--base-url` |  |  |  | API host (default https://api.elevenlabs.io; regional hosts work) |
+| `--model` |  |  |  | model id (default eleven_v3, the text-to-speech model with Hebrew) |
+| `--language` |  |  |  | ISO 639-1 language code sent with each request, e.g. he |
 
 ### auth postiz
 
@@ -199,6 +219,16 @@ Never prints a secret value.
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
 
+### voices list
+
+List the voices of the configured TTS provider (for voice.name).
+
+One line per voice: <id>TAB<name>TAB<description>. Kokoro and OpenAI lists are built in; ElevenLabs lists the account's voices (needs ELEVENLABS_API_KEY). --json: {"provider": ..., "voices": [{"id", "name", "description"}]}.
+
+```sh
+./studio.sh voices list
+```
+
 ### up
 
 Host only: build and start the stack, wait for doctor.
@@ -233,7 +263,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order. --telling says how a series is told: narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -248,6 +278,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--name` |  |  |  | display name (default: from the slug) |
 | `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
 | `--episodes` |  |  |  | series only: episodes per season, 2 to 60 (default 10) |
+| `--telling` |  |  | narrator, dialogue, both | series only: how it is told: narrator (default), dialogue (the characters talk to each other, no narrator) or both (a narrator plus the characters' voices); --update keeps the channel's value unless given |
 | `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
 | `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |
@@ -255,6 +286,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--look` |  | `midnight` |  | built-in look (./studio.sh looks list) |
 | `--timezone` |  | `UTC` |  | posting time zone, e.g. Europe/London |
 | `--language` |  | `en` |  | language code of the narration |
+| `--voice` |  |  |  | narrator voice: a name or id from ./studio.sh voices list (default: the provider's default voice) |
 | `--update` |  |  |  | rewrite channel.yaml of an existing channel |
 | `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
 | `--no-skill` |  |  |  | with --update: drop the channel's skill, back to the built-in look |
