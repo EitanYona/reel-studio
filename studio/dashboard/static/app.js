@@ -1,6 +1,6 @@
 // Reel Studio dashboard: the factory floor. Each channel is a production line (a row); the stages are
-// stations (columns); every video sits at the station it is at now. Read-only: it only GETs
-// /api/status, /api/videos/<id> and /media. All text goes in through textContent (h() below), never
+// stations (columns); every video sits at the station it is at now. It GETs /api/status,
+// /api/videos/<id> and /media; its only writes cancel or bring back an idea (POST /api/topics/...). All text goes in through textContent (h() below), never
 // innerHTML; styles go through the CSSOM.
 "use strict";
 
@@ -15,7 +15,7 @@ const PLAT_WORDS = { published: "posted", queued: "queued", failed: "failed", mi
 const BUCKET = { production: ["In production", "var(--prod)"], ready: ["Ready", "var(--ready)"], scheduled: ["Scheduled", "var(--sched)"],
   live: ["Posted", "var(--live)"], attention: ["Needs you", "var(--bad)"] };
 
-const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null };
+const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null, ideaErr: null };
 
 // ---------- tiny DOM helper ----------
 function h(tag, attrs, ...kids) {
@@ -274,11 +274,12 @@ function closeHash() { return state.ch ? `#/channel/${state.ch}` : "#/"; }
 function nextDrawer(el) {
   const d = state.data, c = d && d.channels.find((x) => x.slug === state.next);
   if (!c) { el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
-  const key = `next|${c.slug}|${JSON.stringify(d.upnext)}|${JSON.stringify(c.season)}`;
+  const key = `next|${c.slug}|${JSON.stringify(d.upnext)}|${JSON.stringify(c.season)}|${state.ideaErr}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   const g = (d.upnext || []).filter((x) => x.channel === c.slug);
-  const topics = g.flatMap((x) => x.topics), left = g.reduce((a, x) => a + x.left, 0);
+  const topics = [...new Set(g.flatMap((x) => x.topics))], left = Math.max(0, ...g.map((x) => x.left));
+  const gone = [...new Set(g.flatMap((x) => x.cancelled || []))];
   const eps = c.season ? c.season.episodes : null;
   el.replaceChildren(
     h("div", { class: "dhead" }, h("span", { class: "pill", style: "--k:var(--brand)" }, "Up next"), h("span", { class: "dim" }, c.name),
@@ -292,8 +293,38 @@ function nextDrawer(el) {
       eps ? sec("Episodes", h("ol", { class: "ideas" }, eps.map((e) => h("li", { class: e.state },
         h("span", { class: "num" }, String(e.n)), h("span", {}, e.title), h("span", { class: "dim small" }, { todo: "to make", made: "made", posted: "posted" }[e.state] || e.state)))))
         : sec(left > topics.length ? `Next ${topics.length} of ${left} ideas` : "Ideas waiting", topics.length
-          ? h("ol", { class: "ideas" }, topics.map((t, i) => h("li", {}, h("span", { class: "num" }, String(i + 1)), h("span", {}, t), i === 0 ? h("span", { class: "dim small" }, "next") : null)))
-          : h("p", { class: "dim" }, "None."))));
+          ? h("ol", { class: "ideas" }, topics.map((t, i) => ideaRow(c.slug, t, i)))
+          : h("p", { class: "dim" }, "None.")),
+      !eps && gone.length ? sec("Cancelled", h("ol", { class: "ideas gone" }, gone.map((t) => h("li", {},
+        h("span", { class: "num" }, "✕"), h("span", {}, t),
+        h("button", { class: "mini", onclick: (e) => ideaPost("restore", c.slug, t, e.currentTarget) }, "Bring back"))))) : null,
+      state.ideaErr ? h("p", { class: "err" }, state.ideaErr) : null));
+}
+// one waiting idea: Cancel asks once inline, then the dashboard tells the server
+function ideaRow(slug, t, i) {
+  const li = h("li", {}, h("span", { class: "num" }, String(i + 1)), h("span", {}, t));
+  const tools = h("span", { class: "itools" }, i === 0 ? h("span", { class: "dim small" }, "next") : null,
+    h("button", { class: "mini", onclick: () => ask() }, "Cancel"));
+  function ask() {
+    tools.replaceChildren(h("span", { class: "small" }, "Cancel it?"),
+      h("button", { class: "mini bad", onclick: (e) => ideaPost("cancel", slug, t, e.currentTarget) }, "Yes, cancel"),
+      h("button", { class: "mini", onclick: () => { tools.replaceChildren(...keep); } }, "Keep it"));
+  }
+  const keep = [...tools.childNodes];
+  li.append(tools);
+  return li;
+}
+async function ideaPost(what, slug, topic, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = what === "cancel" ? "Cancelling…" : "Bringing back…"; }
+  state.ideaErr = null;
+  try {
+    const res = await fetch(`/api/topics/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" },
+      body: JSON.stringify({ channel: slug, topic }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  } catch (e) { state.ideaErr = `Couldn't ${what === "cancel" ? "cancel" : "bring back"} it: ${e.message || e}`; }
+  delete $("drawer").dataset.key;
+  await load();
 }
 function drawer() {
   const el = $("drawer");

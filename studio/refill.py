@@ -52,9 +52,9 @@ def db_topics(conn: psycopg.Connection, slug: str) -> list[str]:
         "select topic from channel_topics where channel = %s order by id", (slug,))]
 
 
-def bank(conn: psycopg.Connection | None, channel: dict[str, Any]) -> list[str]:
+def bank(conn: psycopg.Connection | None, channel: dict[str, Any], with_cancelled: bool = False) -> list[str]:
     """topics.txt lines first, then the topics the stack added, in order, deduped
-    case-insensitively. Without a connection: the file only."""
+    case-insensitively, without the ideas a person cancelled. Without a connection: the file only."""
     out = topics.read(channel)
     if conn is None:
         return out
@@ -63,7 +63,43 @@ def bank(conn: psycopg.Connection | None, channel: dict[str, Any]) -> list[str]:
         if topics._key(t) not in seen:
             seen.add(topics._key(t))
             out.append(t)
-    return out
+    if with_cancelled:
+        return out
+    gone = {topics._key(t) for t in cancelled(conn, channel["slug"])}
+    return [t for t in out if topics._key(t) not in gone]
+
+
+def cancelled(conn: psycopg.Connection, slug: str) -> list[str]:
+    """Ideas a person cancelled, oldest first ([] before migration 007 ran)."""
+    try:
+        return [r["topic"] for r in conn.execute(
+            "select topic from cancelled_topics where channel = %s order by id", (slug,))]
+    except psycopg.errors.UndefinedTable:
+        return []
+
+
+def cancel(conn: psycopg.Connection, channel: dict[str, Any], topic: str) -> str:
+    """Leave an idea out of the bank for good (until restore). Returns the idea as the bank spells it.
+    ValueError when it is not in the bank or a video of it was already started."""
+    key = topics._key(topic)
+    found = next((t for t in bank(conn, channel, with_cancelled=True) if topics._key(t) == key), None)
+    if found is None:
+        raise ValueError(f"not in the topic bank of {channel['slug']}: {topic}")
+    if conn.execute("select 1 from stories where channel = %s and lower(topic) = lower(%s) limit 1",
+                    (channel["slug"], found)).fetchone():
+        raise ValueError(f"a video of this idea was already started: {found}")
+    conn.execute("insert into cancelled_topics (channel, topic) values (%s, %s) on conflict do nothing",
+                 (channel["slug"], found))
+    return found
+
+
+def restore(conn: psycopg.Connection, channel: dict[str, Any], topic: str) -> str:
+    """Bring a cancelled idea back into the bank. ValueError when it was not cancelled."""
+    row = conn.execute("delete from cancelled_topics where channel = %s and lower(topic) = lower(%s)"
+                       " returning topic", (channel["slug"], topics.clean(topic))).fetchone()
+    if not row:
+        raise ValueError(f"not a cancelled idea of {channel['slug']}: {topic}")
+    return row["topic"]
 
 
 def unused(conn: psycopg.Connection, channel: dict[str, Any], fmt: str | None) -> list[str]:
@@ -119,7 +155,7 @@ def refill(conn: psycopg.Connection, settings: dict[str, Any], channel: dict[str
         store_research(conn, slug, r)
         brief = topics.research_text(channel, r, datetime.now(timezone.utc).date().isoformat())
     used = [r["topic"] for r in conn.execute("select distinct topic from stories where channel = %s", (slug,))]
-    avoid = bank(conn, channel) + used
+    avoid = bank(conn, channel, with_cancelled=True) + used     # a cancelled idea is not suggested again
     added: list[dict[str, str]] = []
     for _ in range(ROUNDS):
         want = missing - len(added)

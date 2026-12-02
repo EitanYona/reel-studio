@@ -217,6 +217,15 @@ button.nx:hover { border-color: var(--brand); transform: translateY(-1px); box-s
 .ideas li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--ln2); border-radius: 4px 14px 14px 14px; background: var(--p); }
 .ideas li:first-child { border-color: color-mix(in srgb, var(--brand) 45%, var(--ln2)); background: var(--tint2); }
 .ideas li.posted, .ideas li.made { color: var(--mute); }
+.itools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.mini { min-height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid #DCD4E8; background: var(--p); font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: border-color .15s, background .15s; }
+.mini:hover { border-color: var(--brand); }
+.mini.bad { background: var(--bad); border-color: var(--bad); color: #fff; }
+.mini.bad:hover { background: var(--bad-ink); }
+.mini[disabled] { opacity: .6; cursor: wait; }
+.ideas.gone li { background: var(--p2); color: var(--mute); border-style: dashed; }
+.ideas.gone li:first-child { border-color: var(--ln2); background: var(--p2); }
+.ideas.gone .num { background: var(--bad-tint); color: var(--bad-ink); }
 .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--p3); color: var(--ink2); }
 .hello.inset { max-width: none; margin: 4px 0 4px; }
 .hello.inset .pose { width: 84px; height: 84px; }

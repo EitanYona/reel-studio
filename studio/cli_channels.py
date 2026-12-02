@@ -403,6 +403,18 @@ def _auto_topics(settings: dict[str, Any], ch: dict[str, Any]) -> list[dict[str,
         conn.close()
 
 
+def _cancelled_topics(settings: dict[str, Any], ch: dict[str, Any]) -> list[str]:
+    from studio import refill
+    try:
+        conn = _connect(settings)
+    except Exception:  # noqa: BLE001 - no database here
+        return []
+    try:
+        return refill.cancelled(conn, ch["slug"])
+    finally:
+        conn.close()
+
+
 def cmd_topics(args, out: Out) -> int:
     from studio import topics
     settings = _settings(args)
@@ -419,6 +431,12 @@ def cmd_topics(args, out: Out) -> int:
                 out.say(f"# added by the stack (topic refill, not in {rel(topics.path(ch))}):")
             for t in auto:
                 out.say(t["topic"])
+            gone = _cancelled_topics(settings, ch)
+            out.set(cancelled=gone)
+            if gone:
+                out.say("# cancelled (never made; ./studio.sh topics restore brings one back):")
+            for t in gone:
+                out.say(t)
         return 0
     if args.topics_cmd == "research":
         r = topics.research(settings, ch, progress=_progress)
@@ -450,6 +468,27 @@ def cmd_topics(args, out: Out) -> int:
         path.write_text(text)
         out.set(channel=ch["slug"], file=rel(path), **result)
         out.say(text.rstrip())
+        return 0
+    if args.topics_cmd in ("cancel", "restore"):
+        from studio import refill
+        conn = _connect(settings)
+        done, errors = [], []
+        try:
+            for t in args.topics:
+                try:
+                    done.append((refill.cancel if args.topics_cmd == "cancel" else refill.restore)(conn, ch, t))
+                except ValueError as exc:
+                    errors.append(str(exc))
+        finally:
+            conn.close()
+        if errors and not done:
+            raise CliError(errors[0], f"./studio.sh topics list {ch['slug']} shows the ideas")
+        word = "cancelled" if args.topics_cmd == "cancel" else "restored"
+        out.set(channel=ch["slug"], **{word: done}, errors=errors)
+        for t in done:
+            out.say(f"{word}: {t}")
+        for e in errors:
+            out.say(f"skipped: {e}")
         return 0
     if args.topics_cmd == "add":
         new = topics.add(ch, args.topics)
@@ -812,7 +851,7 @@ def add_parsers(sub, leaf) -> None:
                         "channel.yaml topic_bank:), researching the niche again when its research is over three "
                         "days old. Those ideas live in the database, not in topics.txt.")
     tsub = tp.add_subparsers(dest="topics_cmd", required=True,
-                             metavar="{generate,list,add,research,propose,sample}")
+                             metavar="{generate,list,add,cancel,restore,research,propose,sample}")
     p = leaf(tsub, "generate", cmd_topics, "Ask the LLM for new topics and append them (deduped)",
              "Uses the channel's niche, audience, formats and existing topics. You rarely need it: the "
              "stack keeps every enabled channel at topics.bank_size unused topics by itself (default 10, "
@@ -827,6 +866,16 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(tsub, "add", cmd_topics, "Append topics (case-insensitive dedupe)", "Each argument is one topic.")
     p.add_argument("channel", help="channel")
     p.add_argument("topics", nargs="+", metavar="TOPIC", help="topic text")
+    p = leaf(tsub, "cancel", cmd_topics, "Cancel ideas: they are never made and not suggested again",
+             "Each argument is one idea from the bank (topics.txt or the stack's ideas, any case). An idea "
+             "whose video was already started can't be cancelled. The dashboard's Up next list does the same. "
+             "topics restore brings one back.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("topics", nargs="+", metavar="TOPIC", help="the idea, as topics list prints it")
+    p = leaf(tsub, "restore", cmd_topics, "Bring cancelled ideas back into the bank",
+             "Each argument is one idea cancelled with topics cancel or in the dashboard.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("topics", nargs="+", metavar="TOPIC", help="the cancelled idea")
     p = leaf(tsub, "research", cmd_topics, "Find what is trending in the channel's niche now; write research.md",
              "Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, "
              "Reddit, coming anniversaries; each with its date and link), plus what works in the niche and "

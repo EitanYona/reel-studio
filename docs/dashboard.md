@@ -29,7 +29,10 @@ Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 - The `dashboard` service in `compose.yaml`: the same `reel-studio:local` image, command `studio dashboard`.
   No new image and no new database.
 - It uses the same `DATABASE_URL`, storage, `studio.yaml` and `channels/` as the other services, and opens
-  the database **read-only**. It stores nothing of its own.
+  the database **read-only** for everything it shows. Its one write: in the Up next list, **Cancel** on an idea
+  (it is never made and the refill won't suggest it again) and **Bring back** under Cancelled, the same as
+  `./studio.sh topics cancel` / `topics restore` (table `cancelled_topics`). Those POSTs are refused unless they
+  come from the page itself (same Origin, an `X-Studio` header, a localhost or IP Host).
 - Covers and videos come from storage (the `studio-data` volume, or the bucket when `STORAGE_PROVIDER=s3`).
 - Same healthcheck (`studio health`) and limits (0.5 CPU, 512 MB) as the other light services.
 - The page refreshes itself every 5 seconds while the tab is visible; no reload needed.

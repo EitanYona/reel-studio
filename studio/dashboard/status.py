@@ -389,6 +389,7 @@ def _activity(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], now
 
 def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
             channels: dict[str, dict[str, Any]], on: dict[str, bool]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from studio import refill
     from studio.orchestrator import _room, read_topics
     groups, warnings = [], []
     for slug, ch in channels.items():
@@ -422,7 +423,8 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
             name = ch.get("name") or slug
             groups.append({"channel": slug, "channel_name": name, "format": fmt, "enabled": on[slug],
                            "left": len(topics), "days_left": round(len(topics) / per_day, 1),
-                           "why": why, "topics": topics[:TOPICS_SHOWN]})
+                           "why": why, "topics": topics[:TOPICS_SHOWN],
+                           "cancelled": refill.cancelled(conn, slug)[-TOPICS_SHOWN:]})
             if on[slug] and len(topics) < 2 * per_day:
                 warnings.append({"id": None, "channel": slug, "channel_name": name, "format": fmt,
                                  "kind": "topics_out" if not topics else "topics_low",

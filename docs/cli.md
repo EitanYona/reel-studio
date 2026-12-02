@@ -51,6 +51,8 @@ never appear in any output.
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
 | [`topics list`](#topics-list) | Print a channel's topics | plain |
 | [`topics add`](#topics-add) | Append topics (case-insensitive dedupe) | plain |
+| [`topics cancel`](#topics-cancel) | Cancel ideas: they are never made and not suggested again | stack |
+| [`topics restore`](#topics-restore) | Bring cancelled ideas back into the bank | stack |
 | [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
@@ -487,6 +489,36 @@ Each argument is one topic.
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `TOPIC` | yes |  |  | topic text |
+
+### topics cancel
+
+Cancel ideas: they are never made and not suggested again.
+
+Each argument is one idea from the bank (topics.txt or the stack's ideas, any case). An idea whose video was already started can't be cancelled. The dashboard's Up next list does the same. topics restore brings one back.
+
+```sh
+./studio.sh topics cancel <channel> <TOPIC>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `TOPIC` | yes |  |  | the idea, as topics list prints it |
+
+### topics restore
+
+Bring cancelled ideas back into the bank.
+
+Each argument is one idea cancelled with topics cancel or in the dashboard.
+
+```sh
+./studio.sh topics restore <channel> <TOPIC>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `TOPIC` | yes |  |  | the cancelled idea |
 
 ### topics research
 
