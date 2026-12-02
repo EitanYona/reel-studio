@@ -39,7 +39,9 @@ def load_settings(path: str | Path = "studio.yaml") -> dict[str, Any]:
         raise ValueError(f"settings file not found: {path}")
     data = _expand(yaml.safe_load(path.read_text()) or {})
     _require(data, ["database_url", "storage", "llm", "tts"], str(path))
-    channels_dir = Path(data.get("channels_dir") or "channels")
+    # STUDIO_CHANNELS_DIR: ./studio.sh mounts a writable channels/ there for commands that write to
+    # it, because the stack's own /app/channels is read-only.
+    channels_dir = Path(os.environ.get("STUDIO_CHANNELS_DIR") or data.get("channels_dir") or "channels")
     if not channels_dir.is_absolute():
         channels_dir = path.resolve().parent / channels_dir
     data["channels_dir"] = str(channels_dir)

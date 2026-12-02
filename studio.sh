@@ -98,7 +98,7 @@ run_stack_write() {
   local t; t="$(compose_tty)"
   mkdir -p "${OUT_DIR:-previews}"
   docker compose run --rm --no-deps ${t:+"$t"} --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD/channels:/app/channels" -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
+    -v "$PWD/channels:/rw/channels" -e STUDIO_CHANNELS_DIR=/rw/channels -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
 }
 
 cmd_export() { # export ID [--out DIR]: DIR (default previews) is mounted at /out
