@@ -365,6 +365,7 @@ def test_channel_cards(db, tmp_path):
     assert (f["format"], f["per_day"], f["made_today"], f["slots"], f["platforms"]) == \
         ("shorts", 2, 1, ["09:00", "18:00"], ["YouTube", "TikTok"])
     assert k["topics_left"] == 2 and k["season"] is None and k["spend_week"] == 0.25
+    assert k["stages"] == ["script", "review", "voice", "render", "publish"]
     assert cards["demo"]["formats"][0]["per_day"] == 1 and cards["demo"]["topics_left"] == 1
 
 

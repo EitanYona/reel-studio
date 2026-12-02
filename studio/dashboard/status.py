@@ -200,7 +200,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
                 "cost": round(costs.get(r["id"], 0.0), 4)}
 
         if r["status"] in ("parked", "failed"):
-            out["attention"].append(dict(base, kind=r["status"], reason=r["note"] or "",
+            out["attention"].append(dict(base, kind=r["status"], reason=r["note"] or "", stage=r["stage"],
                                          when=_iso(r["updated_at"])))
             continue
 
@@ -321,6 +321,7 @@ def _channel_cards(conn: psycopg.Connection, channels: dict[str, dict[str, Any]]
             "look": look.get("colors") or (ch.get("look") if isinstance(ch.get("look"), str) else None),
             "skill": Path(str(source)).name if source else look.get("skill"),
             "formats": formats,
+            "stages": _stages(ch, formats[0]["format"] if formats else None),
             "topics_left": None if series else sum(g["left"] for g in upnext if g["channel"] == slug),
             "season": _season(conn, ch, now) if series else None,
             "spend_week": round(spend.get(slug, 0.0), 4)})

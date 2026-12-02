@@ -3,30 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reel Studio</title>
+<title>Reel Studio · Factory</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<div class="suite">
-  <header class="top">
-    <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span>Reel Studio</a>
-    <span id="auto" class="auto">Connecting…</span>
-    <div id="svc" class="svc" aria-label="Services"></div>
-    <div class="right">
-      <span id="spend" class="spend"></span>
-      <span id="pulse" class="pulse"><span class="beacon"></span><span id="pulse-text">Connecting…</span></span>
-      <span id="clock" class="clock mono">--:--:--</span>
-    </div>
-  </header>
-  <div id="banner" class="banner" hidden></div>
-  <section id="bin" class="pane bin" aria-label="Channels and videos"></section>
-  <section id="view" class="pane view" aria-label="Viewer"></section>
-  <section id="insp" class="pane insp" aria-label="Inspector"></section>
-  <section id="tl" class="pane tl" aria-label="Posting timeline"></section>
-  <nav id="line" class="line" aria-label="Production line"></nav>
+<header class="top">
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span>Reel Studio</a>
+  <span id="auto" class="auto">Connecting…</span>
+  <div id="svc" class="svc" aria-label="Services"></div>
+  <div class="right">
+    <span id="spend" class="spend"></span>
+    <span id="pulse" class="pulse"><span class="beacon"></span><span id="pulse-text">Connecting…</span></span>
+    <span id="clock" class="clock mono">--:--:--</span>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<div class="page">
+  <main id="floor" class="floor" aria-label="Factory floor"></main>
+  <aside id="log" class="logpane" aria-label="Factory log"></aside>
 </div>
+<div id="drawer" class="drawer" hidden></div>
 </body>
 </html>

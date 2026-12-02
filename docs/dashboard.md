@@ -1,7 +1,8 @@
 # Status dashboard
 
-One page in the browser, laid out like a video editing suite, that shows each channel apart: what is
-being made right now, what is ready, what goes live next and when, and what is stuck.
+One page in the browser that shows the factory: each channel is a production line, each pipeline stage
+is a station, and every video sits at the station it is at now. It shows what is being made right now,
+what is ready, what goes live next and when, and what is stuck.
 
 Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.sh up` start it with the rest).
 
@@ -16,12 +17,10 @@ Nothing on the page changes anything.
 
 | Part | What it shows |
 |---|---|
-| **Top bar** | Autopilot on or off (how many channels are on), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
-| **Media pool** (left) | One bin per channel, with its on/off light and "made today / pace". Inside, every video the buckets below list, with its state and time. Click a bin to see only that channel. |
-| **Viewer** (centre) | The selected video: the player when `final.mp4` exists, else the cover, else the stage it is at. With no video selected it is the **monitor**: made today against the pace, how many are on the line and working now, the next post, and the next topics into the factory. |
-| **Inspector** (right) | Three tabs. **Factory log**: job events of the last 24 hours (stage started, done and how long it took, or failed and why). **Video**: slot, length, AI cost, the pipeline steps, each platform, caption. **Channel**: on/off, formats, pace and slots, look, the skill that renders it, 7-day spend, the topic bank or, for a series, the current season with every episode's state. |
-| **Timeline** (bottom) | One track per channel, from 24 hours ago to 48 hours ahead. Each video with a slot sits at its slot, with a stripe for its state; the red playhead is now. Click a track to see only that channel. |
-| **Production line** (bottom bar) | Every pipeline stage, then Ready, Scheduled, Posted and Needs you, with how many videos are at each. A moving stripe marks a stage with a job running. Click one to filter the media pool. |
+| **Top bar** | Autopilot on or off (how many lines are running), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
+| **Factory floor** | A grid: one row per channel (its production line), one column per station: Up next, then every pipeline stage (script, review, voice, render, publish), then Ready, Scheduled and Posted (last 24 h). Each station header has its count and says "working now", with a moving stripe, when a job runs there. Each video is a card at its station; a running one has a moving stripe, a stopped one or one with a failed post is red. The row header shows the line running or stopped and made today against the pace. Up next shows the topics left and the next one, or for a series the next episode of the season. Click a row to see only that line. Above the grid: on the line, ready, scheduled and needs-you counts, and the problems that belong to no video (a stalled queue, a channel out of topics). |
+| **Factory log** (right) | Job events of the last 24 hours: a stage started, done and how long it took, or failed and why. |
+| **Video panel** | Click a card or a log line: the player (or cover), every station with its time and cost, slot, platforms and caption, download buttons. Esc closes it. |
 
 Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 
