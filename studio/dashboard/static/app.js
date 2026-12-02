@@ -1,11 +1,10 @@
-// Reel Studio dashboard: the factory floor. Each channel is a production line (a row); the stages are
-// stations (columns); every video sits at the station it is at now. It GETs /api/status,
+// Reel Studio dashboard: the factory floor. Each channel is a production line (a row); the columns are
+// Up next, Making, Ready, Scheduled and Posted; every video sits where it is now. It GETs /api/status,
 // /api/videos/<id> and /media; its only writes cancel or bring back an idea (POST /api/topics/...). All text goes in through textContent (h() below), never
 // innerHTML; styles go through the CSSOM.
 "use strict";
 
 const REFRESH_MS = 5000;
-const DEFAULT_STAGES = ["script", "review", "voice", "render", "publish"];
 const STAGE_WORDS = { script: "Script", review: "Review", voice: "Voice", render: "Render", publish: "Publish" };
 const KIND_WORDS = {
   parked: "Parked", failed: "Failed", post_failed: "Post failed", post_missing: "Post missing in Postiz",
@@ -15,7 +14,7 @@ const PLAT_WORDS = { published: "posted", queued: "queued", failed: "failed", mi
 const BUCKET = { production: ["In production", "var(--prod)"], ready: ["Ready", "var(--ready)"], scheduled: ["Scheduled", "var(--sched)"],
   live: ["Posted", "var(--live)"], attention: ["Needs you", "var(--bad)"] };
 
-const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null, ideaErr: null };
+const state = { focus: null, data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null, ideaErr: null };
 
 // ---------- tiny DOM helper ----------
 function h(tag, attrs, ...kids) {
@@ -79,20 +78,20 @@ function placed(d) {
   });
   return [...map.values()];
 }
-function stationList(d) {
-  const seen = [];
-  for (const c of d.channels) for (const s of c.stages || []) if (!seen.includes(s)) seen.push(s);
-  for (const v of d.production) for (const s of v.stages || []) if (!seen.includes(s)) seen.push(s);
-  const stages = seen.length ? seen : DEFAULT_STAGES;
+// the floor has five columns; every working step (script, review, voice, render, publish) is one "Making"
+// column, and the card says which step the video is at
+function stationList() {
   return [
     { key: "next", label: "Up next", color: "var(--mute)" },
-    ...stages.map((s) => ({ key: s, label: STAGE_WORDS[s] || s, color: "var(--prod)", work: true })),
+    { key: "make", label: "Making", color: "var(--prod)", work: true },
     { key: "ready", label: "Ready", color: "var(--ready)" },
     { key: "sched", label: "Scheduled", color: "var(--sched)" },
     { key: "live", label: "Posted", color: "var(--live)" },
   ];
 }
 const running = (v) => v.job && v.job.status === "running";
+const column = (v) => ["ready", "sched", "live"].includes(v.at) ? v.at : "make";
+const hasScript = (v) => v.at !== "script" || (v.job && v.job.status === "done");
 function pace(c) {
   const f = c.formats || [];
   return { made: f.reduce((a, x) => a + (x.made_today || 0), 0), per: f.reduce((a, x) => a + (+x.per_day || 0), 0),
@@ -124,12 +123,15 @@ function card(v) {
   else if (v.at === "ready") meta = v.slot_at ? `takes ${when(v.slot_at)}` : (v.waiting || "waiting for a slot");
   else if (v.at === "sched") meta = `goes out ${when(v.slot_at)}`;
   else if (v.at === "live") meta = `posted ${when(v.slot_at)}`;
-  else if (run) meta = `working · ${ago(v.job.since)}`;
-  else meta = v.job && v.job.status === "retrying" ? "retrying" : v.job && v.job.status === "waiting" ? "waiting" : "queued";
-  return h("button", { class: `card ${v.issue ? "bad" : ""} ${run ? "run" : ""} ${state.sel === v.id ? "on" : ""}`, title: v.title, onclick: () => go(`#/video/${v.id}`) },
+  else if (run) meta = `${STAGE_WORDS[v.at] || v.at} · working ${ago(v.job.since)}`;
+  else meta = `${STAGE_WORDS[v.at] || v.at} · ${v.job && v.job.status === "retrying" ? "retrying" : v.job && v.job.status === "waiting" ? "waiting" : "queued"}`;
+  const btn = h("button", { class: `card ${v.issue ? "bad" : ""} ${run ? "run" : ""} ${state.sel === v.id ? "on" : ""}`, title: v.title, onclick: () => go(`#/video/${v.id}`) },
     thumb(v),
     h("span", { class: "cb" }, h("span", { class: "ct" }, v.episode ? `Ep ${v.episode} · ${v.title}` : v.title), h("span", { class: "cm" }, meta)),
     run ? h("span", { class: "belt", "aria-hidden": "true" }) : null);
+  if (!hasScript(v)) return btn;
+  return h("div", { class: "cardw" }, btn,
+    h("button", { class: "sbtn", onclick: () => go(`#/video/${v.id}/script`) }, "📄 Read the script"));
 }
 function nextCell(d, c) {
   if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Turn it on with"), h("code", {}, `./studio.sh channel on ${c.slug}`));
@@ -147,14 +149,13 @@ function nextCell(d, c) {
     g[0] ? h("span", { class: "dim" }, g[0].why) : null, left ? h("span", { class: "more" }, "See them →") : null);
 }
 function floor(d) {
-  const st = stationList(d), all = placed(d);
+  const st = stationList(), all = placed(d);
   const lines = state.ch ? d.channels.filter((c) => c.slug === state.ch) : d.channels;
-  const cols = st.map((s) => s.key === "next" ? "minmax(140px, 1.3fr)" : s.work ? "minmax(66px, .7fr)" : s.key === "ready" ? "minmax(150px, 1.5fr)" : "minmax(96px, .9fr)").join(" ");
-  const grid = h("div", { class: "grid", style: `grid-template-columns:168px ${cols}` });
+  const grid = h("div", { class: "grid", style: "grid-template-columns:170px minmax(160px, 1.2fr) minmax(190px, 1.5fr) minmax(190px, 1.5fr) minmax(120px, 1fr) minmax(120px, 1fr)" });
   // station headers
   grid.append(h("div", { class: "corner" }, h("span", {}, "Line"), h("span", { class: "dim" }, "station →")));
   st.forEach((s, i) => {
-    const here = all.filter((v) => v.at === s.key && lines.some((c) => c.slug === v.channel));
+    const here = all.filter((v) => column(v) === s.key && lines.some((c) => c.slug === v.channel));
     const busy = here.some(running);
     const n = s.key === "next" ? lines.reduce((a, c) => a + (c.topics_left || 0), 0) : here.length;
     grid.append(h("div", { class: `stn ${busy ? "busy" : ""}`, style: `--k:${s.color}` },
@@ -181,10 +182,9 @@ function floor(d) {
       continue;
     }
     st.forEach((s) => {
-      const here = mine.filter((v) => v.at === s.key);
-      const past = !here.length && s.key !== "next" ? passed(d, c, s) : null;
-      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""} ${past ? "trail" : ""}` },
-        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : past));
+      const here = mine.filter((v) => column(v) === s.key);
+      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""}` },
+        s.key === "next" ? nextCell(d, c) : here.map(card)));
     });
   }
   const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
@@ -231,16 +231,6 @@ function roccoSays(d, lines, all, totals) {
   if (off.length) parts.push(`${off.join(" and ")} ${off.length === 1 ? "is" : "are"} off.`);
   return { text: parts.join(" "), pose };
 }
-// a station's last finished job on this line (factory log, last 24 h): steps take seconds, so the
-// floor keeps the last video that went through, faded, to show the line moved
-function passed(d, c, s) {
-  if (!s.work) return null;
-  const a = (d.activity || []).find((x) => x.channel === c.slug && x.stage === s.key && x.status === "done");
-  if (!a) return null;
-  return h("button", { class: "done", title: `${a.title}: ${STAGE_WORDS[a.stage] || a.stage} done at ${clock(a.at)}`, onclick: () => go(`#/video/${a.id}`) },
-    h("span", { class: "tick", "aria-hidden": "true" }, "✓"),
-    h("b", { class: "mono" }, a.seconds ? dur(a.seconds) : "done"), h("span", { class: "dim" }, clock(a.at)));
-}
 // what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
 function lineState(d, c, mine) {
   if (!c.enabled) return { cls: "", text: "Off", why: null };
@@ -277,6 +267,12 @@ function factoryLog(d) {
 }
 
 // ---------- one video: side drawer ----------
+function showFocus(el) {               // opened with "Read the script": open that section and scroll to it
+  if (state.focus !== "script" || !state.video) return;
+  const box = el.querySelector('details[data-k="script"]');
+  if (box) { box.open = true; box.scrollIntoView({ block: "start", behavior: "smooth" }); }
+  state.focus = null;
+}
 function closeHash() { return state.ch ? `#/channel/${state.ch}` : "#/"; }
 function nextDrawer(el) {
   const d = state.data, c = d && d.channels.find((x) => x.slug === state.next);
@@ -349,7 +345,7 @@ function drawer() {
     const open = new Set([...old.querySelectorAll("details[open]")].map((x) => x.dataset.k));
     const shut = new Set([...old.querySelectorAll("details:not([open])")].map((x) => x.dataset.k));
     body.querySelectorAll("details").forEach((x) => { if (open.has(x.dataset.k)) x.open = true; else if (shut.has(x.dataset.k)) x.open = false; });
-    old.replaceWith(body); return;
+    old.replaceWith(body); showFocus(el); return;
   }
   el.dataset.key = key;
   const col = chColor(v.channel), wide = v.format === "long";
@@ -360,6 +356,7 @@ function drawer() {
       v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
         : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file")),
     body);
+  showFocus(el);
 }
 // every step of the video: when it waited, when it worked, and what it made (script, review, voice)
 function timeline(v) {
@@ -423,11 +420,12 @@ function videoBody(v) {
 
 // ---------- render, fetch, tick ----------
 function route() {
-  const v = location.hash.match(/^#\/video\/(\d+)$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
+  const v = location.hash.match(/^#\/video\/(\d+)(\/script)?$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
   const n = location.hash.match(/^#\/next\/([\w-]+)$/);
   state.next = n ? n[1] : null;
   if (n) delete $("drawer").dataset.key;
   const sel = v ? +v[1] : null;
+  state.focus = v && v[2] ? "script" : null;
   if (sel !== state.sel) state.video = null;
   state.sel = sel;
   if (c) state.ch = c[1]; else if (!v && !n) state.ch = null;
