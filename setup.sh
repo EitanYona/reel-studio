@@ -6,10 +6,11 @@
 #
 #   ./setup.sh                 interactive
 #   ./setup.sh --llm fake --yes            no questions, no key (try it out)
-#   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai)
+#   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai|elevenlabs)
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|openai|fake   --publish none|fake|postiz
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake|postiz
+#          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
 set -euo pipefail
@@ -17,22 +18,24 @@ cd "$(dirname "$0")"
 # shellcheck source=scripts/tui.sh
 . scripts/tui.sh
 
-LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
+CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) LLM="${2:?--llm needs a value}"; shift 2 ;;
     --tts) TTS="${2:?--tts needs a value}"; shift 2 ;;
+    --language) CH_LANG="${2:?--language needs a value}"; shift 2 ;;
     --publish) PUBLISH="${2:?--publish needs a value}"; shift 2 ;;
     --services) SERVICES_ONLY=1; shift ;;
     --database-url) DB_URL="${2:?--database-url needs a value}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
     --force) FORCE=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
 done
 
+FIX_LANG="$CH_LANG"; FIX_LLM="$LLM"; FIX_TTS="$TTS"; FIX_DB="$DB_URL"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/reel-setup.XXXXXX")"; chmod 700 "$WORK"
 trap 'ui_stop_job; tui_restore; rm -rf "$WORK"' EXIT
 trap 'ui_stop_job; tui_restore; printf "\n"; ui_err "setup cancelled"; exit 130' INT
@@ -160,6 +163,7 @@ llm_secret() { # make sure the chosen LLM has its secret
 }
 
 tts_secret() {
+  [ "$TTS" = elevenlabs ] && { elevenlabs_secret; return; }
   [ "$TTS" = openai ] || return 0
   local base=""
   if [ -n "${STUDIO_TTS_KEY:-}" ]; then
@@ -174,6 +178,229 @@ tts_secret() {
     ui_die "no API key for the OpenAI-compatible voice" "set STUDIO_TTS_KEY, or run ./setup.sh in a terminal"
   fi
   ui_ok "voice key saved (word timings: docs/providers/tts.md)"
+}
+
+# clip_read: the clipboard's text, if this machine has a clipboard tool
+clip_read() {
+  if command -v pbpaste >/dev/null 2>&1; then pbpaste 2>/dev/null
+  elif command -v wl-paste >/dev/null 2>&1; then wl-paste -n 2>/dev/null
+  elif command -v xclip >/dev/null 2>&1; then xclip -o -selection clipboard 2>/dev/null
+  elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -Command Get-Clipboard 2>/dev/null | tr -d '\r'
+  else return 1; fi
+}
+clip_clear() {
+  if command -v pbcopy >/dev/null 2>&1; then printf '' | pbcopy
+  elif command -v wl-copy >/dev/null 2>&1; then wl-copy --clear
+  elif command -v xclip >/dev/null 2>&1; then printf '' | xclip -selection clipboard
+  elif command -v clip.exe >/dev/null 2>&1; then printf '' | clip.exe
+  fi 2>/dev/null || true
+}
+
+# eleven_from_clipboard: wait (up to 5 minutes) for an ElevenLabs key to be copied -> SECRET.
+# Returns 1 when the user presses Enter (they paste it instead) or there is no clipboard tool,
+# 2 when the wait timed out with nothing copied.
+eleven_from_clipboard() {
+  local before now k t=0
+  before="$(clip_read)" || return 1
+  ui_note "waiting for the key: on the ElevenLabs page create a key and click Copy"
+  ui_note "give it only Text to Speech and Voices (read) access, and a credit limit if you like"
+  ui_note "the key is never shown here; it goes to .env (readable only by you) and the clipboard is cleared"
+  ui_note "(or press Enter to paste it yourself)"
+  while [ "$t" -lt 300 ]; do
+    if [ -t 0 ]; then read -r -s -t 1 -n 1 k 2>/dev/null && return 1; else sleep 1; fi
+    t=$((t+1))
+    now="$(clip_read | tr -d ' \n')"
+    if [ "$now" != "$before" ] && printf '%s' "$now" | grep -Eq '^sk_[A-Za-z0-9]{20,}$'; then
+      SECRET="$now"; clip_clear; return 0
+    fi
+  done
+  return 2
+}
+
+# eleven_check: does ElevenLabs accept the saved key? (./studio.sh auth check, the key never shown)
+# 0 accepted, 3 rejected or missing, 4 could not be checked now (network, busy)
+eleven_check() {
+  local rc=0 t0 log="$LOGDIR/auth-check.log"
+  t0=$(date +%s)
+  ./studio.sh auth check elevenlabs >"$log" 2>&1 </dev/null &
+  UI_PID=$!
+  _ui_spin "Checking the key with ElevenLabs" "$UI_PID" "$t0" && rc=0 || rc=$?
+  UI_PID=""
+  case "$rc" in 0|4) return "$rc" ;; *) return 3 ;; esac
+}
+
+# switch_tts PROVIDER: drop the ElevenLabs key and rewrite the voice choice in .env
+# (init --force keeps the database password and every other key)
+switch_tts() {
+  local -a sw_args=(--llm "$LLM" --tts "$1" --publish "$PUBLISH" --no-start --force)
+  [ -z "$DB_URL" ] || sw_args+=(--database-url "$DB_URL")
+  ./studio.sh auth unset elevenlabs >"$LOGDIR/auth-unset.log" 2>&1 \
+    || ui_warn "could not remove the ElevenLabs key from .env (./studio.sh auth unset elevenlabs)"
+  ui_run "Switching the voice to $2" "$LOGDIR/init-voice.log" ./studio.sh init "${sw_args[@]}" \
+    || ui_die "could not switch the voice" "run ./setup.sh again"
+  TTS="$1"
+}
+
+# eleven_fallback WHY: no working ElevenLabs key. English: switch to Kokoro. Another language:
+# Kokoro speaks English only, so ask. Returns 1 when the user wants to try another key.
+eleven_fallback() {
+  local fbch=3
+  if [ "${CH_LANG:-en}" != en ] && [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_warn "$1. Kokoro, the free voice, speaks English only: $(lang_name) videos would be narrated in English."
+    ui_select fbch "What now?" 1 \
+      "Try another ElevenLabs key|create a new key on the ElevenLabs page" \
+      "OpenAI-compatible voice|any service with an OpenAI-style API, needs a key" \
+      "Kokoro anyway|free, English narration"
+    case "$fbch" in
+      1) return 1 ;;
+      2) switch_tts openai "an OpenAI-compatible voice"; tts_secret; return 0 ;;
+    esac
+  elif [ "${CH_LANG:-en}" != en ]; then
+    ui_warn "$1: using Kokoro, the free voice, which speaks English only (videos will be in English)"
+  else
+    ui_warn "$1: using Kokoro, the free voice that runs on this machine"
+  fi
+  switch_tts kokoro Kokoro
+  ui_ok "voice: Kokoro (add ElevenLabs later: ./studio.sh auth elevenlabs)"
+}
+
+# elevenlabs_secret: connect the user's own ElevenLabs account (their key, their costs), the way
+# Claude connects: the browser opens on the key page and setup picks the key up when it is copied.
+# The key is checked; no key or a rejected key gets one more try, then the voice falls back to Kokoro.
+elevenlabs_secret() {
+  local url="https://elevenlabs.io/app/settings/api-keys" tries=0 why="" crc
+  if [ -n "${STUDIO_TTS_KEY:-}" ]; then
+    save_secret elevenlabs "$STUDIO_TTS_KEY" || ui_die "could not save the ElevenLabs key"
+    crc=0; eleven_check || crc=$?
+    case "$crc" in
+      0) ;;
+      4) ui_warn "could not reach ElevenLabs to check the key; kept it (./studio.sh doctor checks it later)" ;;
+      *) eleven_fallback "ElevenLabs did not accept STUDIO_TTS_KEY"; return 0 ;;
+    esac
+  elif has_secret ELEVENLABS_API_KEY && [ "$FORCE" = 0 ]; then
+    ui_ok "ElevenLabs key already set"; return 0
+  elif [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_note "Sign in to ElevenLabs in the browser (your account and plan: ElevenLabs bills the voice minutes)"
+    if command -v open >/dev/null 2>&1; then open "$url" >/dev/null 2>&1 || true
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
+    else ui_note "open $url"; fi
+    while :; do
+      tries=$((tries + 1)); SECRET=""; crc=0
+      eleven_from_clipboard || crc=$?
+      case "$crc" in
+        0) ui_ok "key received from the browser" ;;
+        1) ui_secret SECRET "Your ElevenLabs API key (sk_…)" "sk_" || SECRET="" ;;
+      esac
+      if [ -z "$SECRET" ]; then
+        why="No ElevenLabs key arrived"
+      else
+        save_secret elevenlabs "$SECRET" || ui_die "could not save the key" "try: ./studio.sh auth elevenlabs"
+        SECRET=""; crc=0; eleven_check || crc=$?
+        case "$crc" in
+          0) break ;;
+          4) ui_warn "could not reach ElevenLabs to check the key; kept it (./studio.sh doctor checks it later)"
+             break ;;
+        esac
+        why="ElevenLabs did not accept that key"
+      fi
+      if [ "$tries" -lt 2 ]; then
+        ui_warn "$why. One more try: create a new key on the ElevenLabs page and click Copy."
+        continue
+      fi
+      eleven_fallback "$why" && return 0
+      tries=0
+    done
+  else
+    eleven_fallback "No ElevenLabs API key (set STUDIO_TTS_KEY)"; return 0
+  fi
+  ui_ok "ElevenLabs connected"
+}
+
+# ask_language: the videos' language -> CH_LANG (asked once, first thing)
+ask_language() {
+  local lch
+  [ -z "$FIX_LANG" ] || { CH_LANG="$FIX_LANG"; return 4; }
+  if [ "$TUI" = 0 ] || [ "$YES" = 1 ]; then CH_LANG=en; return 4; fi
+  while :; do
+    ui_select lch "Which language are the videos in?" 1 \
+      "English" "Hebrew" "Another language|type its code, e.g. es, de, pt-BR" || return 3
+    case "$lch" in
+      2) CH_LANG=he; return 0 ;;
+      3) CH_LANG=""
+         while [ -z "$CH_LANG" ]; do ui_input CH_LANG "Language code" "" || continue 2; done
+         return 0 ;;
+      *) CH_LANG=en; return 0 ;;
+    esac
+  done
+}
+
+# ask_llm / ask_db: the Choices steps (run_steps: Esc goes back one question)
+ask_llm() {
+  local lch
+  [ -z "$FIX_LLM" ] || { LLM="$FIX_LLM"; return 4; }
+  if [ "$TUI" = 0 ] || [ "$YES" = 1 ]; then LLM=claude-code; return 4; fi
+  ui_select lch "Which Claude should write the scripts?" 1 \
+    "Claude subscription (Pro/Max)|no API billing" \
+    "Anthropic API key|pay per use" \
+    "Skip for now|canned scripts, to try it out" || return 3
+  case "$lch" in 1) LLM=claude-code ;; 2) LLM=anthropic ;; 3) LLM=fake ;; esac
+}
+ask_db() {
+  local dch
+  [ -z "$FIX_DB" ] && [ "$YES" = 0 ] && [ "$TUI" = 1 ] || return 4
+  while :; do
+    DB_URL=""
+    ui_select dch "Which database?" 1 \
+      "Bundled Postgres|recommended, nothing to set up" \
+      "My own Postgres|paste a connection URL" || return 3
+    [ "$dch" = 2 ] || return 0
+    while [ -z "$DB_URL" ]; do ui_input DB_URL "Postgres URL (postgresql://user:pass@host:5432/db)" "" || continue 2; done
+    return 0
+  done
+}
+
+# lang_name: the language for menus, in English ("Hebrew", not "he")
+lang_name() {
+  case "$CH_LANG" in en) echo English ;; he|iw) echo Hebrew ;; ar) echo Arabic ;; es) echo Spanish ;;
+    de) echo German ;; fr) echo French ;; ru) echo Russian ;; pt*) echo Portuguese ;; *) echo "$CH_LANG" ;; esac
+}
+
+# ask_voice_provider: Kokoro (free, English only), ElevenLabs or an OpenAI-compatible voice -> TTS
+ask_voice_provider() {
+  local vch
+  [ -z "$FIX_TTS" ] || { TTS="$FIX_TTS"; return 4; }
+  if [ "$TUI" = 0 ] || [ "$YES" = 1 ]; then TTS=kokoro; [ "$CH_LANG" = en ] || TTS=elevenlabs; return 4; fi
+  if [ "$CH_LANG" = en ]; then
+    ui_select vch "Which voice?" 1 \
+      "Kokoro|free, runs on this machine" \
+      "ElevenLabs|your ElevenLabs account, many languages" \
+      "OpenAI-compatible voice|needs an API key" || return 3
+    case "$vch" in 2) TTS=elevenlabs ;; 3) TTS=openai ;; *) TTS=kokoro ;; esac
+  else
+    ui_note "Kokoro, the free voice, speaks English only."
+    ui_select vch "Which voice for $(lang_name)?" 1 \
+      "ElevenLabs|your ElevenLabs account, speaks $(lang_name)" \
+      "OpenAI-compatible voice|any service you have with an OpenAI-style API" || return 3
+    case "$vch" in 2) TTS=openai ;; *) TTS=elevenlabs ;; esac
+  fi
+}
+
+# pick_voice: the narrator voice from the provider's list -> CH_VOICE (Enter keeps the default)
+pick_voice() {
+  local vch k=0 id name desc
+  local -a ids=() labels=()
+  CH_VOICE=""
+  [ "$TUI" = 1 ] && [ "$YES" = 0 ] || return 0
+  ui_run "Loading the voices" "$LOGDIR/voices.log" ./studio.sh voices list || {
+    ui_warn "could not list the voices; the channel starts with the default voice"; return 0; }
+  while IFS=$'\t' read -r id name desc; do
+    [ -n "$id" ] || continue
+    k=$((k+1)); [ "$k" -le 12 ] || break
+    ids+=("$id"); labels+=("$(fit "$name — $desc")")
+  done < <(awk -F'\t' 'NF>=2 && $1 !~ / /' "$LOGDIR/voices.log")
+  [ "${#ids[@]}" -gt 0 ] || { ui_warn "no voices found; the channel starts with the default voice"; return 0; }
+  ui_select vch "Which narrator voice?" 1 "${labels[@]}" "Default voice|the provider's default" || return 3
+  [ "$vch" -gt "${#ids[@]}" ] || CH_VOICE="${ids[$((vch-1))]}"
 }
 
 # ---------- optional services ----------
@@ -234,7 +461,8 @@ host_tz() {
   printf '%s' "${t:-UTC}"
 }
 
-CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
+CH_SERIES=0; CH_EPS=0
+CH_VOICE=""; CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
 
 # choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
 choose_skill() {
@@ -251,7 +479,7 @@ choose_skill() {
     opts+=("$(basename "$d")|on this computer")
   done
   opts+=("Another folder|type its path, Tab completes it" "A GitHub link|https://github.com/...")
-  ui_select pick "Which skill?" 1 "${opts[@]}"
+  ui_select pick "Which skill?" 1 "${opts[@]}" || return 3
   if [ "$pick" -le "$n" ]; then
     src="${paths[$((pick - 1))]}"
   elif [ "$pick" = $((n + 1)) ]; then
@@ -262,7 +490,7 @@ choose_skill() {
     done
   else
     while :; do
-      ui_input src "GitHub link to the skill (or its repo)" ""
+      ui_input src "GitHub link to the skill (or its repo)" "" || return 3
       case "$src" in https://*|git@*) break ;; *) ui_note "paste a link that starts with https://github.com/" ;; esac
     done
   fi
@@ -270,8 +498,7 @@ choose_skill() {
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
 channel_questions() {
-  local niche="" idea audience kind fmt pace weekly eps style lk look slug existing
-  local -a looks=() opts=()
+  local niche="" idea="" audience="" kind fmt="" pace="" weekly="" eps="" tell="" told style lk look="" slug existing
   existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
   if [ -n "$existing" ]; then
     ui_step "A new channel"
@@ -280,81 +507,132 @@ channel_questions() {
   else
     ui_step "Your first channel"
   fi
-  ui_note "Tell reel-studio what to make. You can change all of it later."
-  while [ -z "$niche" ]; do
-    ui_input niche "In a few words, what is the channel about?" ""
-    [ -n "$niche" ] || ui_note "for example: surprising space facts, true crime from the 1920s, money tips for students"
-  done
-  ui_note "Now describe the channel you have in mind, in your own words: how the videos should feel,"
-  ui_note "what a viewer should get from them, channels or videos you like. Claude writes from this."
-  ui_input idea "Your idea (Enter to skip)" ""
-  ui_input audience "Who is it for?" "curious adults"
+  ui_note "Tell reel-studio what to make. You can change all of it later. Esc goes back one question."
+  run_steps cq_niche cq_idea cq_audience cq_kind cq_eps cq_series_pace cq_fmt cq_reels_pace \
+    cq_weekly cq_tell cq_style cq_lang pick_voice
 
-  ui_note "A series tells one story over several episodes, posted in order."
-  ui_note "Reels are standalone videos: each one makes sense on its own."
-  ui_select kind "A series, or standalone Reels?" 1 \
-    "Standalone Reels|each video stands on its own" \
-    "A series|one story told over episodes, in order"
   if [ "$kind" = 2 ]; then
-    ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
-    eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
-    ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
-    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day"
+    CH_SERIES=1; CH_EPS="$eps"
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace")
+    CH_SUMMARY="series, seasons of $eps episodes, $pace a day"
   else
-    ui_select fmt "Which videos?" 1 \
-      "Reels / Shorts|vertical, under a minute" \
-      "Reels and long videos|long: horizontal, 6-10 minutes, uses much more Claude" \
-      "Long videos only|horizontal, 6-10 minutes, YouTube"
-    case "$fmt" in
-      1|2)
-        ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day"
-        pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace") ;;
-    esac
-    case "$fmt" in
-      2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
-    esac
     case "$fmt" in
       1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
       2) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
       3) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
     esac
   fi
-
-  ui_select style "How should the videos look?" 1 \
-    "A built-in look|5 colour styles, fast and cheapest" \
-    "A skill you choose|any Claude skill: a folder or a GitHub link"
-  if [ "$style" = 2 ]; then
-    choose_skill
-    look=midnight
-  else
-    ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
-    if ls previews/looks/*.png >/dev/null 2>&1; then
-      if command -v open >/dev/null 2>&1; then
-        open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
-      else
-        ui_note "the samples are in previews/looks/"
-      fi
-    fi
-    while IFS= read -r line; do
-      looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
-      opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
-    done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
-    if [ "${#looks[@]}" -gt 0 ]; then
-      ui_select lk "Which look?" 1 "${opts[@]}"; look="${looks[$((lk - 1))]}"
-    else
-      look=midnight
-    fi
-    CH_LOOK="$look look"
+  CH_ARGS+=(--telling "$tell"); told="a narrator and the characters"
+  [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
+  CH_SUMMARY="$CH_SUMMARY, told by $told"
+  if [ "$CH_LANG" != en ] && ./studio.sh auth status --json 2>/dev/null | tr -d '\r' | grep -q '"tts": "kokoro"'; then
+    ui_warn "your voice is Kokoro, which speaks English only"
+    ui_note "for $(lang_name) videos: ./setup.sh, choose \"Change Claude, voice or database\", then ElevenLabs"
   fi
 
   # the channel's ID (its folder, and the name in commands) comes from the topic; shown at the end
   slug="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$slug" ] || slug=my-channel
   while [ -e "channels/$slug" ]; do slug="$slug-2"; done
   CH_SLUG="$slug"; CH_NICHE="$niche"
-  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)" --language "$CH_LANG")
+  [ -z "$CH_VOICE" ] || CH_ARGS+=(--voice "$CH_VOICE")
   [ -z "$idea" ] || CH_ARGS+=(--idea "$idea")
   [ -z "$CH_SKILL" ] || CH_ARGS+=(--skill "$CH_SKILL")
 }
+
+# The channel questions, one step each (run_steps): they set channel_questions' locals.
+# 0 = answered, 3 = go back, 4 = does not apply.
+cq_niche() {
+  niche=""
+  while [ -z "$niche" ]; do
+    ui_input niche "In a few words, what is the channel about?" "" || return 3
+    [ -n "$niche" ] || ui_note "for example: surprising space facts, true crime from the 1920s, money tips for students"
+  done
+}
+cq_idea() {
+  ui_note "Now describe the channel you have in mind, in your own words: how the videos should feel,"
+  ui_note "what a viewer should get from them, channels or videos you like. Claude writes from this."
+  ui_input idea "Your idea (Enter to skip)" "" || return 3
+}
+cq_audience() { ui_input audience "Who is it for?" "curious adults" || return 3; }
+cq_kind() {
+  ui_note "A series tells one story over several episodes, posted in order."
+  ui_note "Reels are standalone videos: each one makes sense on its own."
+  ui_select kind "A series, or standalone Reels?" 1 \
+    "Standalone Reels|each video stands on its own" \
+    "A series|one story told over episodes, in order" || return 3
+}
+cq_eps() {
+  [ "$kind" = 2 ] || return 4
+  ui_note "Each season gets a bible first (cast, places, rules, every episode's beats); you approve it."
+  ui_select eps "How many episodes in a season?" 2 "6 episodes" "10 episodes|recommended" "20 episodes" "30 episodes" || return 3
+  eps=$(echo "6 10 20 30" | cut -d' ' -f"$eps")
+}
+cq_series_pace() {
+  [ "$kind" = 2 ] || return 4
+  ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day" || return 3
+}
+cq_tell() {
+  local q="How is the story told?"
+  [ "$kind" = 2 ] || q="How is each video told?"
+  ui_select tell "$q" 1 \
+    "A narrator|one voice tells the story" \
+    "The characters talk|each character has their own voice, no narrator" \
+    "Both|a narrator sets the scene, the characters speak the key moments" || return 3
+  tell=$(echo "narrator dialogue both" | cut -d' ' -f"$tell")
+}
+cq_fmt() {
+  [ "$kind" = 1 ] || return 4
+  ui_select fmt "Which videos?" 1 \
+    "Reels / Shorts|vertical, under a minute" \
+    "Reels and long videos|long: horizontal, 6-10 minutes, uses much more Claude" \
+    "Long videos only|horizontal, 6-10 minutes, YouTube" || return 3
+}
+cq_reels_pace() {
+  [ "$kind" = 1 ] && [ "$fmt" != 3 ] || return 4
+  ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day" || return 3
+  pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace")
+}
+cq_weekly() {
+  [ "$kind" = 1 ] && [ "$fmt" != 1 ] || return 4
+  ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" || return 3
+}
+cq_style() {
+  local line
+  local -a looks=() opts=()
+  while :; do
+  CH_SKILL=""
+  ui_select style "How should the videos look?" 1 \
+    "A built-in look|5 colour styles, fast and cheapest" \
+    "A skill you choose|any Claude skill: a folder or a GitHub link" || return 3
+  if [ "$style" = 2 ]; then
+    choose_skill || continue          # Esc in the skill menu: back to this question
+    look=midnight; return 0
+  fi
+  if ! ls previews/looks/*.png >/dev/null 2>&1; then
+    ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
+  fi
+  if ls previews/looks/*.png >/dev/null 2>&1; then
+    if command -v open >/dev/null 2>&1; then
+      open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
+    else
+      ui_note "the samples are in previews/looks/"
+    fi
+  fi
+  while IFS= read -r line; do
+    looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
+    opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
+  done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
+  look=midnight
+  if [ "${#looks[@]}" -gt 0 ]; then
+    ui_select lk "Which look?" 1 "${opts[@]}" || { looks=(); opts=(); continue; }
+    look="${looks[$((lk - 1))]}"
+  fi
+  CH_LOOK="$look look"
+  return 0
+  done
+}
+cq_lang() { [ "${LANG_ASKED:-0}" = 0 ] || return 4; ask_language; }
 
 # propose_ideas COUNT [SHOWN...] -> NEW_T / NEW_W: topic ideas from the research, each with its reason
 # (setup reads the two line shapes `topics propose` prints: "N. topic" and "   why: reason")
@@ -380,6 +658,99 @@ propose_ideas() {
 fit() { # fit TEXT: one menu line (a wrapped line would break the menu's redraw)
   local w=$(( $(tui_cols) - 12 )); [ "$w" -ge 30 ] || w=30
   printf '%s' "$1" | tr '|' '/' | awk -v w="$w" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
+}
+
+# show_bible LOG: the summary lines `season draft|revise` prints, and the whole bible's file
+show_bible() {
+  local line file=""
+  printf '\n'
+  while IFS= read -r line; do
+    case "$line" in
+      "title: "*) printf '  %s%s%s\n' "$C_B" "${line#title: }" "$C_0" ;;
+      "logline: "*) ui_note "${line#logline: }" ;;
+      "episodes: "*) ui_note "${line#episodes: } episodes" ;;
+      "cast: "*) ui_note "Cast: ${line#cast: }" ;;
+      "arc "*) ui_note "Arc ${line#arc }" ;;
+      "file: "*) file="${line#file: }" ;;
+    esac
+  done < <(tr -d '\r' <"$1")
+  if [ -n "$file" ] && [ -f "$file" ]; then
+    if command -v open >/dev/null 2>&1; then
+      open "$file" >/dev/null 2>&1 || true; ui_note "the whole bible is open in another window ($file)"
+    else
+      ui_note "the whole bible: $file"
+    fi
+  fi
+  printf '\n'
+}
+
+# season_bible IDEA...: pick season one's idea, an optional reference bible, write the bible and
+# approve it (or change it first) -> SEASON_PREMISE; returns 0 once it is approved
+SEASON_PREMISE=""
+season_bible() {
+  local pick ref act notes src f cnt=0 log="$LOGDIR/season.log"
+  local -a labels=() refs=() opts=() args=()
+  ui_step "Season 1"
+  ui_note "A series is made season by season. Each season has a bible: the premise, the cast,"
+  ui_note "the places, the rules and every episode's beats. Nothing is made until you approve it."
+  for f in "$@"; do labels+=("$(fit "$f")"); done
+  ui_select pick "Which idea should season 1 be?" 1 "${labels[@]}"
+  SEASON_PREMISE="${!pick}"
+  for f in channels/*/seasons/*/bible.md; do
+    [ -f "$f" ] || continue
+    [ "$cnt" -lt 5 ] || break
+    refs+=("$f"); cnt=$((cnt + 1))
+    opts+=("$(printf '%s' "$f" | sed -E 's#^channels/([^/]+)/seasons/0*([0-9]+)/bible.md$#Season \2 of \1#')|a bible you already have")
+  done
+  ui_select ref "Write it from an existing bible?" 1 \
+    "No, a new one|from your idea and the research" ${opts[@]+"${opts[@]}"} \
+    "A bible file on this computer|type its path, Tab completes it"
+  if [ "$ref" -ge 2 ] && [ "$ref" -le $((cnt + 1)) ]; then
+    args=(--reference "${refs[$((ref - 2))]}")
+  elif [ "$ref" = $((cnt + 2)) ]; then
+    while :; do
+      ui_path src "Bible file (.md, .txt or .json; Enter alone: a new one)"
+      if [ -z "$src" ] || [ -f "$src" ]; then break; fi
+      ui_note "there is no file $src; try again"
+    done
+    if [ -n "$src" ]; then
+      mkdir -p "channels/$CH_SLUG/seasons"
+      cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
+      args=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
+    fi
+  fi
+  if ! ui_run "Writing the season 1 bible ($CH_EPS episodes, a few minutes)" "$log" \
+       ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+    ui_warn "no bible this time: ./studio.sh season draft $CH_SLUG writes one"
+    return 1
+  fi
+  while :; do
+    show_bible "$log"
+    ui_select act "Season 1's bible. What now?" 1 \
+      "Approve it|episodes are made from it, in order" \
+      "Change something|tell Claude what to change" \
+      "Write another one|a new bible for the same idea"
+    case "$act" in
+      1)
+        ui_run "Approving season 1" "$LOGDIR/season-approve.log" ./studio.sh season approve "$CH_SLUG" && return 0
+        ui_warn "not approved; try: ./studio.sh season approve $CH_SLUG"; return 1 ;;
+      2)
+        ui_input notes "What should change? (cast, an episode, the tone...)" ""
+        [ -n "$notes" ] || continue
+        if ui_run "Rewriting the bible" "$log.new" ./studio.sh season revise "$CH_SLUG" --notes "$notes"; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "it could not be rewritten; the last version is kept"
+        fi ;;
+      3)
+        if ui_run "Writing another bible" "$log.new" \
+             ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "no new bible this time; the last version is kept"
+        fi ;;
+    esac
+  done
 }
 
 # channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
@@ -413,7 +784,7 @@ channel_go() {
         [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
       done
       printf '\n'
-      ui_select act "Your first ${#ideas[@]} topics. What now?" 1 \
+      ui_select act "Your first ${#ideas[@]} $([ "$CH_SERIES" = 1 ] && echo "season ideas" || echo topics). What now?" 1 \
         "Keep these|7 more are added, to start with 10" "Swap one" "Show me ${#ideas[@]} others"
       case "$act" in
         1) break ;;
@@ -444,11 +815,20 @@ channel_go() {
       ui_warn "the other topics come later: the stack keeps the bank at 10 by itself"
     fi
 
-    ui_step "A sample script"
-    ui_note "Before anything is made, here is how a video on one of them would sound."
-    labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
-    ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
-    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "${ideas[$((pick - 1))]}" \
+    local sample_topic
+    if [ "$CH_SERIES" = 1 ]; then
+      season_bible ${ideas[@]+"${ideas[@]}"} || true
+      sample_topic="$SEASON_PREMISE"
+      ui_step "A sample script"
+      ui_note "Before anything is made, here is how episode one would sound."
+    else
+      ui_step "A sample script"
+      ui_note "Before anything is made, here is how a video on one of them would sound."
+      labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+      ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
+      sample_topic="${ideas[$((pick - 1))]}"
+    fi
+    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "$sample_topic" \
        && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
       printf '\n'
       sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"
@@ -495,30 +875,12 @@ fi
 
 if [ "$WRITE" = 1 ]; then
   ui_step "Choices"
-  if [ -z "$LLM" ]; then
-    ui_select choice "Which Claude should write the scripts?" 1 \
-      "Claude subscription (Pro/Max)|no API billing" \
-      "Anthropic API key|pay per use" \
-      "Skip for now|canned scripts, to try it out"
-    case "$choice" in 1) LLM=claude-code ;; 2) LLM=anthropic ;; 3) LLM=fake ;; esac
-  fi
+  run_steps ask_language ask_llm ask_voice_provider ask_db
+  LANG_ASKED=1
   case "$LLM" in claude-code|anthropic|fake) ;; *) ui_die "unknown --llm '$LLM'" "use claude-code, anthropic or fake" ;; esac
-  if [ -z "$TTS" ]; then
-    ui_select choice "Which voice?" 1 \
-      "Kokoro|free, runs on this machine" \
-      "OpenAI-compatible voice|needs an API key"
-    case "$choice" in 2) TTS=openai ;; *) TTS=kokoro ;; esac
-  fi
-  case "$TTS" in kokoro|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, openai or fake" ;; esac
-  if [ -z "$DB_URL" ] && [ "$YES" = 0 ]; then
-    ui_select choice "Which database?" 1 \
-      "Bundled Postgres|recommended, nothing to set up" \
-      "My own Postgres|paste a connection URL"
-    if [ "$choice" = 2 ]; then
-      ui_input DB_URL "Postgres URL (postgresql://user:pass@host:5432/db)" ""
-      [ -n "$DB_URL" ] || ui_die "a database URL is needed" "run ./setup.sh again and pick Bundled Postgres to skip it"
-    fi
-  fi
+  case "$TTS" in kokoro|elevenlabs|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, elevenlabs, openai or fake" ;; esac
+  [ "$TTS" != kokoro ] || [ "$CH_LANG" = en ] \
+    || ui_warn "Kokoro speaks English only; $(lang_name) videos need ElevenLabs or an OpenAI-compatible voice"
 
   ui_step "Configuration"
   init_args=(--llm "$LLM" --tts "$TTS" --publish "$PUBLISH" --no-start)
@@ -531,6 +893,7 @@ if [ "$WRITE" = 1 ]; then
 
   ui_step "Connect Claude"
   llm_secret
+  [ "$TTS" != elevenlabs ] || ui_step "Connect ElevenLabs"
   tts_secret
   [ "$YES" = 1 ] || optional_services
 fi
@@ -564,7 +927,7 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
   if [ "$CH_ON" = 1 ]; then
     ui_box "✓ reel-studio is making videos" "" \
       "Channel:  $CH_NICHE" \
-      "Makes:    $CH_SUMMARY, $CH_LOOK" \
+      "Makes:    $CH_SUMMARY, $CH_LOOK, in $(lang_name)" \
       "ID:       $CH_SLUG (used in the commands below)" \
       "Videos:   $posting" \
       "The first video is being made now." "" \

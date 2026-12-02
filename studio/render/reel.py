@@ -5,6 +5,11 @@ a generated music bed are muxed in a second ffmpeg pass (see music.py).
 
 Layout is designed at 1080x1920 and scaled for other sizes. Text stays inside the Reels
 safe area: x 60-1020, y 250-1480.
+
+Right-to-left languages (Hebrew, Arabic): the language comes from video["language"] or from the
+letters of the script itself. Text is laid out by libraqm (bidi + shaping) with direction "rtl",
+caption words run from right to left (the highlight follows the spoken word) and the progress
+bar fills from the right. Left-to-right output is unchanged.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from PIL import Image, ImageDraw
 from studio.contracts import RenderResult, Script, Word
 
 from . import music
-from .fonts import font
+from .fonts import detect_language, font, font_for, has_raqm, is_rtl, lang_code
 
 log = logging.getLogger(__name__)
 
@@ -65,13 +70,14 @@ def _ease_in_out(x: float) -> float:
     return 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, x)))
 
 
-def _wrap(text: str, size: int, max_w: float) -> list[str]:
-    f = font(size)
+def _wrap(text: str, size: int, max_w: float, lay: "Layout | None" = None) -> list[str]:
+    f = font(size, lay.font_path) if lay else font(size)
+    tk = lay.tk if lay else {}
     lines: list[str] = []
     cur = ""
     for w in text.split():
         trial = f"{cur} {w}".strip()
-        if not cur or f.getlength(trial) <= max_w:
+        if not cur or f.getlength(trial, **tk) <= max_w:
             cur = trial
         else:
             lines.append(cur)
@@ -82,12 +88,13 @@ def _wrap(text: str, size: int, max_w: float) -> list[str]:
 
 
 def _fit(text: str, start_size: int, min_size: int, max_w: float, max_h: float,
-         max_lines: int, leading: float = 1.12) -> tuple[int, list[str]]:
+         max_lines: int, leading: float = 1.12, lay: "Layout | None" = None) -> tuple[int, list[str]]:
     size = start_size
+    tk = lay.tk if lay else {}
     while True:
-        lines = _wrap(text, size, max_w)
-        f = font(size)
-        widest = max((f.getlength(l) for l in lines), default=0)
+        lines = _wrap(text, size, max_w, lay)
+        f = font(size, lay.font_path) if lay else font(size)
+        widest = max((f.getlength(l, **tk) for l in lines), default=0)
         height = len(lines) * size * leading
         if (len(lines) <= max_lines and widest <= max_w and height <= max_h) or size <= min_size:
             return size, lines
@@ -133,11 +140,46 @@ class Chunk:
     starts: list[float]
     start: float
     end: float
+    speaker: str = ""                   # who says it in a dialogue; "" for the narrator
+
+
+NARRATOR = "narrator"
+
+
+def _speaker(w: Word) -> str:
+    sp = str(w.get("speaker") or "").strip()      # type: ignore[union-attr]
+    return "" if sp.casefold() == NARRATOR else sp
+
+
+def script_language(script: Script, video: dict[str, Any]) -> str:
+    """The language to draw a script in: the letters of the script win (Hebrew text always gets a
+    Hebrew font), then video["language"]."""
+    lines = script.get("lines") or []
+    text = " ".join([str(script.get("title") or ""), str(script.get("hook") or "")]
+                    + [f"{l.get('screen', '')} {l.get('say', '')}" for l in lines])
+    return detect_language(text) or lang_code(video.get("language"))
+
+
+def _bidi(text: str) -> str:
+    """Visual order without libraqm (python-bidi if installed); shaping of Arabic needs libraqm."""
+    try:
+        from bidi.algorithm import get_display  # type: ignore[import-not-found]
+    except ImportError:
+        return text[::-1]
+    return get_display(text, base_dir="R")
 
 
 class Layout:
-    def __init__(self, w: int, h: int, video: dict[str, Any]):
+    def __init__(self, w: int, h: int, video: dict[str, Any], language: str | None = None):
         self.w, self.h = w, h
+        lang = lang_code(language if language is not None else video.get("language"))
+        self.rtl = is_rtl(lang)
+        # Left-to-right: the default font and no layout options, exactly as before.
+        self.font_path = str(font_for(lang)) if self.rtl else None
+        self.raqm = self.rtl and has_raqm()
+        if self.rtl and not self.raqm:
+            log.warning("Pillow has no libraqm: right-to-left text uses a plain reorder")
+        self.tk: dict[str, Any] = {"direction": "rtl"} if self.raqm else {}
         self.s = min(w / BASE_W, h / BASE_H)
         sx, sy = w / BASE_W, h / BASE_H
         self.safe_l, self.safe_r = 60 * sx, 1020 * sx
@@ -148,6 +190,13 @@ class Layout:
         self.headline_cy = 520 * sy        # centre of the headline block (upper third)
         self.headline_max_h = 520 * sy
         self.caption_cy = 1290 * sy        # centre of the caption pill (bottom third)
+
+    def font(self, size: int):
+        return font(size, self.font_path) if self.font_path else font(size)
+
+    def vis(self, text: str) -> str:
+        """Text as drawn: unchanged with libraqm (it does the bidi), reordered without it."""
+        return _bidi(text) if self.rtl and not self.raqm else text
 
 
 def _shapes(lay: Layout, bg: tuple[int, int, int], seed: int) -> list[Shape]:
@@ -174,10 +223,11 @@ def _shapes(lay: Layout, bg: tuple[int, int, int], seed: int) -> list[Shape]:
 def _headline_layer(lay: Layout, text: str, start_size: float, accent_bar: bool) -> tuple[Image.Image, tuple[int, int]]:
     max_w = (lay.safe_r - lay.safe_l) - 40 * lay.s
     size, lines = _fit(text, int(start_size * lay.s), int(44 * lay.s), max_w,
-                       lay.headline_max_h, max_lines=4)
-    f = font(size)
+                       lay.headline_max_h, max_lines=4, lay=lay)
+    f = lay.font(size)
+    tk = lay.tk
     lead = size * 1.12
-    widest = max((f.getlength(l) for l in lines), default=1)
+    widest = max((f.getlength(l, **tk) for l in lines), default=1)
     bar_h = int(14 * lay.s) if accent_bar else 0
     gap = int(34 * lay.s) if accent_bar else 0
     shadow = max(2, int(6 * lay.s))
@@ -187,8 +237,9 @@ def _headline_layer(lay: Layout, text: str, start_size: float, accent_bar: bool)
     d = ImageDraw.Draw(img)
     for i, line in enumerate(lines):
         cy = shadow + lead * (i + 0.5)
-        d.text((lw / 2, cy + shadow), line, font=f, fill=(0, 0, 0, 90), anchor="mm")
-        d.text((lw / 2, cy), line, font=f, fill=lay.text + (255,), anchor="mm")
+        line = lay.vis(line)
+        d.text((lw / 2, cy + shadow), line, font=f, fill=(0, 0, 0, 90), anchor="mm", **tk)
+        d.text((lw / 2, cy), line, font=f, fill=lay.text + (255,), anchor="mm", **tk)
     if accent_bar:
         bw = int(min(widest * 0.35, 220 * lay.s))
         y = int(shadow + len(lines) * lead + gap)
@@ -242,13 +293,15 @@ def caption_chunks(words: list[Word], boundaries: list[float]) -> list[Chunk]:
                 starts=[float(w["start"]) for w in cur],
                 start=float(cur[0]["start"]),
                 end=float(cur[-1]["end"]),
+                speaker=_speaker(cur[0]),
             ))
             cur.clear()
 
     for i, w in enumerate(words):
         if not w["word"].strip():
             continue
-        if cur and scene_of(float(w["start"])) != scene_of(float(cur[0]["start"])):
+        if cur and (scene_of(float(w["start"])) != scene_of(float(cur[0]["start"]))
+                    or _speaker(w) != _speaker(cur[0])):
             flush()
         cur.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
@@ -303,28 +356,46 @@ class Painter:
             layer = small
         img.paste(layer, (x + dx, y), layer)
 
-    def _caption_img(self, ci: int, chunk: Chunk, active: int) -> tuple[Image.Image, Image.Image]:
+    def _tag_img(self, name: str) -> Image.Image:
+        """Small name tag over a dialogue caption: accent pill, text dark or light to stay readable."""
+        lay = self.lay
+        f = lay.font(max(14, int(38 * lay.s)))
+        tk = lay.tk
+        label = lay.vis(name.upper())
+        pad_x, pad_y = int(22 * lay.s), int(10 * lay.s)
+        tw = f.getlength(label, **tk)
+        asc, desc = f.getmetrics()
+        w, h = int(tw + 2 * pad_x), int(asc + desc + 2 * pad_y)
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=lay.accent + (255,))
+        ink = (255, 255, 255) if _is_dark(lay.accent) else (12, 12, 16)
+        d.text((w / 2, h / 2), label, font=f, fill=ink + (255,), anchor="mm", **tk)
+        return img
+
+    def _caption_img(self, ci: int, chunk: Chunk, active: int) -> tuple[Image.Image, Image.Image | None]:
         key = (ci, active)
         if key in self._caption_cache:
             return self._caption_cache[key]
         lay = self.lay
-        words = [w.upper() for w in chunk.words]
+        words = [lay.vis(w.upper()) for w in chunk.words]
+        tk = lay.tk
         pad_x, pad_y = int(38 * lay.s), int(24 * lay.s)
         max_w = (lay.safe_r - lay.safe_l) - 2 * pad_x
         size = self.cap_size
         while True:
-            f = font(size)
+            f = lay.font(size)
             space = f.getlength(" ")
             rows: list[list[int]] = [[]]
             row_w = 0.0
             for i, w in enumerate(words):
-                wl = f.getlength(w)
+                wl = f.getlength(w, **tk)
                 if rows[-1] and row_w + space + wl > max_w:
                     rows.append([])
                     row_w = 0.0
                 row_w += (space if rows[-1] else 0) + wl
                 rows[-1].append(i)
-            widths = [sum(f.getlength(words[i]) for i in r) + space * (len(r) - 1) for r in rows]
+            widths = [sum(f.getlength(words[i], **tk) for i in r) + space * (len(r) - 1) for r in rows]
             fits = max(widths) <= max_w
             if (fits and (len(rows) == 1 or size <= self.cap_size * 0.78)) or size <= 30 * lay.s:
                 break
@@ -337,13 +408,20 @@ class Painter:
         box = (246, 246, 242, 230) if _is_dark(lay.text) else (12, 12, 16, 225)   # light looks: light box
         d.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=int(min(ph / 2, 36 * lay.s)), fill=box)
         for ri, r in enumerate(rows):
-            x = (pw - widths[ri]) / 2
             cy = pad_y + lead * (ri + 0.5)
+            if lay.rtl:      # first word on the right, the next ones to its left
+                x = (pw + widths[ri]) / 2
+                for i in r:
+                    colour = lay.accent if i == active else lay.text
+                    d.text((x, cy), words[i], font=f, fill=colour + (255,), anchor="rm", **tk)
+                    x -= f.getlength(words[i], **tk) + space
+                continue
+            x = (pw - widths[ri]) / 2
             for i in r:
                 colour = lay.accent if i == active else lay.text
                 d.text((x, cy), words[i], font=f, fill=colour + (255,), anchor="lm")
                 x += f.getlength(words[i]) + space
-        res = (img, img)
+        res = (img, self._tag_img(chunk.speaker) if chunk.speaker else None)
         self._caption_cache[key] = res
         return res
 
@@ -360,13 +438,16 @@ class Painter:
         for k, st in enumerate(c.starts):
             if st <= t:
                 active = k
-        cap, _ = self._caption_img(i, c, active)
+        cap, tag = self._caption_img(i, c, active)
         lay = self.lay
         rise = 1 - _ease_in_out((t - c.start) / 0.12)
         x = int(lay.w / 2 - cap.width / 2)
         y = int(lay.caption_cy - cap.height / 2 + rise * 24 * lay.s)
         y = max(int(lay.safe_t), min(y, int(lay.safe_b - cap.height)))
         img.paste(cap, (x, y), cap)
+        if tag is not None:      # dialogue: who is talking, just above the caption (narrator: no tag)
+            ty = max(int(lay.safe_t), y - tag.height - int(10 * lay.s))
+            img.paste(tag, (int(lay.w / 2 - tag.width / 2), ty), tag)
 
     def progress(self, img: Image.Image, t: float, total: float) -> None:
         lay = self.lay
@@ -379,6 +460,11 @@ class Painter:
         img_bg = (x0 + 2, y + 2, x1 - 2, y + h - 2) if h > 4 else None
         if img_bg:
             d.rounded_rectangle(img_bg, radius=max(1, h // 2 - 2), fill=track)
+        if lay.rtl:          # right-to-left languages: the bar fills from the right
+            xs = x1 - int((x1 - x0) * min(1.0, t / max(total, 0.01)))
+            if xs < x1 - h:
+                d.rounded_rectangle((xs, y, x1, y + h), radius=h // 2, fill=lay.accent)
+            return
         xe = x0 + int((x1 - x0) * min(1.0, t / max(total, 0.01)))
         if xe > x0 + h:
             d.rounded_rectangle((x0, y, xe, y + h), radius=h // 2, fill=lay.accent)
@@ -453,7 +539,7 @@ def _run(cmd: list[str], **kw) -> None:
 
 def make_cover(script: Script, video: dict[str, Any], out_path: Path) -> Path:
     w, h = int(video.get("width", BASE_W)), int(video.get("height", BASE_H))
-    lay = Layout(w, h, video)
+    lay = Layout(w, h, video, script_language(script, video))
     bg = lay.palette[0]
     layer, xy = _headline_layer(lay, script.get("title", "") or " ", 150, accent_bar=True)
     scene = Scene(start=0, end=1, bg=bg, layer=layer, layer_xy=(xy[0], int(lay.h / 2 - layer.height / 2)),
@@ -483,11 +569,13 @@ def render_reel(*, script: Script, audio: Path, words: list[Word], out_dir: Path
         log.warning("narration is %.1fs, longer than max_seconds %.1fs; the video is cut", narration, max_s)
         total = max_s
 
-    lay = Layout(w, h, video)
+    lay = Layout(w, h, video, script_language(script, video))
     words = sorted((dict(x) for x in words), key=lambda x: float(x["start"]))  # type: ignore[misc]
     words = [x for x in words if float(x["start"]) < total]
     scenes = _build_scenes(lay, script, words, total, narration)  # type: ignore[arg-type]
     chunks = caption_chunks(words, [s.start for s in scenes[1:]])  # type: ignore[arg-type]
+    if video.get("captions") is False:      # channel captions: false (studio/stages.py sets it)
+        chunks = []
 
     silent = out_dir / "_video.mp4"
     enc = subprocess.Popen(

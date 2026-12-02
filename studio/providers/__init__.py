@@ -9,7 +9,7 @@ from typing import Any
 from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
 
 LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
-TTS_PROVIDERS = ("kokoro", "openai", "fake")
+TTS_PROVIDERS = ("kokoro", "openai", "elevenlabs", "fake")
 STORAGE_PROVIDERS = ("local", "s3")
 AGENT_PROVIDERS = ("claude-code", "fake")
 PUBLISH_PROVIDERS = ("none", "postiz", "fake")
@@ -38,12 +38,17 @@ def make_llm(settings: dict[str, Any]) -> LLM:
 
 def make_tts(settings: dict[str, Any]) -> TTS:
     name, conf = _pick(settings, "tts", TTS_PROVIDERS)
+    from studio import voices
+    voices.use(settings)                     # voices_for() then picks from this provider's voices
     if name == "kokoro":
         from .tts_kokoro import KokoroTTS
         return KokoroTTS(conf["url"])
     if name == "openai":
         from .tts_openai import OpenAITTS
         return OpenAITTS(conf.get("openai") or {})
+    if name == "elevenlabs":
+        from .tts_elevenlabs import ElevenLabsTTS
+        return ElevenLabsTTS(conf.get("elevenlabs") or {})
     from .tts_fake import FakeTTS
     return FakeTTS()
 

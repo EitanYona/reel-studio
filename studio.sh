@@ -22,8 +22,8 @@ cd "$(dirname "$0")"
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show topics:add topics:list publish:connect"
-STACK_WRITE="topics:generate topics:research topics:propose topics:sample export"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list"
+STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve"
 HOST="up down detect"
 
 JSON=0
@@ -299,7 +299,7 @@ cmd_init() {
 
 cmd_auth() {
   run_plain auth "$@" || return $?
-  [ "${1:-}" != status ] || return 0
+  case "${1:-}" in status|check) return 0 ;; esac
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
     docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"

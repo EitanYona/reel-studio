@@ -59,12 +59,18 @@ class AnthropicLLM:
         return self._call(system, prompt, schema, model, effort)
 
     def research_json(self, *, system: str, prompt: str, schema: dict[str, Any], model: str,
-                      effort: str, timeout: float | None = None, workdir: Any = None) -> LLMResult:
-        """Like complete_json, with Anthropic's server-side web search and web fetch tools."""
-        return self._call(system, prompt, schema, model, effort, tools=WEB_TOOLS, timeout=timeout)
+                      effort: str, timeout: float | None = None, workdir: Any = None,
+                      progress: Any = None) -> LLMResult:
+        """Like complete_json, with Anthropic's server-side web search and web fetch tools. With
+        `progress`, each round's searches and page reads are reported."""
+        if progress:
+            progress("Claude is searching the web")
+        return self._call(system, prompt, schema, model, effort, tools=WEB_TOOLS, timeout=timeout,
+                          progress=progress)
 
     def _call(self, system: str, prompt: str, schema: dict[str, Any], model: str, effort: str,
-              tools: list[dict[str, Any]] | None = None, timeout: float | None = None) -> LLMResult:
+              tools: list[dict[str, Any]] | None = None, timeout: float | None = None,
+              progress: Any = None) -> LLMResult:
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
         extra: dict[str, Any] = {"tools": tools} if tools else {}
         if timeout:
@@ -85,6 +91,13 @@ class AnthropicLLM:
                 )
                 inp_total += msg.usage.input_tokens
                 out_total += msg.usage.output_tokens
+                if progress:
+                    from studio.providers.llm_claude_code import tool_step
+                    for b in msg.content or []:
+                        if getattr(b, "type", "") == "server_tool_use":
+                            step = tool_step(str(getattr(b, "name", "")), dict(getattr(b, "input", None) or {}))
+                            if step:
+                                progress(step)
                 if msg.stop_reason != "pause_turn":   # a long server-tool turn: send it back to go on
                     break
                 done = messages[1]["content"] if len(messages) > 1 else []   # keep every earlier round
