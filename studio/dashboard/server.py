@@ -10,9 +10,12 @@
 
   POST /api/topics/cancel     {"channel", "topic"}: cancel a waiting idea (refill.cancel)
   POST /api/topics/restore    {"channel", "topic"}: bring a cancelled idea back
+  POST /api/topics/script     {"channel", "topic", "format"}: write that idea's script now, without
+                              making the video (refill.write_script: one script preview story the
+                              stack's workers write; the video of the idea later uses that script)
 
 There is no login (phase 1, docs/dashboard.md): bind it to 127.0.0.1 on the host. Reads use a
-read-only database connection. The only writes are the two idea POSTs above, and they are refused
+read-only database connection. The only writes are the three idea POSTs above, and they are refused
 unless they come from this page (same Origin, the X-Studio header, a localhost or IP-literal Host,
 which keeps out other sites and DNS rebinding). Nothing here posts to Postiz or changes a file."""
 from __future__ import annotations
@@ -158,7 +161,7 @@ def make_handler(app: App):
 
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
-            if path not in ("/api/topics/cancel", "/api/topics/restore"):
+            if path not in ("/api/topics/cancel", "/api/topics/restore", "/api/topics/script"):
                 return self._error(404, "not found")
             if not self._same_page():
                 return self._error(403, "only the dashboard page itself can change ideas")
@@ -166,6 +169,8 @@ def make_handler(app: App):
                 size = min(int(self.headers.get("Content-Length") or 0), 16 * 1024)
                 body = json.loads(self.rfile.read(size) or b"{}")
                 slug, topic = str(body.get("channel") or ""), str(body.get("topic") or "").strip()
+                fmt = body.get("format")
+                fmt = str(fmt) if fmt else None
             except (ValueError, AttributeError):
                 return self._error(400, "send JSON: {\"channel\": ..., \"topic\": ...}")
             ch = app.channels().get(slug)
@@ -174,6 +179,10 @@ def make_handler(app: App):
             from studio import refill
             try:
                 with app.write_conn() as conn:
+                    if path.endswith("script"):
+                        res = refill.write_script(conn, app.channels(), app.settings, ch, topic, fmt)
+                        log.info("idea script on %s: %s (story %s)", slug, topic, res["story_id"])
+                        return self._json({"ok": True, "channel": slug, **res})
                     done = (refill.cancel if path.endswith("cancel") else refill.restore)(conn, ch, topic)
             except ValueError as exc:
                 return self._error(409, str(exc))

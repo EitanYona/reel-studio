@@ -85,12 +85,48 @@ def cancel(conn: psycopg.Connection, channel: dict[str, Any], topic: str) -> str
     found = next((t for t in bank(conn, channel, with_cancelled=True) if topics._key(t) == key), None)
     if found is None:
         raise ValueError(f"not in the topic bank of {channel['slug']}: {topic}")
-    if conn.execute("select 1 from stories where channel = %s and lower(topic) = lower(%s) limit 1",
+    if conn.execute("select 1 from stories where channel = %s and lower(topic) = lower(%s)"
+                    " and not coalesce((meta->>'preview')::boolean, false) limit 1",
                     (channel["slug"], found)).fetchone():
         raise ValueError(f"a video of this idea was already started: {found}")
     conn.execute("insert into cancelled_topics (channel, topic) values (%s, %s) on conflict do nothing",
                  (channel["slug"], found))
     return found
+
+
+def script_previews(conn: psycopg.Connection, slug: str, fmt: str | None) -> dict[str, dict[str, Any]]:
+    """The latest script preview of each idea, keyed by the idea in lower case:
+    {"id", "state": writing | ready | failed}."""
+    rows = conn.execute(f"select distinct on (lower(topic)) id, topic, status from stories"
+                        f" where channel = %s and format is not distinct from %s and {pipeline.SCRIPT_ONLY_SQL}"
+                        f" order by lower(topic), id desc", (slug, fmt)).fetchall()
+    word = {"active": "writing", "done": "ready"}
+    return {r["topic"].lower(): {"id": r["id"], "state": word.get(r["status"], "failed")} for r in rows}
+
+
+def write_script(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], settings: dict[str, Any],
+                 channel: dict[str, Any], topic: str, fmt: str | None) -> dict[str, Any]:
+    """Write the script of a waiting idea now, without making the video (one script preview story that
+    runs the writing steps on the stack's workers). When the idea later starts, its video uses this
+    script (pipeline.adopt_script). Returns {"story_id", "state"}; one already written or being
+    written is returned as it is. ValueError when the idea is not in the bank."""
+    from studio import bible
+    slug = channel["slug"]
+    if channel.get("planner") == "serial" or bible.uses_bible(channel):
+        raise ValueError("series episodes are written from the season, not from the idea bank")
+    if fmt not in (channel.get("formats") or {None: None}):
+        raise ValueError(f"channel {slug} has no format {fmt}")
+    key = topics._key(topic)
+    found = next((t for t in bank(conn, channel) if topics._key(t) == key), None)
+    if found is None:
+        raise ValueError(f"not a waiting idea of {slug}: {topic}")
+    have = script_previews(conn, slug, fmt).get(found.lower())
+    if have and have["state"] in ("writing", "ready"):
+        return {"story_id": have["id"], "state": have["state"]}
+    story_id = pipeline.add_story(conn, slug, found, format=fmt, meta={"preview": True, "script_only": True})
+    pipeline.advance(conn, story_id, channels, settings)
+    log.info("channel %s: writing a script preview of %s (story %s)", slug, found, story_id)
+    return {"story_id": story_id, "state": "writing"}
 
 
 def restore(conn: psycopg.Connection, channel: dict[str, Any], topic: str) -> str:

@@ -72,6 +72,41 @@ def is_preview(story: dict[str, Any]) -> bool:
     return bool((story.get("meta") or {}).get("preview"))
 
 
+def is_script_only(story: dict[str, Any]) -> bool:
+    """A script preview of a waiting idea (dashboard "Write the script"): a preview story that runs
+    only the writing steps, so someone can read and check the script before the idea is made."""
+    return bool((story.get("meta") or {}).get("script_only"))
+
+
+def writing_steps(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pipeline's leading llm steps (outline, script, review): what a script preview runs."""
+    out = []
+    for e in entries:
+        if e["role"] != "llm":
+            break
+        out.append(e)
+    return out
+
+
+SCRIPT_ONLY_SQL = "coalesce((meta->>'script_only')::boolean, false)"
+
+
+def adopt_script(conn: psycopg.Connection, story_id: int, channel: str, topic: str,
+                 fmt: str | None) -> int | None:
+    """A story of an idea whose script was previewed starts from that script and its review (the
+    artifact rows point at the same stored files), so what was read and checked is what gets made.
+    Returns the preview story's id, or None when there is none."""
+    row = conn.execute(f"select id from stories where channel = %s and lower(topic) = lower(%s)"
+                       f" and format is not distinct from %s and status = 'done' and {SCRIPT_ONLY_SQL}"
+                       f" order by id desc limit 1", (channel, topic, fmt)).fetchone()
+    if row is None:
+        return None
+    conn.execute("insert into artifacts (story_id, kind, key_prefix, files, meta, version, created_at)"
+                 " select %s, kind, key_prefix, files, meta, version, created_at from artifacts"
+                 " where story_id = %s on conflict (story_id, kind) do nothing", (story_id, row["id"]))
+    return row["id"]
+
+
 def story_channel(channels: dict[str, dict[str, Any]], story: dict[str, Any]) -> dict[str, Any] | None:
     """The config this story runs with: its channel's view for the story's format. A preview story
     gets the view without publish stages, so it cannot post whichever process runs it.
@@ -90,6 +125,8 @@ def story_channel(channels: dict[str, dict[str, Any]], story: dict[str, Any]) ->
     if is_preview(story) and view.get("pipeline"):
         view = dict(view, pipeline=[e for e in view["pipeline"]
                                     if e["role"] != "publish" and e.get("handler", e["stage"]) != "publish"])
+    if is_script_only(story) and view.get("pipeline"):
+        view = dict(view, pipeline=writing_steps(view["pipeline"]))
     return view
 
 

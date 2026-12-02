@@ -291,23 +291,33 @@ function nextDrawer(el) {
       h("div", { class: "hello inset" }, h("img", { class: "pose think", src: "/static/rocco-think.png", alt: "" }),
         h("div", { class: "say" }, h("span", { class: "who" }, "Rocco"),
           h("p", {}, eps ? `Season ${c.season.n}: ${c.season.posted} of ${c.season.total} episodes posted. The script of each one is written when it starts, and you can read it in its card.`
-            : left ? `${left} idea${left === 1 ? " is" : "s are"} waiting. ${g[0] ? g[0].why + "." : ""} Each one becomes a script when it starts; click a video on the floor to read its script.`
+            : left ? `${left} idea${left === 1 ? " is" : "s are"} waiting. ${g[0] ? g[0].why + "." : ""} Want to check one first? "Write the script" writes it now, and that same script is used when the idea goes on the line.`
             : "No ideas left. Add some with ./studio.sh topics generate."))),
       eps ? sec("Episodes", h("ol", { class: "ideas" }, eps.map((e) => h("li", { class: e.state },
         h("span", { class: "num" }, String(e.n)), h("span", {}, e.title), h("span", { class: "dim small" }, { todo: "to make", made: "made", posted: "posted" }[e.state] || e.state)))))
         : sec(left > topics.length ? `Next ${topics.length} of ${left} ideas` : "Ideas waiting", topics.length
-          ? h("ol", { class: "ideas" }, topics.map((t, i) => ideaRow(c.slug, t, i)))
+          ? h("ol", { class: "ideas" }, topics.map((t, i) => ideaRow(c.slug, t, i, g.find((x) => x.topics.includes(t)) || g[0])))
           : h("p", { class: "dim" }, "None.")),
       !eps && gone.length ? sec("Cancelled", h("ol", { class: "ideas gone" }, gone.map((t) => h("li", {},
         h("span", { class: "num" }, "✕"), h("span", {}, t),
         h("button", { class: "mini", onclick: (e) => ideaPost("restore", c.slug, t, e.currentTarget) }, "Bring back"))))) : null,
       state.ideaErr ? h("p", { class: "err" }, state.ideaErr) : null));
 }
-// one waiting idea: Cancel asks once inline, then the dashboard tells the server
-function ideaRow(slug, t, i) {
+// one waiting idea: its script (write it now, or read it once written) and Cancel; both ask once inline
+function ideaRow(slug, t, i, g) {
+  const sc = ((g && g.scripts) || {})[t.toLowerCase()];
   const li = h("li", {}, h("span", { class: "num" }, String(i + 1)), h("span", {}, t));
+  const script = !sc || sc.state === "failed"
+    ? h("button", { class: "mini pri", onclick: () => askWrite() }, sc ? "Script failed · try again" : "Write the script")
+    : sc.state === "writing" ? h("span", { class: "mini wait" }, "Writing the script…")
+    : h("button", { class: "mini pri", onclick: () => go(`#/video/${sc.id}/script`) }, "📄 Read the script");
   const tools = h("span", { class: "itools" }, i === 0 ? h("span", { class: "dim small" }, "next") : null,
-    h("button", { class: "mini", onclick: () => ask() }, "Cancel"));
+    script, h("button", { class: "mini", onclick: () => ask() }, "Cancel"));
+  function askWrite() {
+    tools.replaceChildren(h("span", { class: "small" }, "Uses one Claude call. Write it?"),
+      h("button", { class: "mini pri", onclick: (e) => ideaPost("script", slug, t, e.currentTarget, g && g.format) }, "Write it"),
+      h("button", { class: "mini", onclick: () => { tools.replaceChildren(...keep); } }, "Not now"));
+  }
   function ask() {
     tools.replaceChildren(h("span", { class: "small" }, "Cancel it?"),
       h("button", { class: "mini bad", onclick: (e) => ideaPost("cancel", slug, t, e.currentTarget) }, "Yes, cancel"),
@@ -317,15 +327,16 @@ function ideaRow(slug, t, i) {
   li.append(tools);
   return li;
 }
-async function ideaPost(what, slug, topic, btn) {
-  if (btn) { btn.disabled = true; btn.textContent = what === "cancel" ? "Cancelling…" : "Bringing back…"; }
+async function ideaPost(what, slug, topic, btn, format) {
+  const doing = { cancel: ["Cancelling…", "cancel"], restore: ["Bringing back…", "bring back"], script: ["Starting…", "write the script of"] }[what];
+  if (btn) { btn.disabled = true; btn.textContent = doing[0]; }
   state.ideaErr = null;
   try {
     const res = await fetch(`/api/topics/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" },
-      body: JSON.stringify({ channel: slug, topic }) });
+      body: JSON.stringify({ channel: slug, topic, format: format || null }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-  } catch (e) { state.ideaErr = `Couldn't ${what === "cancel" ? "cancel" : "bring back"} it: ${e.message || e}`; }
+  } catch (e) { state.ideaErr = `Couldn't ${doing[1]} it: ${e.message || e}`; }
   delete $("drawer").dataset.key;
   await load();
 }
@@ -337,7 +348,7 @@ function drawer() {
   const v = state.video;
   if (!v) { if (!el.dataset.key) el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
   const key = `${v.id}|${v.video}|${v.cover}`;
-  const media = el.querySelector(".dmedia");
+  const media = el.querySelector(".dbody");     // the drawer of this video is already up
   const body = videoBody(v);
   if (el.dataset.key === key && media) {          // keep the player playing, the voice playing and open sections open
     const old = el.querySelector(".dbody");
@@ -350,9 +361,10 @@ function drawer() {
   el.dataset.key = key;
   const col = chColor(v.channel), wide = v.format === "long";
   el.replaceChildren(
-    h("div", { class: "dhead" }, h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
+    h("div", { class: "dhead" }, v.script_only ? h("span", { class: "pill", style: "--k:var(--brand)" }, "Script preview")
+      : h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
       h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
-    h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
+    v.script_only ? null : h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
       v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
         : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file")),
     body);
@@ -406,6 +418,9 @@ function videoBody(v) {
   return h("div", { class: "dbody" },
     h("h2", {}, v.title),
     v.title !== v.topic ? h("p", { class: "dim" }, `Topic: ${v.topic}`) : null,
+    v.script_only ? h("div", { class: "note" }, v.status === "done"
+      ? "Script preview of a waiting idea. Read and check it here: when the idea goes on the line, the video is made from this script."
+      : v.status === "active" ? "Writing the script of this idea. It shows here when it is done." : `The script could not be written: ${v.note || "stopped"}.`) : null,
     issue ? h("div", { class: "alert" }, issue) : null,
     timeline(v),
     sec("Details", h("div", { class: "kv" }, [["Channel", v.channel_name], v.episode ? ["Episode", String(v.episode)] : null,

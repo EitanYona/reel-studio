@@ -424,7 +424,8 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
             groups.append({"channel": slug, "channel_name": name, "format": fmt, "enabled": on[slug],
                            "left": len(topics), "days_left": round(len(topics) / per_day, 1),
                            "why": why, "topics": topics[:TOPICS_SHOWN],
-                           "cancelled": refill.cancelled(conn, slug)[-TOPICS_SHOWN:]})
+                           "cancelled": refill.cancelled(conn, slug)[-TOPICS_SHOWN:],
+                           "scripts": refill.script_previews(conn, slug, fmt)})
             if on[slug] and len(topics) < 2 * per_day:
                 warnings.append({"id": None, "channel": slug, "channel_name": name, "format": fmt,
                                  "kind": "topics_out" if not topics else "topics_low",
@@ -486,8 +487,8 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
     if not s:
         return None
     s = dict(s)
-    if (s.get("meta") or {}).get("preview"):
-        return None                       # previews are left out everywhere, as in overview()
+    if (s.get("meta") or {}).get("preview") and not pipeline.is_script_only(s):
+        return None                       # previews are left out everywhere, as in overview(); a script preview of an idea opens from Up next
     ch = channels.get(s["channel"])
     arts = {a["kind"]: dict(a) for a in conn.execute(
         "select story_id, kind, key_prefix, files, meta, version, created_at from artifacts"
@@ -554,7 +555,7 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "id": s["id"], "channel": s["channel"], "channel_name": (ch or {}).get("name") or s["channel"],
         "format": s["format"], "episode": s["episode"], "topic": s["topic"],
         "title": (script.get("title") or "").strip() or s["topic"],
-        "status": s["status"], "note": s["note"], "bucket": bucket,
+        "status": s["status"], "note": s["note"], "bucket": bucket, "script_only": pipeline.is_script_only(s),
         "created_at": _iso(s["created_at"]), "updated_at": _iso(s["updated_at"]),
         "video": f"/media/{s['id']}/final.mp4" if "final.mp4" in files else None,
         "cover": f"/media/{s['id']}/cover.jpg" if "cover.jpg" in files else None,

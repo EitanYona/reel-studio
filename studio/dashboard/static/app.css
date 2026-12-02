@@ -268,3 +268,9 @@ button.nx:hover { border-color: var(--brand); transform: translateY(-1px); box-s
 .cardw { display: flex; flex-direction: column; gap: 4px; }
 .sbtn { align-self: flex-start; padding: 3px 10px; border-radius: 99px; font-size: 11.5px; font-weight: 500; color: var(--tint-ink); background: var(--tint); }
 .sbtn:hover { background: color-mix(in srgb, var(--brand) 22%, var(--tint)); }
+.mini.pri { color: var(--tint-ink); background: var(--tint); border-color: transparent; }
+.mini.wait { color: var(--prod-ink); background: var(--tint2); border-color: transparent; cursor: default; }
+.note { padding: 10px 12px; border-radius: 12px; background: var(--tint2); color: var(--tint-ink); font-size: 13px; line-height: 1.45; }
+/* a waiting idea: its title on the first line, its buttons under it (they no longer squeeze the title) */
+.ideas:not(.gone) li { grid-template-columns: 26px minmax(0, 1fr); row-gap: 8px; }
+.ideas:not(.gone) li .itools { grid-column: 2; justify-content: flex-start; }
