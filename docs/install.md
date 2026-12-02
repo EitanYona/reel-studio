@@ -182,6 +182,7 @@ docker compose cp orchestrator:/data/stories ./out
 | `FAIL  llm: no ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in the environment` | `./studio.sh auth key`. |
 | `FAIL  llm: 'claude' not found on PATH (install Claude Code)` | This happens only outside Docker. Install Claude Code, or set `llm.claude_binary`. |
 | `FAIL  tts: kokoro unreachable at http://kokoro:8880: ...` | Kokoro is still loading. Wait until `docker compose ps kokoro` shows `healthy`. See also [providers/tts.md](providers/tts.md). |
+| `WARN  memory: 0.6 GB free of 7.7 GB in Docker`, or a story fails with `voice: kokoro unreachable at http://kokoro:8880: Server disconnected without sending a response.` | Docker ran out of memory and the kernel killed Kokoro in the middle of a line (`docker inspect` shows a restart, `OOMKilled` stays false because the whole Docker VM was short). Each stack runs its own Kokoro of about 1 GB, plus about 0.6 GB while it speaks. Stop stacks you do not need (`docker compose ls`) or give Docker more memory, then retry the story. |
 | `FAIL  storage: ...` (`bucket ... does not exist`, `access denied`, `no S3 credentials`) | See [providers/s3.md](providers/s3.md). |
 | `FAIL  publish: postiz url is not set` / `postiz api key is not set` / `postiz unreachable at ...` | See [providers/postiz.md](providers/postiz.md). |
 | `FAIL  notify: telegram not configured: ...` / `email not configured: ...` | See [providers/notifications.md](providers/notifications.md). |
