@@ -28,6 +28,8 @@ MAX_CHARS = 4500            # eleven_v3 takes 5,000 characters per request
 SPEED_RANGE = (0.7, 1.2)    # voice_settings.speed
 TIMEOUT = httpx.Timeout(300.0, connect=10.0)
 VOICE_ID = re.compile(r"[A-Za-z0-9]{20}")
+DESIGN_MODEL = "eleven_multilingual_ttv_v2"   # text-to-voice design model
+DESIGN_TEXT_RANGE = (100, 1000)              # the sample text the design reads, in characters
 LABEL_KEYS = ("gender", "age", "accent", "language", "descriptive", "description", "use_case")
 
 
@@ -209,6 +211,52 @@ class ElevenLabsTTS:
             from studio.align import EvenAligner
             return EvenAligner().align(out_path, text)
         return words
+
+    def _post(self, path: str, body: dict[str, Any], params: dict[str, Any] | None = None) -> httpx.Response:
+        try:
+            return self.http.post(f"{self.base_url}{path}", params=params, json=body, headers=self._headers())
+        except httpx.HTTPError as e:
+            raise ProviderError(f"ElevenLabs unreachable at {self.base_url}: {e}", retryable=True) from e
+
+    def design(self, description: str, text: str | None = None) -> dict[str, Any]:
+        """Voice design: POST /v1/text-to-voice/design. Returns {"text", "previews": [{"id",
+        "audio" (bytes), "media_type", "seconds"}]}; a preview id is saved with save_design()."""
+        body: dict[str, Any] = {"voice_description": description, "model_id": DESIGN_MODEL}
+        if text:
+            body["text"] = text
+        else:
+            body["auto_generate_text"] = True
+        r = self._post("/v1/text-to-voice/design", body, {"output_format": OUTPUT_FORMAT})
+        check_status(r, secret=self.api_key)
+        try:
+            data = r.json()
+            previews = []
+            for p in data.get("previews") or []:
+                if not p.get("generated_voice_id"):
+                    continue
+                previews.append({"id": str(p["generated_voice_id"]),
+                                 "audio": base64.b64decode(p.get("audio_base_64") or "", validate=True),
+                                 "media_type": p.get("media_type") or "audio/mpeg",
+                                 "seconds": p.get("duration_secs")})
+        except (ValueError, AttributeError, binascii.Error) as e:
+            raise ProviderError(f"ElevenLabs returned an unreadable answer: {e}", retryable=True) from e
+        if not previews:
+            raise ProviderError("ElevenLabs returned no voice previews", retryable=True)
+        return {"text": str(data.get("text") or text or ""), "previews": previews}
+
+    def save_design(self, generated_id: str, name: str, description: str) -> str:
+        """Save a designed preview as an account voice: POST /v1/text-to-voice. Returns its voice_id."""
+        r = self._post("/v1/text-to-voice", {"voice_name": name, "voice_description": description,
+                                             "generated_voice_id": generated_id})
+        check_status(r, secret=self.api_key)
+        try:
+            vid = r.json().get("voice_id")
+        except (ValueError, AttributeError) as e:
+            raise ProviderError(f"ElevenLabs returned an unreadable answer: {e}", retryable=True) from e
+        if not vid:
+            raise ProviderError("ElevenLabs saved no voice (no voice_id in the answer)", retryable=False)
+        self._names = None
+        return str(vid)
 
     def verify_key(self) -> None:
         """Is the key accepted? One small GET /v2/voices (the key setup asks for has Voices read

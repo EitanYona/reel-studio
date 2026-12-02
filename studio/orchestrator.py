@@ -89,6 +89,8 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
         used.add(topic)
         started.append(story_id)
         log.info("channel %s: started story %s: %s", name, story_id, topic)
+        if (src := pipeline.adopt_script(conn, story_id, slug, topic, fmt)) is not None:
+            log.info("story %s: uses the script previewed in story %s", story_id, src)
         pipeline.advance(conn, story_id, channels, settings)
     if len(started) < want:
         log.info("channel %s: out of topics (the refill adds more)", name)

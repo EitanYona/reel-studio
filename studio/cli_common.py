@@ -20,6 +20,7 @@ TRANSPORTS = {
     "publish connect": "plain", "season show": "plain", "season list": "plain",
     "topics generate": "stack-write", "topics research": "stack-write", "topics propose": "stack-write",
     "topics sample": "stack-write", "export": "stack-write",
+    "voices sample": "stack-write", "voices design": "stack-write", "voices save": "stack",
     "season draft": "stack-write", "season revise": "stack-write", "season approve": "stack-write",
     "up": "host", "down": "host", "detect": "host",
 }

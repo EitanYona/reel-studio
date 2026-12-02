@@ -5,10 +5,19 @@
   GET /api/videos/<id>        one video (status.video)
   GET /media/<id>/final.mp4   the finished video (Range requests, so players can seek)
   GET /media/<id>/cover.jpg   its cover
+  GET /media/<id>/voice.mp3   its narration, once the voice step is done
   GET /healthz                "ok"
 
-There is no login (phase 1, docs/dashboard.md): bind it to 127.0.0.1 on the host. The database
-connection is read-only, and nothing here posts to Postiz or changes a file."""
+  POST /api/topics/cancel     {"channel", "topic"}: cancel a waiting idea (refill.cancel)
+  POST /api/topics/restore    {"channel", "topic"}: bring a cancelled idea back
+  POST /api/topics/script     {"channel", "topic", "format"}: write that idea's script now, without
+                              making the video (refill.write_script: one script preview story the
+                              stack's workers write; the video of the idea later uses that script)
+
+There is no login (phase 1, docs/dashboard.md): bind it to 127.0.0.1 on the host. Reads use a
+read-only database connection. The only writes are the three idea POSTs above, and they are refused
+unless they come from this page (same Origin, the X-Studio header, a localhost or IP-literal Host,
+which keeps out other sites and DNS rebinding). Nothing here posts to Postiz or changes a file."""
 from __future__ import annotations
 
 import json
@@ -35,12 +44,13 @@ log = logging.getLogger("studio.dashboard")
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
-                "app.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml"}
+                "app.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
+                **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read")}}
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; "
        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
-MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg)$")
+MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHANNELS_TTL = 10.0
 KOKORO_TTL = 30.0
@@ -87,6 +97,9 @@ class App:
 
     def conn(self):
         return db.connect(self.settings, read_only=True)
+
+    def write_conn(self):
+        return db.connect(self.settings)
 
     def media_path(self, key: str) -> Path:
         """A local file for a storage key: the file itself for local storage, else a cached copy."""
@@ -136,6 +149,48 @@ def make_handler(app: App):
 
         def do_HEAD(self) -> None:  # noqa: N802
             self.do_GET()
+
+        def _same_page(self) -> bool:
+            """A write must come from this page: a localhost or IP-literal Host (no DNS rebinding),
+            an Origin equal to it, and the X-Studio header (another site can't send it without CORS)."""
+            host = self.headers.get("Host") or ""
+            name = host.rsplit(":", 1)[0].strip("[]") if not host.startswith("[") else host[1:].split("]")[0]
+            local = name == "localhost" or re.fullmatch(r"[0-9.]+|[0-9a-fA-F:]+", name or "-") is not None
+            return (local and self.headers.get("X-Studio") == "1"
+                    and self.headers.get("Origin") in (f"http://{host}", f"https://{host}"))
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = self.path.split("?", 1)[0]
+            if path not in ("/api/topics/cancel", "/api/topics/restore", "/api/topics/script"):
+                return self._error(404, "not found")
+            if not self._same_page():
+                return self._error(403, "only the dashboard page itself can change ideas")
+            try:
+                size = min(int(self.headers.get("Content-Length") or 0), 16 * 1024)
+                body = json.loads(self.rfile.read(size) or b"{}")
+                slug, topic = str(body.get("channel") or ""), str(body.get("topic") or "").strip()
+                fmt = body.get("format")
+                fmt = str(fmt) if fmt else None
+            except (ValueError, AttributeError):
+                return self._error(400, "send JSON: {\"channel\": ..., \"topic\": ...}")
+            ch = app.channels().get(slug)
+            if not ch or not topic:
+                return self._error(400, "unknown channel or empty idea")
+            from studio import refill
+            try:
+                with app.write_conn() as conn:
+                    if path.endswith("script"):
+                        res = refill.write_script(conn, app.channels(), app.settings, ch, topic, fmt)
+                        log.info("idea script on %s: %s (story %s)", slug, topic, res["story_id"])
+                        return self._json({"ok": True, "channel": slug, **res})
+                    done = (refill.cancel if path.endswith("cancel") else refill.restore)(conn, ch, topic)
+            except ValueError as exc:
+                return self._error(409, str(exc))
+            except Exception as exc:  # noqa: BLE001 - the page shows the message
+                log.exception("POST %s failed", path)
+                return self._error(500, f"{type(exc).__name__}: {exc}"[:300])
+            log.info("idea %s on %s: %s", "cancelled" if path.endswith("cancel") else "restored", slug, done)
+            return self._json({"ok": True, "channel": slug, "topic": done})
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]

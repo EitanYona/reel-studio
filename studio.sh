@@ -23,7 +23,7 @@ IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list"
-STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve"
+STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design"
 HOST="up down detect"
 
 JSON=0
@@ -106,16 +106,18 @@ run_stack_write() {
     -v "$PWD/channels:/rw/channels" -e STUDIO_CHANNELS_DIR=/rw/channels -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
 }
 
-cmd_export() { # export ID [--out DIR]: DIR (default previews) is mounted at /out
-  local args=() out=previews prev="" a
+run_out() { # run_out DEFAULT_DIR CMD... [--out DIR]: DIR (default DEFAULT_DIR) is mounted at /out
+  local out="$1" args=() prev="" a; shift
   for a in "$@"; do
     if [ "$prev" = "--out" ]; then out="$a"; args+=(/out); prev=""; continue; fi
     case "$a" in --out=*) out="${a#--out=}"; args+=(--out=/out); prev=""; continue ;; esac
     args+=("$a"); prev="$a"
   done
   if ! has_flag --out "$@" && ! printf '%s\n' "$@" | grep -q '^--out='; then args+=(--out /out); fi
-  OUT_DIR="$out" CAPTURE=1 run_stack_write export "${args[@]}" | sed "s#/out/#${out%/}/#g"
+  mkdir -p "$out"
+  OUT_DIR="$out" CAPTURE=1 run_stack_write "${args[@]}" | sed "s#/out/#${out%/}/#g"
 }
+cmd_export() { run_out previews export "$@"; } # export ID [--out DIR]
 
 run_stack() {
   need_env
@@ -353,7 +355,11 @@ case "$(transport_of "$1" "${2:-}")" in
       *) run_plain "$@" ;;
     esac ;;
   stack-write)
-    if [ "$1" = export ]; then shift; cmd_export "$@"; else run_stack_write "$@"; fi ;;
+    case "$1:${2:-}" in
+      export:*) shift; cmd_export "$@" ;;
+      voices:sample|voices:design) run_out previews/voices "$@" ;;  # MP3s land in previews/voices
+      *) run_stack_write "$@" ;;
+    esac ;;
   *)
     if [ "$1" = preview ]; then shift; cmd_preview "$@"; else run_stack "$@"; fi ;;
 esac

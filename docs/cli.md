@@ -35,6 +35,9 @@ never appear in any output.
 | [`auth check`](#auth-check) | Ask the provider whether the saved key works (never prints it) | plain |
 | [`auth unset`](#auth-unset) | Remove a provider's key from .env | plain |
 | [`voices list`](#voices-list) | List the voices of the configured TTS provider (for voice.name) | stack |
+| [`voices sample`](#voices-sample) | Voice a short sample per voice (MP3s to listen to) | stack-write |
+| [`voices design`](#voices-design) | ElevenLabs only: design new voices from a description | stack-write |
+| [`voices save`](#voices-save) | ElevenLabs only: keep a designed voice on the account | stack |
 | [`up`](#up) | Host only: build and start the stack, wait for doctor | host |
 | [`down`](#down) | Host only: stop the stack (keeps volumes) | host |
 | [`detect`](#detect) | Host only: what this machine has (Docker, Compose, RAM, claude, .env) | host |
@@ -51,6 +54,8 @@ never appear in any output.
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
 | [`topics list`](#topics-list) | Print a channel's topics | plain |
 | [`topics add`](#topics-add) | Append topics (case-insensitive dedupe) | plain |
+| [`topics cancel`](#topics-cancel) | Cancel ideas: they are never made and not suggested again | stack |
+| [`topics restore`](#topics-restore) | Bring cancelled ideas back into the bank | stack |
 | [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
@@ -262,6 +267,55 @@ One line per voice: <id>TAB<name>TAB<description>. Kokoro and OpenAI lists are b
 ```sh
 ./studio.sh voices list
 ```
+
+### voices sample
+
+Voice a short sample per voice (MP3s to listen to).
+
+Writes <provider>-<voice>.mp3 into --out (default previews/voices) with the configured TTS provider; a sample already there is kept unless --force. Each voice must be in `voices list`. --json: {"provider": ..., "samples": [{"voice", "file"}]}.
+
+```sh
+./studio.sh voices sample <voice>... [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `voice` | yes |  |  | voice ids from ./studio.sh voices list |
+| `--text` |  |  |  | what the sample says (default: a short hello; write numbers in words) |
+| `--out` |  | `previews/voices` |  | folder for the MP3s (default previews/voices) |
+| `--force` |  |  |  | voice the sample again even if the file exists |
+
+### voices design
+
+ElevenLabs only: design new voices from a description.
+
+Text to voice design: ElevenLabs makes a few voices that fit --describe (20 to 1000 characters) and each reads --text (100 to 1000 characters; default: ElevenLabs writes one). Writes design-<id>.mp3 per preview into --out. Keep one with `voices save`. Costs ElevenLabs credits. --json: {"text": ..., "previews": [{"id", "file", "seconds"}]}.
+
+```sh
+./studio.sh voices design --describe DESCRIBE [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--describe` | yes |  |  | the voice in words: age, gender, accent, tone, pace |
+| `--text` |  |  |  | what the previews say (100 to 1000 characters) |
+| `--out` |  | `previews/voices` |  | folder for the MP3s (default previews/voices) |
+
+### voices save
+
+ElevenLabs only: keep a designed voice on the account.
+
+Saves a preview from `voices design` as an account voice and prints its voice id, which works as `channel create --voice <voice_id>`. --json: {"voice_id": ..., "name": ...}.
+
+```sh
+./studio.sh voices save <GENERATED_ID> --name NAME --describe DESCRIBE
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `GENERATED_ID` | yes |  |  | a preview id from `voices design` |
+| `--name` | yes |  |  | the voice's name on the account |
+| `--describe` | yes |  |  | the description the voice was designed from |
 
 ### up
 
@@ -487,6 +541,36 @@ Each argument is one topic.
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `TOPIC` | yes |  |  | topic text |
+
+### topics cancel
+
+Cancel ideas: they are never made and not suggested again.
+
+Each argument is one idea from the bank (topics.txt or the stack's ideas, any case). An idea whose video was already started can't be cancelled. The dashboard's Up next list does the same. topics restore brings one back.
+
+```sh
+./studio.sh topics cancel <channel> <TOPIC>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `TOPIC` | yes |  |  | the idea, as topics list prints it |
+
+### topics restore
+
+Bring cancelled ideas back into the bank.
+
+Each argument is one idea cancelled with topics cancel or in the dashboard.
+
+```sh
+./studio.sh topics restore <channel> <TOPIC>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `TOPIC` | yes |  |  | the cancelled idea |
 
 ### topics research
 

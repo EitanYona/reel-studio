@@ -406,6 +406,122 @@ def cmd_voices(args, out: Out) -> int:
     return 0
 
 
+SAMPLE_TEXT = "Hi! This is how I would sound telling your stories. Short, clear, and easy to follow."
+VOICES_DIR = "previews/voices"
+DESCRIBE_RANGE = (20, 1000)
+
+
+def _safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name) or "voice"
+
+
+def _elevenlabs(settings, what: str):
+    from studio import voices
+    name = voices.provider(settings)
+    if name != "elevenlabs":
+        raise CliError(f"`voices {what}` needs ElevenLabs; the voice provider is {name}",
+                       "./studio.sh auth elevenlabs")
+    from studio.providers.tts_elevenlabs import ElevenLabsTTS
+    return ElevenLabsTTS((settings.get("tts") or {}).get("elevenlabs") or {})
+
+
+def _provider_error(e, name: str) -> CliError:
+    return CliError(f"{name}: {e}", "./studio.sh auth elevenlabs" if name == "elevenlabs" else "./studio.sh doctor")
+
+
+def cmd_voices_sample(args, out: Out) -> int:
+    from pathlib import Path
+
+    from studio import config, voices
+    from studio.cli_common import rel
+    from studio.contracts import ProviderError
+    from studio.providers import make_tts
+    settings = config.load_settings(args.config)
+    name = voices.provider(settings)
+    text = " ".join((args.text if args.text is not None else SAMPLE_TEXT).split())
+    if not text:
+        raise CliError("--text is empty", "give a sentence to read, or leave --text out")
+    try:
+        known = {r["id"] for r in voice_rows(settings)}
+    except ProviderError as e:
+        raise _provider_error(f"could not list the voices: {e}", name)
+    unknown = [v for v in args.voice if v not in known]
+    if unknown:
+        raise CliError(f"unknown {name} voice{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}",
+                       "./studio.sh voices list")
+    outdir = Path(args.out)
+    samples, tts = [], None
+    for v in dict.fromkeys(args.voice):
+        f = outdir / f"{_safe(name)}-{_safe(v)}.mp3"
+        made = False
+        if args.force or not (f.is_file() and f.stat().st_size > 0):
+            tts = tts or make_tts(settings)
+            try:
+                tts.synthesize(text=text, voice=v, speed=1.0, out_path=f)
+            except ProviderError as e:
+                raise _provider_error(f"could not voice {v}: {e}", name)
+            made = True
+        samples.append({"voice": v, "file": rel(f)})
+        out.say(f"{v}\t{rel(f)}{'' if made else ' (kept)'}")
+    out.set(provider=name, samples=samples)
+    return 0
+
+
+def cmd_voices_design(args, out: Out) -> int:
+    from pathlib import Path
+
+    from studio import config
+    from studio.cli_common import rel
+    from studio.contracts import ProviderError
+    from studio.providers.tts_elevenlabs import DESIGN_TEXT_RANGE
+    desc = " ".join((args.describe or "").split())
+    if not DESCRIBE_RANGE[0] <= len(desc) <= DESCRIBE_RANGE[1]:
+        raise CliError(f"--describe must be {DESCRIBE_RANGE[0]} to {DESCRIBE_RANGE[1]} characters "
+                       f"(it has {len(desc)})", 'e.g. --describe "a warm, calm woman in her forties, '
+                       'slow and clear, like a bedtime story"')
+    text = " ".join((args.text or "").split()) or None
+    if text and not DESIGN_TEXT_RANGE[0] <= len(text) <= DESIGN_TEXT_RANGE[1]:
+        raise CliError(f"--text must be {DESIGN_TEXT_RANGE[0]} to {DESIGN_TEXT_RANGE[1]} characters "
+                       f"(it has {len(text)})", "leave --text out to let ElevenLabs write the sample")
+    tts = _elevenlabs(config.load_settings(args.config), "design")
+    try:
+        res = tts.design(desc, text)
+    except ProviderError as e:
+        raise _provider_error(f"could not design the voice: {e}", "elevenlabs")
+    outdir = Path(args.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    previews = []
+    for p in res["previews"]:
+        f = outdir / f"design-{_safe(p['id'])}.mp3"
+        f.write_bytes(p["audio"])
+        secs = round(float(p["seconds"]), 2) if p.get("seconds") is not None else None
+        previews.append({"id": p["id"], "file": rel(f), "seconds": secs})
+        out.say(f"{p['id']}\t{rel(f)}")
+    out.set(text=res["text"], previews=previews)
+    return 0
+
+
+def cmd_voices_save(args, out: Out) -> int:
+    from studio import config, voices
+    from studio.contracts import ProviderError
+    name = " ".join((args.name or "").split())
+    desc = " ".join((args.describe or "").split())
+    if not name:
+        raise CliError("--name is empty", 'e.g. --name "Bedtime narrator"')
+    if not DESCRIBE_RANGE[0] <= len(desc) <= DESCRIBE_RANGE[1]:
+        raise CliError(f"--describe must be {DESCRIBE_RANGE[0]} to {DESCRIBE_RANGE[1]} characters "
+                       f"(it has {len(desc)})", "use the description the voice was designed from")
+    tts = _elevenlabs(config.load_settings(args.config), "save")
+    try:
+        vid = tts.save_design(args.generated_id.strip(), name, desc)
+    except ProviderError as e:
+        raise _provider_error(f"could not save the voice: {e}", "elevenlabs")
+    voices.clear_cache()
+    out.set(voice_id=vid, name=name)
+    out.say(f"{vid}\t{name}  (use: ./studio.sh channel create <slug> ... --voice {vid} --update)")
+    return 0
+
+
 # ---------- host-only verbs ----------
 
 def cmd_host_only(args, out: Out) -> int:
@@ -474,11 +590,35 @@ def add_parsers(sub, leaf) -> None:
     a.add_argument("provider", choices=tuple(UNSET_KEYS), help="the provider whose key to remove")
 
     vo = sub.add_parser("voices", help="Voices of the configured TTS provider")
-    vsub = vo.add_subparsers(dest="voices_cmd", required=True, metavar="{list}")
+    vsub = vo.add_subparsers(dest="voices_cmd", required=True, metavar="{list,sample,design,save}")
     leaf(vsub, "list", cmd_voices, "List the voices of the configured TTS provider (for voice.name)",
          "One line per voice: <id>TAB<name>TAB<description>. Kokoro and OpenAI lists are built in; "
          "ElevenLabs lists the account's voices (needs ELEVENLABS_API_KEY). --json: "
          '{"provider": ..., "voices": [{"id", "name", "description"}]}.')
+    p = leaf(vsub, "sample", cmd_voices_sample, "Voice a short sample per voice (MP3s to listen to)",
+             f"Writes <provider>-<voice>.mp3 into --out (default {VOICES_DIR}) with the configured TTS "
+             "provider; a sample already there is kept unless --force. Each voice must be in `voices list`. "
+             '--json: {"provider": ..., "samples": [{"voice", "file"}]}.')
+    p.add_argument("voice", nargs="+", help="voice ids from ./studio.sh voices list")
+    p.add_argument("--text", help="what the sample says (default: a short hello; write numbers in words)")
+    p.add_argument("--out", default=VOICES_DIR, help=f"folder for the MP3s (default {VOICES_DIR})")
+    p.add_argument("--force", action="store_true", help="voice the sample again even if the file exists")
+    p = leaf(vsub, "design", cmd_voices_design, "ElevenLabs only: design new voices from a description",
+             f"Text to voice design: ElevenLabs makes a few voices that fit --describe "
+             f"({DESCRIBE_RANGE[0]} to {DESCRIBE_RANGE[1]} characters) and each reads --text (100 to 1000 "
+             "characters; default: ElevenLabs writes one). Writes design-<id>.mp3 per preview into --out. "
+             "Keep one with `voices save`. Costs ElevenLabs credits. "
+             '--json: {"text": ..., "previews": [{"id", "file", "seconds"}]}.')
+    p.add_argument("--describe", required=True, help="the voice in words: age, gender, accent, tone, pace")
+    p.add_argument("--text", help="what the previews say (100 to 1000 characters)")
+    p.add_argument("--out", default=VOICES_DIR, help=f"folder for the MP3s (default {VOICES_DIR})")
+    p = leaf(vsub, "save", cmd_voices_save, "ElevenLabs only: keep a designed voice on the account",
+             "Saves a preview from `voices design` as an account voice and prints its voice id, which "
+             "works as `channel create --voice <voice_id>`. "
+             '--json: {"voice_id": ..., "name": ...}.')
+    p.add_argument("generated_id", metavar="GENERATED_ID", help="a preview id from `voices design`")
+    p.add_argument("--name", required=True, help="the voice's name on the account")
+    p.add_argument("--describe", required=True, help="the description the voice was designed from")
 
     leaf(sub, "up", cmd_host_only, "Host only: build and start the stack, wait for doctor",
          "docker compose up -d --build, then waits until `doctor` passes (up to 5 minutes).")

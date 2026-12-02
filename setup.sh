@@ -4,7 +4,8 @@
 # the optional service keys. With Claude Code installed it signs you in through the browser and
 # picks up the token by itself (claude setup-token); otherwise you paste it.
 #
-#   ./setup.sh                 interactive
+#   ./setup.sh                 interactive: a chat in the browser (http://localhost:4019, SETUP_PORT)
+#   ./setup.sh --terminal      interactive, in this terminal (menus)
 #   ./setup.sh --llm fake --yes            no questions, no key (try it out)
 #   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai|elevenlabs)
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
@@ -13,10 +14,11 @@
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
+#          --terminal (ask in this terminal)   --gui (ask in the browser; needs python3 >= 3.9)
+#          Any option except --gui uses the terminal. Without options the browser is used when
+#          this is a terminal and python3 >= 3.9 is installed.
 set -euo pipefail
 cd "$(dirname "$0")"
-# shellcheck source=scripts/tui.sh
-. scripts/tui.sh
 
 # the dashboard's address on this machine (DASHBOARD_PORT in .env, default 4020)
 dashboard_url() {
@@ -26,21 +28,43 @@ dashboard_url() {
 }
 
 CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
+UI_MODE=""; SCRIPTED=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --llm) LLM="${2:?--llm needs a value}"; shift 2 ;;
-    --tts) TTS="${2:?--tts needs a value}"; shift 2 ;;
-    --language) CH_LANG="${2:?--language needs a value}"; shift 2 ;;
-    --publish) PUBLISH="${2:?--publish needs a value}"; shift 2 ;;
-    --services) SERVICES_ONLY=1; shift ;;
-    --database-url) DB_URL="${2:?--database-url needs a value}"; shift 2 ;;
-    --yes|-y) YES=1; shift ;;
-    --no-start) START=0; shift ;;
-    --force) FORCE=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --llm) SCRIPTED=1; LLM="${2:?--llm needs a value}"; shift 2 ;;
+    --tts) SCRIPTED=1; TTS="${2:?--tts needs a value}"; shift 2 ;;
+    --language) SCRIPTED=1; CH_LANG="${2:?--language needs a value}"; shift 2 ;;
+    --publish) SCRIPTED=1; PUBLISH="${2:?--publish needs a value}"; shift 2 ;;
+    --services) SCRIPTED=1; SERVICES_ONLY=1; shift ;;
+    --database-url) SCRIPTED=1; DB_URL="${2:?--database-url needs a value}"; shift 2 ;;
+    --yes|-y) SCRIPTED=1; YES=1; shift ;;
+    --no-start) SCRIPTED=1; START=0; shift ;;
+    --force) SCRIPTED=1; FORCE=1; shift ;;
+    --terminal) UI_MODE=terminal; shift ;;
+    --gui) UI_MODE=gui; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
 done
+
+# The browser chat (studio/onboard) is the default for a plain interactive run. It runs the same
+# ./studio.sh commands; --terminal, or any option that scripts the run, keeps the menus below.
+if [ "$UI_MODE" != terminal ] && { [ "$UI_MODE" = gui ] || [ "$SCRIPTED" = 0 ]; }; then
+  why=""
+  if [ "$UI_MODE" != gui ] && [ "$SCRIPTED" = 1 ]; then why="options given"
+  elif [ "$UI_MODE" != gui ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then why="not a terminal"
+  elif ! command -v python3 >/dev/null 2>&1; then why="python3 not found"
+  elif ! python3 -c 'import sys; sys.exit(sys.version_info < (3,9))' 2>/dev/null; then why="python3 is older than 3.9"
+  fi
+  if [ -z "$why" ]; then
+    if [ -n "${SETUP_PORT:-}" ]; then exec python3 -m studio.onboard --port "$SETUP_PORT"; fi
+    exec python3 -m studio.onboard
+  fi
+  if [ "$UI_MODE" = gui ]; then echo "setup: can't open the browser chat ($why); using the terminal"; fi
+fi
+
+# shellcheck source=scripts/tui.sh
+. scripts/tui.sh
 
 FIX_LANG="$CH_LANG"; FIX_LLM="$LLM"; FIX_TTS="$TTS"; FIX_DB="$DB_URL"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/reel-setup.XXXXXX")"; chmod 700 "$WORK"

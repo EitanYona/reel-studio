@@ -18,9 +18,9 @@ Nothing on the page changes anything.
 | Part | What it shows |
 |---|---|
 | **Top bar** | Autopilot on or off (how many lines are running), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
-| **Factory floor** | A grid: one row per channel (its production line), one column per station: Up next, then every pipeline stage (script, review, voice, render, publish), then Ready, Scheduled and Posted (last 24 h). Each station header has its count and says "working now", with a moving stripe, when a job runs there. Each video is a card at its station; a running one has a moving stripe, a stopped one or one with a failed post is red. The row header shows the line running or stopped and made today against the pace. Up next shows the topics left and the next one, or for a series the next episode of the season. Click a row to see only that line. Above the grid: on the line, ready, scheduled and needs-you counts, and the problems that belong to no video (a stalled queue, a channel out of topics). |
+| **Factory floor** | A grid: one row per channel (its production line), five columns: Up next, Making, Ready, Scheduled and Posted (last 24 h). Making holds every video still in the pipeline, and its card says which step it is at (script, review, voice, render or publish) and whether it is working or queued. Each column header has its count; Making says "working now", with a moving stripe, when a job runs. A running card has a moving stripe; a stopped one or one with a failed post is red. Every card whose script is written has a "Read the script" button that opens the video with the script open. A stopped line with nothing on it is one banner with the command that turns it on. The row header shows the line running or stopped and made today against the pace. Up next shows the ideas left and the next one, or for a series the next episode of the season; click it for the whole list. Click a row to see only that line. Above the grid: on the line, ready, scheduled and needs-you counts, and the problems that belong to no video (a stalled queue, a channel out of topics). |
 | **Factory log** (right) | Job events of the last 24 hours: a stage started, done and how long it took, or failed and why. |
-| **Video panel** | Click a card or a log line: the player (or cover), every station with its time and cost, slot, platforms and caption, download buttons. Esc closes it. |
+| **Video panel** | Click a card or a log line: the player (or cover) and a timeline: when it started, how long each step waited for a free worker and how long it worked, its cost, and what it made: the script to read, the review notes, the voice to listen to (`/media/<id>/voice.mp3`), the render skill and the publish result. Then slot, platforms and caption, download buttons. Esc closes it. |
 
 Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 
@@ -29,7 +29,15 @@ Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 - The `dashboard` service in `compose.yaml`: the same `reel-studio:local` image, command `studio dashboard`.
   No new image and no new database.
 - It uses the same `DATABASE_URL`, storage, `studio.yaml` and `channels/` as the other services, and opens
-  the database **read-only**. It stores nothing of its own.
+  the database **read-only** for everything it shows. Its writes are all in the Up next list: **Cancel** on an idea
+  (it is never made and the refill won't suggest it again) and **Bring back** under Cancelled, the same as
+  `./studio.sh topics cancel` / `topics restore` (table `cancelled_topics`); and **Write the script**, which
+  writes that idea's script now (one Claude call, after an inline "Write it?") so someone can read and check
+  it before the video is made. It is a preview story (`meta.script_only`) that runs only the pipeline's
+  leading writing steps (script, review) on the stack's workers, is never posted and counts for no limit.
+  When it is done the idea shows **Read the script**; when the idea later goes on the line, its video starts
+  from that same script and review (`pipeline.adopt_script`), so what was checked is what gets made. Those POSTs are refused unless they
+  come from the page itself (same Origin, an `X-Studio` header, a localhost or IP Host).
 - Covers and videos come from storage (the `studio-data` volume, or the bucket when `STORAGE_PROVIDER=s3`).
 - Same healthcheck (`studio health`) and limits (0.5 CPU, 512 MB) as the other light services.
 - The page refreshes itself every 5 seconds while the tab is visible; no reload needed.
