@@ -789,6 +789,37 @@ season_bible() {
   done
 }
 
+# show_sample FILE: sample-script.md on screen, its breakdown table as aligned columns
+show_sample() {
+  local w; w=$(( $(tui_cols) - 42 )); [ "$w" -ge 24 ] || w=24
+  awk -v W="$w" -v B="$C_B" -v D="$C_DIM" -v Z="$C_0" -v A="$C_ACC" '
+    function trim(x) { gsub(/^ +| +$/, "", x); return x }
+    function row(n, beat, tm, text, col,   k, i, words, line, out, first) {
+      k = split(text, words, " "); line = ""; first = 1
+      for (i = 1; i <= k; i++) {
+        if (line != "" && length(line) + 1 + length(words[i]) > W) {
+          if (first) printf "    %s%-3s %-20s %-9s%s %s\n", col, n, beat, tm, Z, line
+          else printf "    %-34s %s\n", "", line
+          first = 0; line = words[i]
+        } else line = (line == "" ? words[i] : line " " words[i])
+      }
+      if (first) printf "    %s%-3s %-20s %-9s%s %s\n", col, n, beat, tm, Z, line
+      else if (line != "") printf "    %-34s %s\n", "", line
+    }
+    /^# / { sub(/^# /, ""); print "    " B $0 Z; next }
+    /^\| *# *\|/ { printf "    %s%-3s %-20s %-9s %s%s\n", D, "#", "BEAT", "TIME", "SAYS / on screen", Z; next }
+    /^\|[-| ]+\|$/ { next }
+    /^\|/ {
+      split($0, c, "|")
+      beat = substr(trim(c[3]), 1, 20)
+      row(trim(c[2]), beat, trim(c[4]), trim(c[5]), A)
+      if (trim(c[6]) != "") printf "    %-34s %son screen: %s%s\n", "", D, trim(c[6]), Z
+      next
+    }
+    { print "    " $0 }
+  ' "$1"
+}
+
 # channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
 channel_go() {
   [ -n "$CH_SLUG" ] || return 0
@@ -879,7 +910,7 @@ channel_go() {
     if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "$sample_topic" \
        && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
       printf '\n'
-      sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"
+      show_sample "channels/$CH_SLUG/sample-script.md"
       printf '\n'
       ui_note "Every video is written this way: a hook, a picture, the turn, a payoff that loops back."
       ui_note "Not your style? Change channels/$CH_SLUG/prompts/ (and the research in channels/$CH_SLUG/research.md)."

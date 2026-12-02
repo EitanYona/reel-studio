@@ -80,6 +80,11 @@ class FakeLLM:
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
                 "caption": f"All about {t}.", "hashtags": ["#shorts", "#learn"],
             }
+            line_props = (props["lines"].get("items") or {}).get("properties") or {}
+            if "beat" in line_props:                   # the sample's breakdown
+                beats = ["Hook", "The picture", "How it worked", "Rehook", "The turn", "Payoff"]
+                for i, ln in enumerate(data["lines"]):
+                    ln["beat"] = "Payoff" if i == len(data["lines"]) - 1 else beats[min(i, len(beats) - 2)]
             if "speaker" in _line_props(schema):       # told in dialogue (or both)
                 who = _speakers(prompt)
                 for i, line in enumerate(data["lines"]):
