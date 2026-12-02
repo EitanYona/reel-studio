@@ -22,6 +22,7 @@ GUI. The full reference is [docs/cli.md](docs/cli.md) (generated from the code; 
 | Task | Command |
 |---|---|
 | What does this machine have? | `./studio.sh detect --json` |
+| First setup, in the browser | `./setup.sh` (chat with Rocco; `--terminal` for the old flow, `python3 -m studio.onboard --fake` to try it without installing) |
 | First install (writes `.env`, starts the stack) | `./studio.sh init --llm claude-code --json` |
 | Connect Claude (user runs it in a terminal) | `./studio.sh auth claude` or `./studio.sh auth key` |
 | Start / stop the stack | `./studio.sh up --json` / `./studio.sh down --json` |

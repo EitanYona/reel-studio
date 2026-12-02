@@ -1,0 +1,272 @@
+"""`./setup.sh` (or `python3 -m studio.onboard`): the setup chat in the browser.
+
+  GET  /                    the chat (static/index.html, chat.css, chat.js, Rocco's pictures)
+  GET  /api/hello           {"token": ...} the per-run token every POST must carry (X-Setup-Token)
+  POST /api/do              {"action": NAME, "params": {...}} -> {"job": ID}; NAME is one of ACTIONS
+  GET  /api/job/<id>        {"done", "ok", "result", "log"}: the command's --json object and the
+                            last lines it printed on stderr
+  POST /api/finish          stop this server (the stack's dashboard takes over at localhost:4020)
+
+Only the actions in onboard/actions.py run, each as a fixed `./studio.sh` command line built from
+checked parameters; nothing from the page reaches a shell. Secrets (an API key, a Postiz key) go
+to `./studio.sh auth ... --from-env` in the environment and are never logged or sent back.
+It listens on 127.0.0.1 only and refuses requests whose Host is not localhost (DNS rebinding).
+
+`--fake` (or SETUP_FAKE=1) runs nothing: every action is still checked by actions.build, then
+studio/onboard/fake.py answers with canned results, so the chat can be clicked through without
+Docker, Claude or credits."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from studio.onboard import actions, fake
+
+ROOT = Path(__file__).resolve().parents[2]
+STATIC = Path(__file__).parent / "static"
+STATIC_FILES = {
+    "index.html": "text/html; charset=utf-8", "chat.css": "text/css; charset=utf-8",
+    "chat.js": "text/javascript; charset=utf-8",
+    **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read", "clap", "listen")},
+}
+CSP = ("default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline' "
+       "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+JOB = re.compile(r"^/api/job/([0-9a-f]{12})$")
+LOG_LINES = 40
+JOB_KEEP = 3600.0
+
+
+class Job:
+    def __init__(self, spec: "actions.Spec", env: Dict[str, str]):
+        self.argv = spec.argv
+        self._func = spec.func
+        parse = spec.parse
+        self.done = False
+        self.ok = False
+        self.result: Any = None
+        self.log: List[str] = []
+        self.started = time.time()
+        self._parse = parse
+        self._lock = threading.Lock()
+        threading.Thread(target=self._run, args=(env,), daemon=True).start()
+
+    def _note(self, line: str) -> None:
+        with self._lock:
+            self.log.append(line[:300])
+            del self.log[:-LOG_LINES]
+
+    def _run(self, env: Dict[str, str]) -> None:
+        if self._func:
+            try:
+                data = self._func(self._note)
+            except Exception as exc:  # noqa: BLE001 - shown in the chat
+                data = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            self._finish(data.get("ok", True) is not False, data)
+            return
+        try:
+            proc = subprocess.Popen(self.argv, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as exc:
+            self._finish(False, {"ok": False, "error": str(exc)})
+            return
+        err = threading.Thread(target=self._read_err, args=(proc,), daemon=True)
+        err.start()
+        out = proc.stdout.read() if proc.stdout else ""
+        rc = proc.wait()
+        err.join(timeout=2)
+        data = last_json(out)
+        if data is None:
+            data = {"ok": rc == 0, "output": out.strip()[-4000:]}
+            if rc:
+                data["error"] = (self.log[-1] if self.log else f"exit status {rc}")
+        if self._parse:
+            try:
+                data = self._parse(data)
+            except Exception as exc:  # noqa: BLE001 - shown in the chat
+                data = {"ok": False, "error": f"could not read the result: {exc}"}
+        self._finish(rc == 0 and data.get("ok", True) is not False, data)
+
+    def _read_err(self, proc: subprocess.Popen) -> None:
+        for line in proc.stderr or []:
+            line = ANSI.sub("", line.rstrip("\n"))
+            if line.strip():
+                with self._lock:
+                    self.log.append(line[:300])
+                    del self.log[:-LOG_LINES]
+
+    def _finish(self, ok: bool, result: Any) -> None:
+        with self._lock:
+            self.ok, self.result, self.done = ok, result, True
+
+    def view(self) -> Dict[str, Any]:
+        with self._lock:
+            return {"done": self.done, "ok": self.ok, "result": self.result, "log": self.log[-12:],
+                    "seconds": round(time.time() - self.started)}
+
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
+
+
+def last_json(text: str) -> Optional[Dict[str, Any]]:
+    """The --json object a command printed: the whole stdout, else its last {...} line."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    for chunk in [text] + [ln for ln in reversed(text.splitlines()) if ln.strip().startswith("{")]:
+        try:
+            obj = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+class App:
+    def __init__(self, port: int, fake_mode: bool = False):
+        self.port = port
+        self.fake = fake_mode
+        self.token = secrets.token_hex(16)
+        self.jobs: Dict[str, Job] = {}
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+
+    def start(self, name: str, params: Dict[str, Any]) -> str:
+        if self.fake and name == "postiz_start":
+            spec = actions.Spec()                         # real check needs postiz.env, which fake never writes
+        else:
+            spec = actions.build(name, params, ROOT)      # ValueError for anything not allowed
+        if self.fake:
+            spec = actions.Spec(func=fake.job(name, params if isinstance(params, dict) else {}, spec))
+        env = dict(os.environ)
+        env.update(spec.env)
+        env["STUDIO_NO_TTY"] = "1"
+        job = Job(spec, env)
+        jid = secrets.token_hex(6)
+        with self.lock:
+            now = time.time()
+            for k in [k for k, j in self.jobs.items() if j.done and now - j.started > JOB_KEEP]:
+                del self.jobs[k]
+            self.jobs[jid] = job
+        return jid
+
+
+def make_handler(app: App):
+    allowed_hosts = {f"localhost:{app.port}", f"127.0.0.1:{app.port}", f"[::1]:{app.port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "reel-studio-setup"
+        sys_version = ""
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            pass
+
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", CSP)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, data: Any, code: int = 200) -> None:
+            self._send(code, json.dumps(data, default=str).encode(), "application/json; charset=utf-8")
+
+        def _host_ok(self) -> bool:
+            if (self.headers.get("Host") or "") not in allowed_hosts:
+                self._json({"error": "open this page at http://localhost:%d" % app.port}, 403)
+                return False
+            return True
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                return self._static("index.html")
+            if path.startswith("/static/"):
+                return self._static(path[len("/static/"):])
+            if path == "/api/hello":
+                return self._json({"token": app.token, "fake": app.fake,
+                                   "dashboard": "http://localhost:%s" % actions.dashboard_port(ROOT)})
+            if m := JOB.match(path):
+                job = app.jobs.get(m.group(1))
+                return self._json(job.view()) if job else self._json({"error": "no such job"}, 404)
+            return self._json({"error": "not found"}, 404)
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return
+            if not secrets.compare_digest(self.headers.get("X-Setup-Token") or "", app.token):
+                return self._json({"error": "bad token: reload the page"}, 403)
+            try:
+                size = min(int(self.headers.get("Content-Length") or 0), 64 * 1024)
+                body = json.loads(self.rfile.read(size) or b"{}")
+            except ValueError:
+                return self._json({"error": "bad JSON"}, 400)
+            path = self.path.split("?", 1)[0]
+            if path == "/api/do":
+                try:
+                    jid = app.start(str(body.get("action") or ""), body.get("params") or {})
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"job": jid})
+            if path == "/api/finish":
+                self._json({"ok": True})
+                app.stop.set()
+                return None
+            return self._json({"error": "not found"}, 404)
+
+        def _static(self, name: str) -> None:
+            if name not in STATIC_FILES:
+                return self._json({"error": "not found"}, 404)
+            self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
+
+    return Handler
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="setup", description="Set up reel-studio in the browser")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SETUP_PORT") or 4019))
+    ap.add_argument("--no-open", action="store_true", help="don't open the browser")
+    ap.add_argument("--fake", action="store_true", default=os.environ.get("SETUP_FAKE") == "1",
+                    help="click through the chat with canned answers; nothing is installed or run")
+    args = ap.parse_args(argv)
+    app = App(args.port, fake_mode=args.fake)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app))
+    except OSError as exc:
+        print(f"error: port {args.port} is busy ({exc}); try SETUP_PORT=4029 ./setup.sh", file=sys.stderr)
+        return 1
+    server.daemon_threads = True
+    url = f"http://localhost:{args.port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    if app.fake:
+        print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
+    print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)
+    if not args.no_open:
+        webbrowser.open(url)
+    try:
+        while not app.stop.wait(0.5):
+            pass
+        time.sleep(0.5)          # let the last response go out
+    except KeyboardInterrupt:
+        pass
+    server.shutdown()
+    print("Setup finished.", file=sys.stderr)
+    return 0

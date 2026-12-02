@@ -218,7 +218,7 @@ function factoryLog(d) {
           a.status === "running" ? "started" : a.status === "failed" ? `failed${a.attempt > 1 ? ` (try ${a.attempt})` : ""}` : `done${a.seconds ? ` in ${secs(a.seconds)}` : ""}`),
         h("span", { class: "dim" }, `${a.title} · ${a.channel_name}`),
         a.error ? h("span", { class: "err" }, a.error) : null))))
-      : h("p", { class: "dim pad" }, "Nothing happened in the last 24 hours."));
+      : h("p", { class: "dim pad calm" }, h("img", { src: "/static/rocco-head.png", alt: "" }), "All quiet: nothing happened in the last 24 hours."));
 }
 
 // ---------- one video: side drawer ----------
