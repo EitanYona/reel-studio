@@ -38,6 +38,7 @@ never appear in any output.
 | [`detect`](#detect) | Host only: what this machine has (Docker, Compose, RAM, claude, .env) | host |
 | [`channel create`](#channel-create) | Create (or --update) a channel from a niche and audience | plain |
 | [`channel show`](#channel-show) | A channel's config summary (+ produced counts when the DB is reachable) | plain |
+| [`channel telling`](#channel-telling) | Show or change how a channel's videos are told | plain |
 | [`channel list`](#channel-list) | Channels and whether they are on | stack |
 | [`channel on`](#channel-on) | Switch a channel on (it starts making videos) | stack |
 | [`channel off`](#channel-off) | Switch a channel off | stack |
@@ -263,7 +264,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order. --telling says how a series is told: narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel, made season by season: each season has a bible (./studio.sh season draft) of --episodes episodes that a person approves before any episode of it is made; episodes are posted in order. --telling says how the videos are told, for every format: narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both. A series uses its bible's cast; a Reel or long video invents two or three characters of its own. Change it later with `channel telling`.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -278,7 +279,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--name` |  |  |  | display name (default: from the slug) |
 | `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
 | `--episodes` |  |  |  | series only: episodes per season, 2 to 60 (default 10) |
-| `--telling` |  |  | narrator, dialogue, both | series only: how it is told: narrator (default), dialogue (the characters talk to each other, no narrator) or both (a narrator plus the characters' voices); --update keeps the channel's value unless given |
+| `--telling` |  |  | narrator, dialogue, both | how the videos are told: narrator (default), dialogue (the characters talk to each other, no narrator) or both (a narrator plus the characters' voices); --update keeps the channel's value unless given |
 | `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
 | `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |
@@ -304,6 +305,21 @@ Formats, limits, slots, platforms, look and topic count. With the database: also
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `slug` | yes |  |  | channel |
+
+### channel telling
+
+Show or change how a channel's videos are told.
+
+Sets only the narration style in channels/<slug>/channel.yaml (the rest of the file stays as it is): narrator (one voice), dialogue (characters talk, each in their own voice, no narrator) or both. A series keeps it as series.telling; other channels as the top-level telling. Without a style it prints the current one. New scripts follow it; finished videos stay.
+
+```sh
+./studio.sh channel telling <slug> [style]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `style` |  |  | narrator, dialogue, both | narrator, dialogue or both |
 
 ### channel list
 

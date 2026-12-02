@@ -433,14 +433,13 @@ channel_questions() {
     ui_step "Your first channel"
   fi
   ui_note "Tell reel-studio what to make. You can change all of it later. Esc goes back one question."
-  run_steps cq_niche cq_idea cq_audience cq_kind cq_eps cq_series_pace cq_tell cq_fmt cq_reels_pace \
-    cq_weekly cq_style cq_lang pick_voice
+  run_steps cq_niche cq_idea cq_audience cq_kind cq_eps cq_series_pace cq_fmt cq_reels_pace \
+    cq_weekly cq_tell cq_style cq_lang pick_voice
 
   if [ "$kind" = 2 ]; then
     CH_SERIES=1; CH_EPS="$eps"
-    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace" --telling "$tell"); told="a narrator and the characters"
-    [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
-    CH_SUMMARY="series, seasons of $eps episodes, $pace a day, told by $told"
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace")
+    CH_SUMMARY="series, seasons of $eps episodes, $pace a day"
   else
     case "$fmt" in
       1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
@@ -448,6 +447,9 @@ channel_questions() {
       3) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
     esac
   fi
+  CH_ARGS+=(--telling "$tell"); told="a narrator and the characters"
+  [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
+  CH_SUMMARY="$CH_SUMMARY, told by $told"
   if [ "$CH_LANG" != en ] && ./studio.sh auth status --json 2>/dev/null | tr -d '\r' | grep -q '"tts": "kokoro"'; then
     ui_warn "your voice is Kokoro, which speaks English only"
     ui_note "for $(lang_name) videos: ./setup.sh, choose \"Change Claude, voice or database\", then ElevenLabs"
@@ -496,8 +498,9 @@ cq_series_pace() {
   ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day" || return 3
 }
 cq_tell() {
-  [ "$kind" = 2 ] || return 4
-  ui_select tell "How is the story told?" 1 \
+  local q="How is the story told?"
+  [ "$kind" = 2 ] || q="How is each video told?"
+  ui_select tell "$q" 1 \
     "A narrator|one voice tells the story" \
     "The characters talk|each character has their own voice, no narrator" \
     "Both|a narrator sets the scene, the characters speak the key moments" || return 3

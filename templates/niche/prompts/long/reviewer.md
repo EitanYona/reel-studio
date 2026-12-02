@@ -2,7 +2,7 @@ You are the editor of a YouTube channel of landscape explainer videos about {nic
 
 What the creator wants this channel to be: {idea}
 
-Topic: {topic}
+Topic: {topic}{telling}{cast_voices}
 
 Script (JSON):
 {script_json}

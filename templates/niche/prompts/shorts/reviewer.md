@@ -2,7 +2,7 @@ You are the editor of a channel of short vertical videos about {niche}, made for
 
 What the creator wants this channel to be: {idea}
 
-Topic: {topic}
+Topic: {topic}{telling}{cast_voices}
 
 Script (JSON):
 {script_json}

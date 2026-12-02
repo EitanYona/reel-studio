@@ -73,6 +73,51 @@ def telling_text(channel: dict[str, Any]) -> str:
     return TELLING_TEXT[voicing.telling(channel)]
 
 
+# Reels and long videos have no season bible: the writer invents the cast of each video.
+_CAST_RULE = (" Invent a small cast for this one video: two or three characters at most, each with a short"
+              " first name, written exactly the same in every line. They are invented people, never real"
+              " living people, and what they say follows the same truth rules as the rest of the script.")
+VIDEO_TELLING_TEXT = {
+    "dialogue": (
+        "How this video is told: there is NO narrator. The characters speak to each other, and every"
+        " line is said by one of them: put the name in `speaker`." + _CAST_RULE + " Keep lines short,"
+        " with quick back-and-forth. Everything the viewer needs (what happens, where we are, what is"
+        " at stake, the facts) must come through what they say. `say` holds only the spoken words: no"
+        " stage directions, no names in front, no quotes around it. One speaker per line; when"
+        " someone else talks, start a new line."),
+    "both": (
+        "How this video is told: a narrator and a few characters. The narrator (speaker \"Narrator\")"
+        " opens, sets the scene and carries the facts, in short lines. The characters speak the key"
+        " moments themselves, to each other: put the speaking character's name in `speaker`."
+        + _CAST_RULE + " At least half of the lines are the characters'. `say` holds only the spoken"
+        " words: no stage directions, no names in front, no quotes around it. One speaker per line."),
+}
+
+
+def is_series(channel: dict[str, Any]) -> bool:
+    """A series channel (its prompts have the series {telling}/{cast_voices} blocks)."""
+    return bool(channel.get("series"))
+
+
+def video_telling_text(channel: dict[str, Any]) -> str:
+    """{telling} for a Reel or long video: "" for a narrator channel (its prompts stay exactly as
+    before), else the block with a blank line in front (the templates put it at the end of a line)."""
+    t = voicing.telling(channel)
+    return "\n\n" + VIDEO_TELLING_TEXT[t] if t in VIDEO_TELLING_TEXT else ""
+
+
+def video_cast_voices_text(channel: dict[str, Any]) -> str:
+    """{cast_voices} for a Reel or long video: "" for a narrator channel, else the provider's voices
+    the invented characters will be given (and the narrator's, for both)."""
+    if not voicing.has_speakers(channel):
+        return ""
+    choices = voicing._default_choices() or dict(voicing.VOICES)
+    narrator = (channel.get("voice") or {}).get("name", "")
+    choices = {k: v for k, v in choices.items() if k != narrator} or choices
+    return ("\n\nVoices the characters are given (each character gets a different one, picked by name;"
+            " write characters these voices can play):\n" + voicing.voice_list(choices=choices))
+
+
 def _speakers_allowed(channel: dict[str, Any], cast: list[dict[str, Any]]) -> list[str]:
     names = [str(c.get("name") or "").strip() for c in cast]
     names = [n for n in names if n]
@@ -135,7 +180,16 @@ def kind_of(entry: dict[str, Any]) -> str:
 
 def _llm_call(ctx: StageContext, values: dict[str, Any], schema: dict[str, Any]):
     entry = ctx.stage
-    prompt = fill((Path(ctx.channel["dir"]) / entry["prompt"]).read_text(), values)
+    raw = (Path(ctx.channel["dir"]) / entry["prompt"]).read_text()
+    prompt = fill(raw, values)
+    scripted = "lines" in (schema.get("properties") or {}) or schema is REVIEW_SCHEMA
+    if scripted and "{telling}" not in raw and voicing.has_speakers(ctx.channel) and values.get("telling"):
+        # a prompt copied before the channel chose dialogue/both: say how it is told at the end
+        tail = values["telling"] if values["telling"].startswith("\n") else "\n\n" + values["telling"]
+        cv = str(values.get("cast_voices") or "")
+        if cv and not cv.startswith("\n"):
+            cv = "\n\nSpeakers you may use: " + cv
+        prompt = prompt.rstrip("\n") + tail + cv + "\n"
     llm_cfg = ctx.settings.get("llm", {})
     model_key = entry.get("model", "write")
     system = SYSTEM.replace("{name}", ctx.channel["name"]).replace(
@@ -185,8 +239,12 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
                                     int(ctx.story.get("episode") or 1), ctx.story["topic"]))
     season = season_bible(ctx)
     values["bible"] = bibles.prompt_text(season, int(ctx.story.get("episode") or 1))
-    values["telling"] = telling_text(ctx.channel)
-    values["cast_voices"] = cast_voices_text(ctx.channel, (season or {}).get("cast"))
+    if is_series(ctx.channel):
+        values["telling"] = telling_text(ctx.channel)
+        values["cast_voices"] = cast_voices_text(ctx.channel, (season or {}).get("cast"))
+    else:
+        values["telling"] = video_telling_text(ctx.channel)
+        values["cast_voices"] = video_cast_voices_text(ctx.channel)
     return values
 
 

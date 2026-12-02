@@ -2,7 +2,7 @@ You write scripts for a YouTube channel of landscape explainer videos about {nic
 
 What the creator wants this channel to be (follow its tone and its promise to the viewer): {idea}
 
-Topic: {topic}
+Topic: {topic}{telling}{cast_voices}
 
 Reviewer notes on the previous draft (fix every one; empty means this is the first draft):
 {notes}

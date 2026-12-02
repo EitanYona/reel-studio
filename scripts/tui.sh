@@ -293,23 +293,37 @@ ui_bg() {
   UI_BG_PID=$!; UI_BG_T0=$(date +%s)
 }
 
-# _ui_spin "Message" PID T0: spinner until PID exits; returns its exit status.
+# _ui_spin "Message" PID T0 [LOG]: spinner until PID exits, with the last line of LOG under it
+# (what is happening right now); returns its exit status.
 _ui_spin() {
-  local msg="$1" pid="$2" t0="$3" rc el i=0
+  local msg="$1" pid="$2" t0="$3" log="${4:-}" rc el i=0 now="" w
   local -a frames=('✻' '✶' '✳' '✢' '·' '✢' '✳' '✶')
   if [ "$TUI" = 1 ]; then
-    tui_cursor off
+    tui_cursor off; w=$(( $(tui_cols) - 8 ))
     while kill -0 "$pid" 2>/dev/null; do
       el=$(( $(date +%s) - t0 ))
+      [ $((i % 4)) != 0 ] || [ -z "$log" ] || now="$(_ui_now "$log" "$w")"
       printf '\r\033[K  %s%s%s %s %s(%ds)%s' "$C_ACC" "${frames[$((i % 8))]}" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
+      if [ -n "$log" ]; then                         # second line: what it is doing right now
+        printf '\n\r\033[K    %s└ %s%s\033[1A' "$C_DIM" "${now:-starting}" "$C_0"
+      fi
       i=$((i + 1)); sleep 0.15
     done
+    if [ -n "$log" ]; then printf '\n\r\033[K\033[1A'; fi
     printf '\r\033[K'; tui_cursor on
   else
     printf '  … %s\n' "$msg"
   fi
   wait "$pid" && rc=0 || rc=$?
   return "$rc"
+}
+
+# _ui_now LOG WIDTH: the last thing LOG says, as one short plain line (no colours, no \r progress)
+_ui_now() {
+  [ -s "$1" ] || return 0
+  tail -c 3000 "$1" 2>/dev/null | tr '\r' '\n' | sed $'s/\033\\[[0-9;?]*[A-Za-z]//g' \
+    | tr '\t' ' ' | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//; s/^… //' \
+    | awk -v w="$2" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
 }
 
 # _ui_result "Message" LOG RC T0: the ✓ / ✗ line (with the end of LOG on failure)
@@ -330,7 +344,7 @@ _ui_result() {
 ui_wait() {
   local msg="$1" log="$2" rc=0
   [ -n "${UI_BG_PID:-}" ] || return 0
-  _ui_spin "$msg" "$UI_BG_PID" "$UI_BG_T0" && rc=0 || rc=$?
+  _ui_spin "$msg" "$UI_BG_PID" "$UI_BG_T0" "$log" && rc=0 || rc=$?
   UI_BG_PID=""
   _ui_result "$msg" "$log" "$rc" "$UI_BG_T0"
   return "$rc"
@@ -343,7 +357,7 @@ ui_run() {
   t0=$(date +%s)
   "$@" >"$log" 2>&1 </dev/null &
   UI_PID=$!
-  _ui_spin "$msg" "$UI_PID" "$t0" && rc=0 || rc=$?
+  _ui_spin "$msg" "$UI_PID" "$t0" "$log" && rc=0 || rc=$?
   UI_PID=""
   _ui_result "$msg" "$log" "$rc" "$t0"
   return "$rc"

@@ -1,6 +1,6 @@
 You are the editor of "Quick Facts", a channel of short vertical videos for a general audience. Review the script below before it is voiced. Be strict but fair: pass a script that is good enough to publish, and fail it only for real problems.
 
-Topic: {topic}
+Topic: {topic}{telling}{cast_voices}
 
 Script (JSON):
 {script_json}

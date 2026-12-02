@@ -154,7 +154,8 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `publish.platforms[].settings` | | Optional: per-platform post settings, over the defaults in [providers/postiz.md](providers/postiz.md). |
 | `review.max_rounds` | `2` (same when absent) | How many times a failed review sends the script back for a rewrite before the story is parked. |
 | `series.episodes` | none in demo; `10` from `channel create --format series` (`3` when absent) | Serial channels only, 2 to 60: with `series.bible: true` the episodes per season, else how many episodes the `outline` stage plans for each premise. See [Serial channels](#serial-channels). |
-| `series.telling` | `narrator` from `channel create --format series` (`narrator` when absent) | Serial channels only: how the series is told. `narrator` (one voice tells it), `dialogue` (the characters talk to each other, each in their own voice, no narrator) or `both` (a narrator sets the scene, the characters speak the key moments). Set with `channel create --telling`; `--update` keeps it unless given. See [How a series is told](#how-a-series-is-told). |
+| `telling` | none (`narrator`) | How the videos are told, for every channel: `narrator` (one voice tells it), `dialogue` (the characters talk to each other, each in their own voice, no narrator) or `both` (a narrator sets the scene, the characters speak the key moments). Also allowed in a `formats.<fmt>` block. Order: the format block, the top level, `series.telling`, else `narrator`. Set with `channel create --telling` (`--update` keeps it unless given) or change only this with `channel telling <slug> <style>`. See [How the videos are told](#how-the-videos-are-told). |
+| `series.telling` | `narrator` from `channel create --format series` (`narrator` when absent) | Serial channels: how the series is told (same values as `telling`, which wins when both are set). `channel create --format series --telling` and `channel telling` write it here. |
 | `series.bible` | `true` from `channel create --format series` (`false` when absent) | Serial channels only: make the channel season by season from approved season bibles. See [Seasons and bibles](#seasons-and-bibles). |
 | `pipeline` | see below | Ordered list of stages. |
 
@@ -370,7 +371,17 @@ A channel made with `channel create --format series` has `series.bible: true`: i
 
 Without `--premise` Claude picks the strongest premise from the research and the topic bank. A `--reference` file (`.md`, `.json` or `.txt`) must be inside the repo; copy an outside file into `channels/<slug>/seasons/` first. Seasons are approved in order, and an approved bible is never rewritten: draft the next season instead.
 
-### How a series is told
+### How the videos are told
+
+Every channel picks its narration style (`telling`; a series keeps it as `series.telling`). In a Reel or long video told in `dialogue` or `both` there is no bible: the writer invents two or three named characters for that one video, keeps their names the same in every line and puts one in each line's `speaker` (`Narrator` too, with `both`). Each character gets a voice of the TTS provider picked from their name, the same one every time and never the narrator's. The writer and reviewer prompts of every template (Reels, long videos, the `facts`, `longform` and `serial` templates) carry `{telling}{cast_voices}` at the end of one line: for a narrator channel both are empty, so its prompts are exactly as before; for `dialogue` or `both` they add how the video is told and the voices the characters are given. A prompt copied before this (no `{telling}`) gets the same block appended. Change a channel's style without re-answering anything:
+
+```sh
+./studio.sh channel telling space dialogue     # or narrator, both; without a style it prints the current one
+```
+
+It edits only that key of `channels/<slug>/channel.yaml` (a series: `series.telling`), runs on your machine (the stack mounts `channels/` read-only), and new scripts follow it.
+
+#### A series
 
 `series.telling` is part of a series' style. With `narrator` (the default) one narrator, the channel's `voice.name`, reads every line, as before. With `dialogue` or `both` every script line has a `speaker`: a cast member's name from the season bible, or `Narrator` (only with `both`). Each cast member in the bible has a `voice`, a Kokoro voice picked by the bible writer to fit their age, sex and character, different for everyone and never the narrator's; an unknown, missing or repeated voice is swapped for a free one when the bible is written. A narrated series writes `""` for every voice, and bibles written before voices still load. The series prompts get `{telling}` (how the series is told) and `{cast_voices}` (the speakers a line may use); `prompts/series/bible.md` also gets `{voices}` (the voices to pick from). The reviewer fails a line whose speaker is not allowed, a narrator line in a dialogue episode, and names or stage directions inside `say`.
 

@@ -65,8 +65,10 @@ def test_channel_create_telling_and_update_keeps_it(repo, capsys):  # noqa: F811
     ch = _make(capsys, "talk", "--telling", "both", "--update")
     assert ch["series"]["telling"] == "both"
     rc, data, _ = run(capsys, "channel", "create", "plain", "--niche", "n", "--audience", "a",
-                      "--telling", "dialogue", "--json")
-    assert rc == 1 and "--telling" in data["error"]
+                      "--telling", "dialogue", "--json")       # every format may choose (2026-12-02)
+    assert rc == 0, data
+    plain = config.load_channel(Path(data["path"]) / "channel.yaml")
+    assert plain["telling"] == "dialogue" and "series" not in plain
 
 
 def test_channel_show_says_telling(repo, capsys):  # noqa: F811

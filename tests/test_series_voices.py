@@ -84,6 +84,9 @@ def test_cast_voices_value():
 def test_base_values_have_telling_and_cast_voices(tmp_path):
     ctx, _ = _ctx_for(_channel(), LINES, tmp_path)
     v = stages._base_values(ctx)
+    assert v["cast_voices"] == "" and v["telling"] == ""        # not a series: Reels prompts stay as before
+    ctx.channel = _channel("narrator")
+    v = stages._base_values(ctx)
     assert v["cast_voices"] == "none" and v["telling"] == stages.TELLING_TEXT["narrator"]
     ctx.channel = _channel("both")
     v = stages._base_values(ctx)

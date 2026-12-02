@@ -6,8 +6,11 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from studio import config, voices
 from studio.voices import TELLINGS
@@ -20,6 +23,11 @@ DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "
 EPISODES = (2, 60)                 # --episodes for --format series (channelgen.EPISODES)
 SERIES_EPISODES = 10               # channelgen.SERIES_EPISODES
 
+
+
+def _progress(text: str) -> None:
+    """One line on stderr, at once: setup shows the latest one under its spinner."""
+    print(f"… {text}", file=sys.stderr, flush=True)
 
 def _settings(args) -> dict[str, Any]:
     return config.load_settings(args.config)
@@ -81,8 +89,6 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
                            **({"telling": telling} if telling else {})}}
     if episodes is not None:
         raise CliError("--episodes is only for --format series")
-    if telling is not None:
-        raise CliError("--telling is only for --format series")
     kinds = list(FORMATS) if args.format == "both" else [args.format]
     out: dict[str, dict[str, Any]] = {}
     for kind in kinds:
@@ -135,7 +141,8 @@ def cmd_channel_create(args, out: Out) -> int:
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
                                          voice=(args.voice or "").strip() or None, update=args.update, skill_source=skill, skill_from=args.skill_from,
-                                         no_skill=args.no_skill, idea=args.idea)
+                                         no_skill=args.no_skill, idea=args.idea,
+                                         telling=None if args.format == "series" else getattr(args, "telling", None))
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
     look = config.load_channel(dest / "channel.yaml").get("look")
@@ -172,6 +179,7 @@ def _summary(ch: dict[str, Any]) -> dict[str, Any]:
             "series_episodes": (ch.get("series") or {}).get("episodes"),
             "series_bible": bool((ch.get("series") or {}).get("bible")),
             "series_telling": voices.telling(ch) if ch.get("series") else None,
+            "telling": voices.telling(ch),
             "formats": ({f: block(_view(ch, f), fmts[f] or {}) for f in fmts} if fmts
                         else {"default": block(ch, {})})}
 
@@ -222,6 +230,8 @@ def cmd_channel_show(args, out: Out) -> int:
         per = "season" if summary.get("series_bible") else "premise"
         told = f", telling: {summary['series_telling']}" if summary.get("series_telling") else ""
         out.say(f"  series: {summary['series_episodes']} episodes per {per}, posted in order{told}")
+    if not summary["series_episodes"]:
+        out.say(f"  told by: {summary['telling']}")
     for f, b in summary["formats"].items():
         out.say(f"  {f:<8} {b['video']} max {b['max_seconds']}s  per day {b['per_day'] or '-'}"
                 f"  per week {b['per_week'] or '-'}  slots {', '.join(b['slots'] or [])}"
@@ -229,6 +239,78 @@ def cmd_channel_show(args, out: Out) -> int:
     if "produced_counts" in out.data:
         out.say(f"  enabled: {'on' if out.data['enabled'] else 'off'}; produced "
                 + "; ".join(f"{f}: today {c['today']}, week {c['week']}" for f, c in out.data["produced_counts"].items()))
+    return 0
+
+
+def set_telling_text(text: str, style: str) -> str:
+    """channel.yaml text with the channel's telling set to `style`, the rest left as written.
+    A series channel keeps it in its series: block (series.telling); any other channel at the top
+    level, just before topics_file: (where `channel create` writes it)."""
+    lines = text.splitlines(keepends=True)
+    data = yaml.safe_load(text) or {}
+    if isinstance(data.get("series"), dict):
+        start = next(i for i, l in enumerate(lines) if re.match(r"^series:\s*(#.*)?$", l))
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in (" ", "\t")):
+            end += 1
+        for i in range(start + 1, end):
+            m = re.match(r"^(\s+)telling:.*$", lines[i])
+            if m:
+                lines[i] = f"{m.group(1)}telling: {style}\n"
+                return "".join(lines)
+        indent = next((re.match(r"^(\s+)", l).group(1) for l in lines[start + 1:end] if l.strip()), "  ")
+        lines.insert(end, f"{indent}telling: {style}\n")
+        return "".join(lines)
+    for i, l in enumerate(lines):
+        if re.match(r"^telling:", l):
+            lines[i] = f"telling: {style}\n"
+            return "".join(lines)
+    at = next((i for i, l in enumerate(lines) if re.match(r"^topics_file:", l)), len(lines))
+    if at == len(lines) and lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.insert(at, f"telling: {style}\n")
+    return "".join(lines)
+
+
+def cmd_channel_telling(args, out: Out) -> int:
+    """Show or change how a channel's videos are told, leaving everything else in channel.yaml."""
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    file = Path(ch["dir"]) / "channel.yaml"
+    before = voices.telling(ch)
+    if args.style is None:
+        out.set(channel=args.slug, telling=before)
+        out.say(f"{args.slug}: told by {before}")
+        return 0
+    old = file.read_text()
+    new = set_telling_text(old, args.style)
+    if new != old:
+        try:
+            file.write_text(new)
+        except OSError as e:
+            raise CliError(f"cannot write {rel(file)}: {e.strerror or e}",
+                           "channels/ is read-only inside the stack; run it as ./studio.sh channel telling"
+                           f" {args.slug} {args.style} (it edits the file on your machine)") from None
+        try:
+            ch = config.load_channel(file)
+        except ValueError as e:
+            file.write_text(old)
+            raise CliError(f"{rel(file)}: {e}") from None
+    else:
+        ch = config.load_channel(file)
+    after = voices.telling(ch)
+    overridden = sorted(f for f, b in _formats_of(ch).items()
+                        if (b or {}).get("telling") not in (None, args.style))
+    out.set(channel=args.slug, telling=args.style, previous=before, changed=new != old,
+            overridden_by_format=overridden)
+    out.say(f"{args.slug}: told by {args.style}" + ("" if before != args.style else " (no change)"))
+    for f in overridden:
+        out.warn(f"formats.{f}.telling in {rel(file)} still says {_formats_of(ch)[f]['telling']} for {f}")
+    if after != args.style and not overridden:
+        out.warn(f"the channel still resolves to {after}")
+    if args.style != "narrator":
+        out.say("new scripts get a `speaker` on every line, each speaker in their own voice;"
+                " ./studio.sh preview " + args.slug + " shows one")
     return 0
 
 
@@ -339,7 +421,7 @@ def cmd_topics(args, out: Out) -> int:
                 out.say(t["topic"])
         return 0
     if args.topics_cmd == "research":
-        r = topics.research(settings, ch)
+        r = topics.research(settings, ch, progress=_progress)
         out.set(channel=ch["slug"], file=rel(topics.research_path(ch)), web=r["web"], sources=r["sources"],
                 brief=r["brief"], trending=r["trending"])
         out.say(f"wrote {rel(topics.research_path(ch))} ({'web research' if r['web'] else 'no web access'}, "
@@ -350,8 +432,8 @@ def cmd_topics(args, out: Out) -> int:
         return 0
     if args.topics_cmd == "propose":
         if args.fresh:
-            topics.research(settings, ch)
-        ideas = topics.propose(settings, ch, args.count, args.avoid or [])
+            topics.research(settings, ch, progress=_progress)
+        ideas = topics.propose(settings, ch, args.count, args.avoid or [], progress=_progress)
         added = topics.add(ch, [i["topic"] for i in ideas]) if args.add else []
         out.set(channel=ch["slug"], ideas=ideas, research=rel(topics.research_path(ch)), added=added)
         for n, i in enumerate(ideas, 1):            # setup.sh reads these two line shapes
@@ -362,7 +444,7 @@ def cmd_topics(args, out: Out) -> int:
         topic = " ".join(args.topic).strip()
         if not topic:
             raise CliError("give the topic to write the sample for")
-        result = topics.sample(settings, ch, topic)
+        result = topics.sample(settings, ch, topic, progress=_progress)
         text = topics.sample_text(topic, result)
         path = topics.path(ch).parent / topics.SAMPLE_FILE
         path.write_text(text)
@@ -559,7 +641,7 @@ def cmd_season(args, out: Out) -> int:
 
 def _draft(bible_write, settings, ch, **kw) -> dict[str, Any]:
     try:
-        return bible_write.draft(settings, ch, **kw)
+        return bible_write.draft(settings, ch, progress=_progress, **kw)
     except bible_write.BibleError as e:
         raise CliError(str(e), "run it again; a smaller --episodes is easier to get right") from None
 
@@ -652,14 +734,16 @@ def cmd_export(args, out: Out) -> int:
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,list,on,off,new,templates}")
+                             metavar="{create,show,telling,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
              "--format series makes a serial channel, made season by season: each season has a bible "
              "(./studio.sh season draft) of --episodes episodes that a person approves before any "
-             "episode of it is made; episodes are posted in order. --telling says how a series is told: "
-             "narrator (one voice tells it), dialogue (the characters talk, each with their own voice) or both.")
+             "episode of it is made; episodes are posted in order. --telling says how the videos are told, "
+             "for every format: narrator (one voice tells it), dialogue (the characters talk, each with "
+             "their own voice) or both. A series uses its bible's cast; a Reel or long video invents two "
+             "or three characters of its own. Change it later with `channel telling`.")
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
@@ -671,7 +755,7 @@ def add_parsers(sub, leaf) -> None:
                         "(1080x1920 episodes of a serial story, posted in order)")
     p.add_argument("--episodes", type=int, help="series only: episodes per season, 2 to 60 (default 10)")
     p.add_argument("--telling", choices=list(TELLINGS),
-                   help="series only: how it is told: narrator (default), dialogue (the characters talk "
+                   help="how the videos are told: narrator (default), dialogue (the characters talk "
                         "to each other, no narrator) or both (a narrator plus the characters' voices); "
                         "--update keeps the channel's value unless given")
     p.add_argument("--per-day", type=int, help="shorts per day (default 3); series: episodes per day (default 1)")
@@ -694,6 +778,13 @@ def add_parsers(sub, leaf) -> None:
              "Formats, limits, slots, platforms, look and topic count. With the database: also the topics "
              "the stack's refill added and the unused topics per format.")
     p.add_argument("slug", help="channel")
+    p = leaf(csub, "telling", cmd_channel_telling, "Show or change how a channel's videos are told",
+             "Sets only the narration style in channels/<slug>/channel.yaml (the rest of the file stays as "
+             "it is): narrator (one voice), dialogue (characters talk, each in their own voice, no narrator) "
+             "or both. A series keeps it as series.telling; other channels as the top-level telling. "
+             "Without a style it prints the current one. New scripts follow it; finished videos stay.")
+    p.add_argument("slug", help="channel")
+    p.add_argument("style", nargs="?", choices=list(TELLINGS), help="narrator, dialogue or both")
     leaf(csub, "list", cmd_channel, "Channels and whether they are on", "Needs the database.")
     p = leaf(csub, "on", cmd_channel, "Switch a channel on (it starts making videos)", "Needs the database.")
     p.add_argument("slug", help="channel")

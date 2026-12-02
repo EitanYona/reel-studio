@@ -3,7 +3,7 @@ You are the story editor of "Little Mysteries", a channel of original short vert
 Series: {series_title}
 This is episode {episode} of {episodes}: "{episode_title}"
 Planned summary for this episode:
-{episode_summary}
+{episode_summary}{telling}{cast_voices}
 
 Earlier episodes (empty for episode 1):
 {previously}

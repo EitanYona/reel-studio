@@ -246,7 +246,22 @@ def _models(settings: dict[str, Any]) -> tuple[str, str]:
             (conf.get("effort") or {}).get("check") or "medium")
 
 
-def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write: bool = True) -> dict[str, Any]:
+def _say(progress, text: str) -> None:
+    """Tell the person waiting what is happening now (setup shows it under its spinner)."""
+    if progress:
+        progress(text)
+
+
+def _takes_progress(fn) -> bool:
+    import inspect
+    try:
+        return "progress" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write: bool = True,
+             progress=None) -> dict[str, Any]:
     """Research the niche (on the web when the LLM can) and write research.md (not with
     write=False: the stack's channels folder is read-only, so the topic refill keeps it in the
     database). Returns {brief, trending, sources, web}. A web research that fails or times
@@ -265,13 +280,16 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write:
     data, web = None, False
     if hasattr(llm, "research_json"):
         try:
+            kw = {"progress": progress} if progress and _takes_progress(llm.research_json) else {}
+            _say(progress, "Claude is searching the web for what is trending")
             data = llm.research_json(system=RESEARCH_SYSTEM, prompt=prompt, schema=RESEARCH_SCHEMA,
-                                     model=model, effort=effort, timeout=timeout).data
+                                     model=model, effort=effort, timeout=timeout, **kw).data
             web = True
         except Exception as e:          # noqa: BLE001 - any failure: fall back to no web
             import logging
             logging.getLogger("studio.topics").warning("web research failed, going on without it: %s", e)
     if data is None:
+        _say(progress, "Claude is writing the research from what it knows")
         data = llm.complete_json(system=RESEARCH_SYSTEM_OFFLINE, prompt=prompt, schema=RESEARCH_SCHEMA,
                                  model=model, effort=effort).data
     brief = str(data.get("brief") or "").strip()
@@ -304,7 +322,7 @@ def research_text(channel: dict[str, Any], r: dict[str, Any], day: str) -> str:
 
 
 def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
-            avoid: list[str] = (), llm=None, brief: str | None = None) -> list[dict[str, str]]:
+            avoid: list[str] = (), llm=None, brief: str | None = None, progress=None) -> list[dict[str, str]]:
     """`count` topic ideas with a reason each, from the research brief (`brief` when given, else
     research.md, researched first when the channel has none). Deduped against the bank and
     `avoid` (ideas already shown or used). Not written."""
@@ -316,7 +334,7 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if not brief:
         brief = read_research(channel)
     if not brief:
-        research(settings, channel, llm)
+        research(settings, channel, llm, progress=progress)
         brief = read_research(channel)
     model, effort = _models(settings)
     existing = read(channel)
@@ -325,6 +343,7 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if seen:
         lines.append("Do not repeat or closely resemble these topics the user has already seen:")
         lines += [f"- {t}" for t in seen[-80:]]
+    _say(progress, f"Claude is picking {count} topic{'s' if int(count) != 1 else ''} from the research")
     data = llm.complete_json(system=PROPOSE_SYSTEM, prompt="\n".join(lines), schema=PROPOSE_SCHEMA,
                              model=model, effort=effort).data
     out: list[dict[str, str]] = []
@@ -340,7 +359,8 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     return out[: int(count)]
 
 
-def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None) -> dict[str, Any]:
+def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None,
+           progress=None) -> dict[str, Any]:
     """A sample script for `topic`, written with the channel's own writer prompt (a series: the
     outline first, then episode one). Returns {script, outline}; nothing is queued or voiced."""
     from studio import stages
@@ -361,6 +381,9 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
 
     def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
         key = e.get("model", "write")
+        _say(progress, {"outline": "Claude is outlining the episodes",
+                        "review": "Claude is checking the script"}.get(str(e.get("stage") or e.get("role")),
+                                                                       "Claude is writing the script"))
         prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values)
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
