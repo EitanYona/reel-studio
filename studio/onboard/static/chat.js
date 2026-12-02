@@ -26,6 +26,7 @@ const SVG = {
   warn: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>',
   lock: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   star: '<svg class="star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.9L21 9.6l-5.2 4.3L17.6 21 12 17l-5.6 4 1.8-7.1L3 9.6l6.6-.7z"/></svg>',
+  pencil: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M14 6l4 4"/></svg>',
   arrow: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   bulb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6A45F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
 };
@@ -54,6 +55,7 @@ function scrollDown() {
 thread.addEventListener("load", scrollDown, true);     // pictures change the height as they load
 
 function progress(step) {
+  S.step = step;
   const pct = Math.round((STEPS.indexOf(step) / (STEPS.length - 1)) * 100);
   $("fill").style.width = pct + "%";
   document.querySelector(".bar").setAttribute("aria-valuenow", String(pct));
@@ -73,10 +75,44 @@ function add(node) { claudeRow().append(node); scrollDown(); return node; }
 function say(text, cls) { return add(el("div", { class: "btext msg" + (cls ? " " + cls : "") }, text)); }
 function card(node) { node.classList.add("msg"); return add(node); }
 function pose(name, anim, alt) { add(el("img", { class: "pose " + (anim || ""), src: `/static/rocco-${name}.png`, alt })); }
-function user(text) {
+function user(text, typed) {
   S.lastWho = "user";
   S.lastCC = null;
-  thread.append(el("div", { class: "rowu msg" }, el("div", { class: "bu" }, text)));
+  const cp = S.cp && EDITABLE.has(S.cp.step) ? S.cp : null;
+  const row = el("div", { class: "rowu msg" });
+  if (cp) row.append(el("button", { class: "edit", type: "button", title: "Change this answer", "aria-label": `Change your answer: ${text}`,
+    onclick: () => rewind(row, cp, typed) }, el("span", { html: SVG.pencil, style: "display:inline-flex" }), "Edit"));
+  row.append(el("div", { class: "bu" }, text));
+  thread.append(row);
+  scrollDown();
+}
+
+// ---- changing an earlier answer -------------------------------------------------------------
+// Every question remembers what it asked and the answers given before it (S.cp, set by ask()).
+// "Edit" on one of your answers goes back to that question: it removes your answer and everything
+// after it, puts the earlier answers back, and asks the question again, so the rest follows from
+// the new answer. Only the questions about the channel can be changed this way (connecting Claude,
+// the ideas and the season bible ran real work; "Start over" redoes those). When the channel was
+// already made, finishing the questions again updates it. It works only while Rocco is waiting
+// for an answer, never in the middle of a step.
+const EDITABLE = new Set(["about", "audience", "language", "format", "telling", "length", "pace", "post", "look", "voice"]);
+const KEEP = ["ans", "idea", "set", "shown", "bible", "postiz"];      // the answers; never the jobs, the token or the channel's slug
+const snapshot = () => JSON.parse(JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]]))));
+function canEdit() { document.body.classList.toggle("can-edit", !!S.waiting && !S.busy); }
+function rewind(row, cp, typed) {
+  if (!S.waiting || S.busy || !row.isConnected) return;
+  if (S.audio) S.audio.pause();
+  while (row.nextSibling) row.nextSibling.remove();
+  row.remove();
+  Object.assign(S, JSON.parse(JSON.stringify(cp.snap)));
+  const rows = thread.querySelectorAll(".rowc");
+  const last = rows[rows.length - 1];
+  S.lastWho = "claude";
+  S.lastCC = last ? last.querySelector(".cc") : null;
+  if (last) last.querySelectorAll("button.ans").forEach((b) => { b.disabled = false; });
+  progress(cp.step);
+  ask(cp.opts);
+  if (typed && cp.opts.text) $("say").value = typed;
   scrollDown();
 }
 async function typing(ms) {
@@ -100,6 +136,9 @@ function ansButton(cls, label, fn, ...kids) {
 }
 function ask({ chips = [], placeholder = "Type your own answer", text = null, password = false } = {}) {
   clearAsk(true);
+  S.cp = { step: S.step, opts: { chips, placeholder, text, password }, snap: snapshot() };
+  S.waiting = true;
+  canEdit();
   if (chips.length) {
     add(el("div", { class: "answers", role: "group", "aria-label": "Your answer" }, chips.map((c) =>
       ansButton("chip" + (c.rec ? " r" : ""), c.label, c.pick, c.rec ? el("span", { html: SVG.star, style: "display:inline-flex" }) : null, c.label))));
@@ -117,6 +156,8 @@ function clearAsk(keepCards) {
   if (!keepCards) thread.querySelectorAll("button.ans").forEach((b) => { b.disabled = true; });
   $("comp").hidden = true;
   onText = null;
+  S.waiting = false;
+  canEdit();
 }
 $("form").addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -124,7 +165,7 @@ $("form").addEventListener("submit", (ev) => {
   if (!v || !onText || S.busy) return;
   const fn = onText, secret = $("say").type === "password";
   clearAsk();
-  user(secret ? "•••••••• (hidden)" : v);
+  user(secret ? "•••••••• (hidden)" : v, secret ? null : v);
   fn(v);
 });
 $("restart").addEventListener("click", () => {
@@ -169,6 +210,7 @@ async function work(title, action, params, opts = {}) {
   const box = card(el("section", { class: "card work", "aria-label": title }, spin,
     el("div", { style: "min-width:0" }, el("div", { class: "t1" }, title), t2)));
   S.busy = true;
+  canEdit();
   try {
     const id = opts.job || await startJob(action, params);
     const res = await waitJob(id, (v) => {
@@ -181,7 +223,7 @@ async function work(title, action, params, opts = {}) {
   } catch (e) {
     box.remove();
     throw e;
-  } finally { S.busy = false; }
+  } finally { S.busy = false; canEdit(); }
 }
 function errorBubble(e) {
   const b = say(e.error || String(e), "err");

@@ -169,3 +169,11 @@ button.ans[disabled]{opacity:.55;cursor:default;transform:none;box-shadow:none}
 .play[disabled]{cursor:default;color:#9A90AD}
 .play:focus-visible{outline:3px solid #B9A8FF;outline-offset:2px}
 .spin.sm2{width:16px;height:16px;border-width:2px}
+
+/* Edit on your earlier answers: shows while Rocco waits for an answer; on hover with a mouse, always on touch */
+.rowu{align-items:center;gap:8px}
+.edit{display:none;align-items:center;gap:5px;padding:5px 10px;border-radius:99px;border:1px solid #DCD4E8;background:#fff;color:#5A4E70;font:500 12.5px/1 Rubik,system-ui,sans-serif;cursor:pointer;opacity:0;transition:opacity .15s,border-color .15s,color .15s}
+.can-edit .edit{display:inline-flex}
+.rowu:hover .edit,.edit:focus-visible{opacity:1}
+.edit:hover{border-color:#6A45F5;color:#6A45F5}
+@media (hover:none){.can-edit .edit{opacity:1}}

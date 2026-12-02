@@ -46,6 +46,13 @@ makes `setup.sh` use the terminal.
 15. **Done**: a summary card, optional Postiz publishing, and **Start making videos**, which starts the
     stack, switches the channel on and opens the dashboard at http://localhost:4020.
 
+**Changing an answer.** Each answer about the channel (steps about to voice above) has an **Edit**
+button beside it while Rocco waits for an answer. It goes back to that question: your answer and
+everything after it leave the thread, the answers before it stay, and the question is asked again
+(a typed answer comes back in the text box), so the rest follows from the new answer. If the channel
+was already made, going through the questions again updates it. Connecting Claude, the ideas and the
+season bible ran real work and have no Edit; **Start over** redoes everything.
+
 ## Security
 
 - The server listens on 127.0.0.1 only and refuses requests whose Host header is not localhost.
