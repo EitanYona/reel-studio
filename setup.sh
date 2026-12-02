@@ -837,6 +837,7 @@ channel_go() {
           if ! ui_select which "Which one should go?" 1 "${labels[@]}"; then
             UI_CAN_BACK=0; printf '\033[1A\r\033[K'; list=0; continue
           fi
+          # shellcheck disable=SC2034  # read by ui_select (scripts/tui.sh)
           UI_CAN_BACK=0
           if propose_ideas 1 "${shown[@]}"; then
             ideas[$((which - 1))]="${NEW_T[0]}"; whys[$((which - 1))]="${NEW_W[0]}"; shown+=("${NEW_T[0]}")
