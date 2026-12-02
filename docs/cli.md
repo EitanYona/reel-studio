@@ -35,6 +35,9 @@ never appear in any output.
 | [`auth check`](#auth-check) | Ask the provider whether the saved key works (never prints it) | plain |
 | [`auth unset`](#auth-unset) | Remove a provider's key from .env | plain |
 | [`voices list`](#voices-list) | List the voices of the configured TTS provider (for voice.name) | stack |
+| [`voices sample`](#voices-sample) | Voice a short sample per voice (MP3s to listen to) | stack-write |
+| [`voices design`](#voices-design) | ElevenLabs only: design new voices from a description | stack-write |
+| [`voices save`](#voices-save) | ElevenLabs only: keep a designed voice on the account | stack |
 | [`up`](#up) | Host only: build and start the stack, wait for doctor | host |
 | [`down`](#down) | Host only: stop the stack (keeps volumes) | host |
 | [`detect`](#detect) | Host only: what this machine has (Docker, Compose, RAM, claude, .env) | host |
@@ -264,6 +267,55 @@ One line per voice: <id>TAB<name>TAB<description>. Kokoro and OpenAI lists are b
 ```sh
 ./studio.sh voices list
 ```
+
+### voices sample
+
+Voice a short sample per voice (MP3s to listen to).
+
+Writes <provider>-<voice>.mp3 into --out (default previews/voices) with the configured TTS provider; a sample already there is kept unless --force. Each voice must be in `voices list`. --json: {"provider": ..., "samples": [{"voice", "file"}]}.
+
+```sh
+./studio.sh voices sample <voice>... [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `voice` | yes |  |  | voice ids from ./studio.sh voices list |
+| `--text` |  |  |  | what the sample says (default: a short hello; write numbers in words) |
+| `--out` |  | `previews/voices` |  | folder for the MP3s (default previews/voices) |
+| `--force` |  |  |  | voice the sample again even if the file exists |
+
+### voices design
+
+ElevenLabs only: design new voices from a description.
+
+Text to voice design: ElevenLabs makes a few voices that fit --describe (20 to 1000 characters) and each reads --text (100 to 1000 characters; default: ElevenLabs writes one). Writes design-<id>.mp3 per preview into --out. Keep one with `voices save`. Costs ElevenLabs credits. --json: {"text": ..., "previews": [{"id", "file", "seconds"}]}.
+
+```sh
+./studio.sh voices design --describe DESCRIBE [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--describe` | yes |  |  | the voice in words: age, gender, accent, tone, pace |
+| `--text` |  |  |  | what the previews say (100 to 1000 characters) |
+| `--out` |  | `previews/voices` |  | folder for the MP3s (default previews/voices) |
+
+### voices save
+
+ElevenLabs only: keep a designed voice on the account.
+
+Saves a preview from `voices design` as an account voice and prints its voice id, which works as `channel create --voice <voice_id>`. --json: {"voice_id": ..., "name": ...}.
+
+```sh
+./studio.sh voices save <GENERATED_ID> --name NAME --describe DESCRIBE
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `GENERATED_ID` | yes |  |  | a preview id from `voices design` |
+| `--name` | yes |  |  | the voice's name on the account |
+| `--describe` | yes |  |  | the description the voice was designed from |
 
 ### up
 
