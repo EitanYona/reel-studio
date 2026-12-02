@@ -684,41 +684,49 @@ show_bible() {
   printf '\n'
 }
 
-# season_bible IDEA...: pick season one's idea, an optional reference bible, write the bible and
-# approve it (or change it first) -> SEASON_PREMISE; returns 0 once it is approved
+# season_bible IDEA...: pick season one's idea, write its bible right away (a bible you have can
+# be followed from the review menu), approve it (or change it first) -> SEASON_PREMISE; returns 0 once it is approved
+# pick_reference: choose a bible to start from (one you already have, or a file) -> REF_ARGS
+REF_ARGS=()
+pick_reference() {
+  local ref src f cnt=0
+  local -a refs=() opts=()
+  REF_ARGS=()
+  for f in channels/*/seasons/*/bible.md; do
+    [ -f "$f" ] || continue
+    case "$f" in "channels/$CH_SLUG/"*) continue ;; esac
+    [ "$cnt" -lt 5 ] || break
+    refs+=("$f"); cnt=$((cnt + 1))
+    opts+=("$(printf '%s' "$f" | sed -E 's#^channels/([^/]+)/seasons/0*([0-9]+)/bible.md$#Season \2 of \1#')|a bible you already have")
+  done
+  ui_select ref "Which bible should it follow?" 1 ${opts[@]+"${opts[@]}"} \
+    "A file on this computer|type its path, Tab completes it" \
+    "Never mind|keep the bible you have"
+  if [ "$ref" -le "$cnt" ]; then
+    REF_ARGS=(--reference "${refs[$((ref - 1))]}"); return 0
+  fi
+  [ "$ref" = $((cnt + 1)) ] || return 1
+  while :; do
+    ui_path src "Bible file (.md, .txt or .json; Enter alone: never mind)"
+    [ -n "$src" ] || return 1
+    [ -f "$src" ] && break
+    ui_note "there is no file $src; try again"
+  done
+  mkdir -p "channels/$CH_SLUG/seasons"
+  cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
+  REF_ARGS=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
+}
+
 SEASON_PREMISE=""
 season_bible() {
-  local pick ref act notes src f cnt=0 log="$LOGDIR/season.log"
-  local -a labels=() refs=() opts=() args=()
+  local pick act notes f log="$LOGDIR/season.log"
+  local -a labels=() args=()
   ui_step "Season 1"
   ui_note "A series is made season by season. Each season has a bible: the premise, the cast,"
   ui_note "the places, the rules and every episode's beats. Nothing is made until you approve it."
   for f in "$@"; do labels+=("$(fit "$f")"); done
   ui_select pick "Which idea should season 1 be?" 1 "${labels[@]}"
   SEASON_PREMISE="${!pick}"
-  for f in channels/*/seasons/*/bible.md; do
-    [ -f "$f" ] || continue
-    [ "$cnt" -lt 5 ] || break
-    refs+=("$f"); cnt=$((cnt + 1))
-    opts+=("$(printf '%s' "$f" | sed -E 's#^channels/([^/]+)/seasons/0*([0-9]+)/bible.md$#Season \2 of \1#')|a bible you already have")
-  done
-  ui_select ref "Write it from an existing bible?" 1 \
-    "No, a new one|from your idea and the research" ${opts[@]+"${opts[@]}"} \
-    "A bible file on this computer|type its path, Tab completes it"
-  if [ "$ref" -ge 2 ] && [ "$ref" -le $((cnt + 1)) ]; then
-    args=(--reference "${refs[$((ref - 2))]}")
-  elif [ "$ref" = $((cnt + 2)) ]; then
-    while :; do
-      ui_path src "Bible file (.md, .txt or .json; Enter alone: a new one)"
-      if [ -z "$src" ] || [ -f "$src" ]; then break; fi
-      ui_note "there is no file $src; try again"
-    done
-    if [ -n "$src" ]; then
-      mkdir -p "channels/$CH_SLUG/seasons"
-      cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
-      args=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
-    fi
-  fi
   if ! ui_run "Writing the season 1 bible ($CH_EPS episodes, a few minutes)" "$log" \
        ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
     ui_warn "no bible this time: ./studio.sh season draft $CH_SLUG writes one"
@@ -729,7 +737,8 @@ season_bible() {
     ui_select act "Season 1's bible. What now?" 1 \
       "Approve it|episodes are made from it, in order" \
       "Change something|tell Claude what to change" \
-      "Write another one|a new bible for the same idea"
+      "Write another one|a new bible for the same idea" \
+      "Follow a bible you have|rewrite it in the shape of one of yours"
     case "$act" in
       1)
         ui_run "Approving season 1" "$LOGDIR/season-approve.log" ./studio.sh season approve "$CH_SLUG" && return 0
@@ -744,6 +753,15 @@ season_bible() {
         fi ;;
       3)
         if ui_run "Writing another bible" "$log.new" \
+             ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "no new bible this time; the last version is kept"
+        fi ;;
+      4)
+        pick_reference || continue
+        args=(${REF_ARGS[@]+"${REF_ARGS[@]}"})
+        if ui_run "Writing the bible from yours" "$log.new" \
              ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
           mv "$log.new" "$log"
         else
