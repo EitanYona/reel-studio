@@ -308,3 +308,52 @@ def test_voices_list_elevenlabs(repo, capsys, monkeypatch):
     rc, data, _ = run(capsys, "voices", "list", "--json")
     assert rc == 1 and "rejected" in data["error"] and "auth elevenlabs" in data["hint"]
     assert FAKE_KEY not in json.dumps(data)
+
+
+# ---------- `auth check` / `auth unset` (setup falls back to Kokoro on a bad key) ----------
+
+def _cli_env(tmp_path, monkeypatch, handler, key=FAKE_KEY):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(f"TTS_PROVIDER=elevenlabs\nELEVENLABS_API_KEY={key}\n"
+                                   "ELEVENLABS_BASE_URL=https://el.test\nPOSTGRES_PASSWORD=pw\n")
+    real = httpx.Client
+    seen = []
+
+    def client(*a, **kw):
+        def spy(req):
+            seen.append(req)
+            return handler(req)
+        return real(transport=httpx.MockTransport(spy))
+    monkeypatch.setattr("studio.providers.tts_elevenlabs.httpx.Client", client)
+    return seen
+
+
+def test_auth_check_accepts_a_good_key(tmp_path, monkeypatch, capsys):
+    seen = _cli_env(tmp_path, monkeypatch, lambda r: httpx.Response(200, json={"voices": []}))
+    rc = cli.main(["auth", "check", "elevenlabs", "--json"])
+    out = capsys.readouterr().out
+    assert rc == 0 and json.loads(out)["valid"] is True
+    assert seen[0].url.path == "/v2/voices" and seen[0].headers["xi-api-key"] == FAKE_KEY
+    assert FAKE_KEY not in out
+
+
+@pytest.mark.parametrize("status,code,rc,valid", [(401, "invalid_api_key", 3, False),
+                                                   (503, "system_busy", 4, None)])
+def test_auth_check_rejected_or_unreachable(tmp_path, monkeypatch, capsys, status, code, rc, valid):
+    body = {"detail": {"status": code, "message": f"bad key {FAKE_KEY}"}}
+    _cli_env(tmp_path, monkeypatch, lambda r: httpx.Response(status, json=body))
+    assert cli.main(["auth", "check", "elevenlabs", "--json"]) == rc
+    cap = capsys.readouterr()
+    data = json.loads(cap.out)
+    assert data["ok"] is False and data["valid"] is valid
+    assert FAKE_KEY not in cap.out + cap.err                    # the key never shows
+
+
+def test_auth_check_missing_key_and_unset(tmp_path, monkeypatch, capsys):
+    seen = _cli_env(tmp_path, monkeypatch, lambda r: httpx.Response(200, json={"voices": []}))
+    assert cli.main(["auth", "unset", "elevenlabs", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["removed"] == ["ELEVENLABS_API_KEY"]
+    env = envfile.read(tmp_path / ".env")
+    assert not envfile.is_set(env, "ELEVENLABS_API_KEY") and env["POSTGRES_PASSWORD"] == "pw"
+    assert cli.main(["auth", "check", "elevenlabs", "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["reason"] == "missing" and not seen

@@ -32,6 +32,8 @@ never appear in any output.
 | [`auth telegram`](#auth-telegram) | Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram | plain |
 | [`auth s3`](#auth-s3) | S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3 | plain |
 | [`auth status`](#auth-status) | Which secrets are set (booleans only) and what is still missing | plain |
+| [`auth check`](#auth-check) | Ask the provider whether the saved key works (never prints it) | plain |
+| [`auth unset`](#auth-unset) | Remove a provider's key from .env | plain |
 | [`voices list`](#voices-list) | List the voices of the configured TTS provider (for voice.name) | stack |
 | [`up`](#up) | Host only: build and start the stack, wait for doctor | host |
 | [`down`](#down) | Host only: stop the stack (keeps volumes) | host |
@@ -218,6 +220,36 @@ Never prints a secret value.
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
+
+### auth check
+
+Ask the provider whether the saved key works (never prints it).
+
+Exit 0: accepted. Exit 3: missing or rejected. Exit 4: could not be checked now (network, busy). setup.sh uses it to fall back to Kokoro on a bad ElevenLabs key.
+
+```sh
+./studio.sh auth check <provider> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `provider` | yes |  | elevenlabs | the provider whose key to check |
+
+### auth unset
+
+Remove a provider's key from .env.
+
+Blanks the key's line; the provider choice is changed with ./studio.sh init --force.
+
+```sh
+./studio.sh auth unset <provider> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `provider` | yes |  | elevenlabs, openai | the provider whose key to remove |
 
 ### voices list
 

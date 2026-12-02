@@ -299,7 +299,7 @@ cmd_init() {
 
 cmd_auth() {
   run_plain auth "$@" || return $?
-  [ "${1:-}" != status ] || return 0
+  case "${1:-}" in status|check) return 0 ;; esac
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
     docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
