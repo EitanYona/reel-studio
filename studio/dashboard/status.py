@@ -257,7 +257,10 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
     out["live"].sort(key=lambda x: x["slot_at"], reverse=True)
     out["ready"].sort(key=lambda x: x["finished"] or "")
 
-    upnext, topic_warnings = _upnext(conn, settings, channels)
+    # on/off is the database flag (`studio channel on|off`); the yaml value only seeds a new row
+    flags = {r["slug"]: r["enabled"] for r in conn.execute("select slug, enabled from channels")}
+    on = {s: bool(flags.get(s, c.get("enabled"))) for s, c in channels.items()}
+    upnext, topic_warnings = _upnext(conn, settings, channels, on)
     out["attention"] += topic_warnings
     services, stalled = _services(conn, settings, now, snap, kokoro)
     out["attention"] += stalled
@@ -265,7 +268,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
     budget = (settings.get("limits") or {}).get("daily_budget_usd")
     return {
         "now": now.isoformat(),
-        "channels": [{"slug": s, "name": c.get("name") or s, "enabled": bool(c.get("enabled"))}
+        "channels": [{"slug": s, "name": c.get("name") or s, "enabled": on[s]}
                      for s, c in channels.items()],
         "spend": {"today": round(pipeline.cost_today(conn), 4),
                   "budget": float(budget) if budget not in (None, "") else None},
@@ -277,7 +280,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
 
 
 def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
-            channels: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            channels: dict[str, dict[str, Any]], on: dict[str, bool]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     from studio.orchestrator import _room, read_topics
     groups, warnings = [], []
     for slug, ch in channels.items():
@@ -294,7 +297,7 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
             active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED}"
                                   " and status = 'active'", (slug, fmt)).fetchone()["n"]
             flight = int(view.get("stories_in_flight", 1))
-            if not ch.get("enabled"):
+            if not on[slug]:
                 why = "Channel is off"
             elif not topics:
                 why = "Out of topics"
@@ -309,10 +312,10 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
             per_day = view.get("per_day") if fmt else ch.get("max_per_day")
             per_day = int(per_day or len((view.get("publish") or {}).get("slots") or []) or 1)
             name = ch.get("name") or slug
-            groups.append({"channel": slug, "channel_name": name, "format": fmt, "enabled": bool(ch.get("enabled")),
+            groups.append({"channel": slug, "channel_name": name, "format": fmt, "enabled": on[slug],
                            "left": len(topics), "days_left": round(len(topics) / per_day, 1),
                            "why": why, "topics": topics[:TOPICS_SHOWN]})
-            if ch.get("enabled") and len(topics) < 2 * per_day:
+            if on[slug] and len(topics) < 2 * per_day:
                 warnings.append({"id": None, "channel": slug, "channel_name": name, "format": fmt,
                                  "kind": "topics_out" if not topics else "topics_low",
                                  "title": f"{name}: {'out of topics' if not topics else f'{len(topics)} topics left'}",

@@ -261,6 +261,19 @@ def test_upnext(db, tmp_path):
 
 
 @needs_db
+def test_on_off_comes_from_the_database_not_the_yaml(db, tmp_path):
+    add_channel(db, "paused", enabled=False)
+    chans = {"demo": make_channel(tmp_path, topics=("A",), enabled=False),    # switched on after setup
+             "paused": make_channel(tmp_path, "paused", topics=("A",))}       # switched off after setup
+    out = run_overview(db, tmp_path, chans)
+    assert {c["slug"]: c["enabled"] for c in out["channels"]} == {"demo": True, "paused": False}
+    up = {g["channel"]: g for g in out["upnext"]}
+    assert up["demo"]["enabled"] and up["demo"]["why"] != "Channel is off"
+    assert up["paused"]["why"] == "Channel is off"
+    assert [a["channel"] for a in out["attention"] if a["kind"] == "topics_low"] == ["demo"]
+
+
+@needs_db
 def test_upnext_added_topics_and_season_channels(db, tmp_path):
     db.execute("insert into channel_topics (channel, topic) values ('demo', 'Added by the stack')")
     demo = make_channel(tmp_path, topics=("A",))
