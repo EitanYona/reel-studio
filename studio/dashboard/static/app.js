@@ -97,7 +97,7 @@ function topBar(d) {
   const on = d.channels.filter((c) => c.enabled);
   const auto = $("auto");
   auto.className = `auto ${on.length ? "on" : ""}`;
-  auto.textContent = on.length ? `Autopilot on · ${on.length} of ${d.channels.length} line${d.channels.length === 1 ? "" : "s"} running` : "Autopilot off · every line is stopped";
+  auto.textContent = on.length ? `Autopilot on · ${on.length} of ${d.channels.length} line${d.channels.length === 1 ? "" : "s"} on` : "Autopilot off · every line is off";
   $("svc").replaceChildren(...d.services.map((s) => h("span", { class: `sv ${s.state}`, title: `${s.name}: ${s.note}` }, s.name)));
   const b = d.spend.budget;
   $("spend").replaceChildren("Spend today ", h("b", { class: "mono" }, money(d.spend.today)), b ? ` of ${money(b)}` : "",
@@ -157,9 +157,11 @@ function floor(d) {
   for (const c of lines) {
     const p = pace(c), col = chColor(c.slug);
     const mine = all.filter((v) => v.channel === c.slug);
+    const ls = lineState(d, c, mine);
     grid.append(h("button", { class: `line ${c.enabled ? "" : "stopped"} ${state.ch === c.slug ? "on" : ""}`, onclick: () => go(state.ch === c.slug ? "#/" : `#/channel/${c.slug}`) },
       h("span", { class: "lh" }, h("span", { class: "sw", style: `background:linear-gradient(140deg,${col.a},${col.b})` }, c.name[0]),
-        h("span", { class: "ln" }, h("b", {}, c.name), h("span", { class: `lamp ${c.enabled ? "on" : ""}` }, c.enabled ? "Running" : "Stopped"))),
+        h("span", { class: "ln" }, h("b", {}, c.name), h("span", { class: `lamp ${ls.cls}` }, ls.text))),
+      ls.why ? h("span", { class: "lwhy" }, ls.why) : null,
       h("span", { class: "pace" }, h("span", { class: "dim" }, "Today"), h("b", { class: "mono" }, `${p.made}/${p.per || "–"}`),
         h("span", { class: "bar" }, h("i", { style: `width:${p.per ? Math.min(100, p.made / p.per * 100) : 0}%` }))),
       h("span", { class: "dim small" }, [c.kind === "series" ? "Series" : null, p.slots.length ? `slots ${p.slots.join(", ")}` : null].filter(Boolean).join(" · "))));
@@ -183,6 +185,16 @@ function floor(d) {
         kpi("Needs you", totals.issues, totals.issues ? "see the red cards" : "all clear", "var(--bad)"))),
     ...[issuesBox(d)].filter(Boolean),
     h("div", { class: "gridwrap" }, grid));
+}
+// what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
+function lineState(d, c, mine) {
+  if (!c.enabled) return { cls: "", text: "Off", why: null };
+  const run = mine.filter(running);
+  if (run.length) return { cls: "on", text: `Working · ${[...new Set(run.map((v) => STAGE_WORDS[v.at] || v.at))].join(", ")}`, why: null };
+  const made = mine.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue);
+  if (made.length) return { cls: "wait", text: "Queued", why: made[0].job && made[0].job.reason ? made[0].job.reason : "waiting for a free worker" };
+  const g = (d.upnext || []).find((x) => x.channel === c.slug);
+  return { cls: "idle", text: "Idle", why: g ? g.why : c.season ? "waiting for the next episode to start" : null };
 }
 function kpi(label, n, sub, k) { return h("div", { class: "kpi", style: `--k:${k}` }, h("span", { class: "kl" }, label), h("b", { class: "mono" }, String(n)), h("span", { class: "dim" }, sub)); }
 function nextPost(all) {

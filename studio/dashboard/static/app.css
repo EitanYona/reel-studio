@@ -81,6 +81,9 @@ h1, h2 { letter-spacing: -.02em; }
 .ln b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lamp { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--mute); font-weight: 500; }
 .lamp::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #4a4d56; }
+.lamp.idle { color: var(--sched); } .lamp.idle::before { background: var(--sched); }
+.lamp.wait { color: var(--prod); } .lamp.wait::before { background: var(--prod); }
+.lwhy { font-size: 11px; color: var(--mute); line-height: 1.3; }
 .lamp.on { color: var(--live); } .lamp.on::before { background: var(--live); box-shadow: 0 0 6px var(--live); animation: blink 1.6s ease-in-out infinite; }
 .pace { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 2px 8px; font-size: 12px; }
 .pace .bar { grid-column: 1 / -1; height: 4px; border-radius: 9px; background: var(--p3); overflow: hidden; }
