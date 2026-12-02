@@ -345,6 +345,77 @@ def test_script_title_and_video_detail(db, tmp_path):
     assert status.media_key(db, sid, "script.json") is None
 
 
+# ---------- per channel: cards, seasons, factory log ----------
+
+@needs_db
+def test_channel_cards(db, tmp_path):
+    add_channel(db, "kids")
+    kids = make_channel(tmp_path, "kids", topics=("A", "B", "C"), name="Kids", niche="dinosaurs",
+                        look={"colors": "midnight", "skill": "skill", "source": "/x/skills/stickman"},
+                        formats={"shorts": {"per_day": 2, "publish": {"slots": ["09:00", "18:00"],
+                                 "platforms": [{"platform": "youtube"}, {"platform": "tiktok"}]}}})
+    demo = make_channel(tmp_path, topics=("A",))
+    sid = add_story(db, "A", channel="kids")
+    db.execute("update stories set format = 'shorts' where id = %s", (sid,))
+    db.execute("insert into costs (story_id, provider, usd) values (%s, 'x', 0.25)", (sid,))
+    cards = {c["slug"]: c for c in run_overview(db, tmp_path, {"kids": kids, "demo": demo})["channels"]}
+    k = cards["kids"]
+    assert (k["name"], k["niche"], k["kind"], k["look"], k["skill"]) == ("Kids", "dinosaurs", "videos", "midnight", "stickman")
+    f = k["formats"][0]
+    assert (f["format"], f["per_day"], f["made_today"], f["slots"], f["platforms"]) == \
+        ("shorts", 2, 1, ["09:00", "18:00"], ["YouTube", "TikTok"])
+    assert k["topics_left"] == 2 and k["season"] is None and k["spend_week"] == 0.25
+    assert k["stages"] == ["script", "review", "voice", "render", "publish"]
+    assert cards["demo"]["formats"][0]["per_day"] == 1 and cards["demo"]["topics_left"] == 1
+
+
+@needs_db
+def test_season_grid(db, tmp_path):
+    saga = make_channel(tmp_path, "saga", topics=(), series={"bible": True})
+    add_channel(db, "saga")
+    folder = tmp_path / "channels" / "saga" / "seasons" / "01"
+    folder.mkdir(parents=True)
+    eps = [{"title": f"Ep {n}", "beats": "b", "cliffhanger": "c"} for n in range(1, 6)]
+    (folder / "bible.json").write_text(json.dumps({"title": "Six Seats", "approved_at": "2026-12-01",
+                                                   "arcs": [{"title": "One", "summary": "s", "episodes": eps}]}))
+    now = NOW()
+
+    def ep(n, status="active"):
+        sid = add_story(db, f"ep{n}", status=status, channel="saga", meta={"season": 1})
+        db.execute("update stories set episode = %s where id = %s", (n, sid))
+        return sid
+    add_post(db, ep(1, "done"), now - timedelta(hours=2), "r1", channel="saga")
+    add_post(db, ep(2, "done"), now + timedelta(hours=2), "r2", channel="saga")
+    add_video(db, ep(3))
+    ep(4)
+    s = {c["slug"]: c for c in run_overview(db, tmp_path, {"saga": saga}, now=now)["channels"]}["saga"]
+    assert s["kind"] == "series" and s["topics_left"] is None
+    season = s["season"]
+    assert (season["n"], season["title"], season["total"], season["posted"]) == (1, "Six Seats", 5, 1)
+    assert [e["state"] for e in season["episodes"]] == ["posted", "scheduled", "ready", "production", "todo"]
+
+
+@needs_db
+def test_factory_log(db, tmp_path):
+    ch = {"demo": make_channel(tmp_path)}
+    sid = add_story(db, "Topic A")
+    old = add_story(db, "Old")
+    pre = add_story(db, "Preview", meta={"preview": True})
+    now = NOW()
+    for story, stage, st, start, end, err in (
+            (sid, "script", "done", now - timedelta(minutes=30), now - timedelta(minutes=29), None),
+            (sid, "voice", "failed", now - timedelta(minutes=20), now - timedelta(minutes=19), "boom\nkokoro died"),
+            (sid, "render", "running", now - timedelta(minutes=5), None, None),
+            (old, "script", "done", now - timedelta(days=3), now - timedelta(days=3), None),
+            (pre, "script", "done", now - timedelta(minutes=3), now - timedelta(minutes=2), None)):
+        db.execute("insert into jobs (story_id, stage, role, status, attempts, last_error, locked_at, finished_at)"
+                   " values (%s, %s, 'llm', %s, 1, %s, %s, %s)", (story, stage, st, err, start, end))
+    log = run_overview(db, tmp_path, ch, now=now)["activity"]
+    assert [(a["stage"], a["status"]) for a in log] == [("render", "running"), ("voice", "failed"), ("script", "done")]
+    assert log[0]["seconds"] is None and log[2]["seconds"] == 60 and log[2]["title"] == "Topic A"
+    assert log[1]["error"] == "kokoro died" and log[2]["error"] is None
+
+
 def test_postiz_never_asked_is_not_down():
     snap = {"enabled": True, "ok": None}
     from studio.dashboard.status import _services

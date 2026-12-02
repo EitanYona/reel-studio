@@ -3,32 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reel Studio · Status</title>
+<title>Reel Studio · Factory</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#/">
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="7" fill="#f4f4f5"></rect><path d="M10 7.5l6.5 4.5-6.5 4.5z" fill="#09090b"></path></svg>
-    <span>Reel Studio</span>
-  </a>
-  <nav class="tabs" aria-label="Main"><a href="#/" class="tab on">Status</a></nav>
-  <div class="tools">
-    <label class="field search">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-      <input id="q" type="search" placeholder="Search videos" aria-label="Search videos" autocomplete="off">
-    </label>
-    <label class="field">
-      <span class="sr">Channel</span>
-      <select id="channel" aria-label="Channel"><option value="">All channels</option></select>
-    </label>
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span>Reel Studio</a>
+  <span id="auto" class="auto">Connecting…</span>
+  <div id="svc" class="svc" aria-label="Services"></div>
+  <div class="right">
+    <span id="spend" class="spend"></span>
     <span id="pulse" class="pulse"><span class="beacon"></span><span id="pulse-text">Connecting…</span></span>
+    <span id="clock" class="clock mono">--:--:--</span>
   </div>
 </header>
 <div id="banner" class="banner" hidden></div>
-<main id="app" class="wrap" aria-live="polite"></main>
+<div class="page">
+  <main id="floor" class="floor" aria-label="Factory floor"></main>
+  <aside id="log" class="logpane" aria-label="Factory log"></aside>
+</div>
+<div id="drawer" class="drawer" hidden></div>
 </body>
 </html>

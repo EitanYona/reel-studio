@@ -27,6 +27,8 @@ LIVE_WINDOW = timedelta(hours=24)   # "Live" shows posts of the last 24 hours
 LATE = timedelta(minutes=15)        # queued in Postiz this long after its slot: late
 STALLED = timedelta(minutes=10)     # jobs ready this long with no worker taking them: stalled
 TOPICS_SHOWN = 10
+ACTIVITY_WINDOW = timedelta(hours=24)   # the factory log: job events of the last day
+ACTIVITY_SHOWN = 40
 
 PLATFORMS = {"instagram": "IG", "instagram-standalone": "IG", "facebook": "FB", "tiktok": "TT",
              "youtube": "YT", "x": "X", "linkedin": "IN", "linkedin-page": "IN", "threads": "TH",
@@ -198,7 +200,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
                 "cost": round(costs.get(r["id"], 0.0), 4)}
 
         if r["status"] in ("parked", "failed"):
-            out["attention"].append(dict(base, kind=r["status"], reason=r["note"] or "",
+            out["attention"].append(dict(base, kind=r["status"], reason=r["note"] or "", stage=r["stage"],
                                          when=_iso(r["updated_at"])))
             continue
 
@@ -246,7 +248,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
             stages = _stages(ch, r["format"])
             stage = job.get("stage") or r["stage"]
             review = a.get("review")
-            out["production"].append(dict(base, stages=stages, stage=stage,
+            out["production"].append(dict(base, stages=stages, stage=stage, slot_at=_iso(r["slot_at"]),
                                           stage_index=stages.index(stage) if stage in stages else 0,
                                           job=job, started=_iso(r["created_at"]),
                                           review_round=int(review["version"]) + 1
@@ -265,11 +267,13 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
     services, stalled = _services(conn, settings, now, snap, kokoro)
     out["attention"] += stalled
 
+    titles = {v["id"]: v["title"] for k in ("production", "ready", "scheduled", "live", "attention")
+              for v in out[k] if v.get("id")}
     budget = (settings.get("limits") or {}).get("daily_budget_usd")
     return {
         "now": now.isoformat(),
-        "channels": [{"slug": s, "name": c.get("name") or s, "enabled": on[s]}
-                     for s, c in channels.items()],
+        "channels": _channel_cards(conn, channels, on, upnext, now),
+        "activity": _activity(conn, channels, now, titles),
         "spend": {"today": round(pipeline.cost_today(conn), 4),
                   "budget": float(budget) if budget not in (None, "") else None},
         "postiz": {k: snap[k] for k in ("enabled", "ok", "checked_at", "error")},
@@ -277,6 +281,106 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
         "upnext": upnext,
         **out,
     }
+
+
+# ---------- per channel ----------
+
+def _channel_cards(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], on: dict[str, bool],
+                   upnext: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """One summary per channel for the channel bins and tracks: pace and how many started today,
+    posting slots and platforms, topics left or the current season, and the last 7 days' spend."""
+    spend = {r["channel"]: float(r["usd"]) for r in conn.execute(
+        "select s.channel, sum(c.usd) as usd from costs c join stories s on s.id = c.story_id"
+        " where c.created_at > %s group by s.channel", (now - RECENT,))}
+    cards = []
+    for slug, ch in channels.items():
+        formats = []
+        for fmt in (list(ch.get("formats") or {}) or [None]):
+            try:
+                view = channel_view(ch, fmt)
+            except ValueError:
+                continue
+            pub = view.get("publish") or {}
+            try:
+                made = pipeline.produced_counts(conn, ch, fmt)
+            except Exception:  # noqa: BLE001 - a bad time zone must not blank the page
+                made = {"today": 0, "week": 0}
+            formats.append({
+                "format": fmt, "per_day": view.get("per_day") if fmt else ch.get("max_per_day"),
+                "per_week": view.get("per_week") if fmt else ch.get("max_per_week"),
+                "made_today": made["today"], "made_week": made["week"],
+                "slots": [str(x) for x in pub.get("slots") or []],
+                "platforms": [PLATFORM_NAMES.get(PLATFORMS.get(str(p.get("platform"))), str(p.get("platform")))
+                              for p in pub.get("platforms") or [] if isinstance(p, dict)]})
+        look = ch.get("look") if isinstance(ch.get("look"), dict) else {}
+        source = look.get("source") or ""
+        series = bible.uses_bible(ch)
+        cards.append({
+            "slug": slug, "name": ch.get("name") or slug, "enabled": on[slug],
+            "niche": ch.get("niche"), "kind": "series" if series else "videos",
+            "look": look.get("colors") or (ch.get("look") if isinstance(ch.get("look"), str) else None),
+            "skill": Path(str(source)).name if source else look.get("skill"),
+            "formats": formats,
+            "stages": _stages(ch, formats[0]["format"] if formats else None),
+            "topics_left": None if series else sum(g["left"] for g in upnext if g["channel"] == slug),
+            "season": _season(conn, ch, now) if series else None,
+            "spend_week": round(spend.get(slug, 0.0), 4)})
+    return cards
+
+
+def _season(conn: psycopg.Connection, ch: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """The approved season the stack is making: every episode with where it is."""
+    try:
+        b = bible.latest_approved(ch)
+        eps = bible.episodes(b) if b else []
+    except (OSError, ValueError):
+        return None
+    if not b:
+        return None
+    rows = {r["episode"]: r for r in conn.execute(
+        "select s.episode, s.status, p.slot_at, p.ref,"
+        " exists (select 1 from artifacts a where a.story_id = s.id and a.files ? 'final.mp4') as video"
+        " from stories s left join posts p on p.story_id = s.id"
+        " where s.channel = %s and s.episode is not null and (s.meta->>'season')::int = %s"
+        " and not coalesce((s.meta->>'preview')::boolean, false) order by s.id", (ch["slug"], b["season"]))}
+
+    def where(r: dict[str, Any] | None) -> str:
+        if not r:
+            return "todo"
+        if r["status"] in ("parked", "failed"):
+            return "attention"
+        if r["ref"]:
+            return "posted" if r["slot_at"] and r["slot_at"] <= now else "scheduled"
+        if r["video"] or r["status"] == "done":
+            return "ready"
+        return "production"
+    episodes = [{"n": e["n"], "title": e.get("title") or "", "arc": e.get("arc") or "", "state": where(rows.get(e["n"]))}
+                for e in eps]
+    return {"n": b["season"], "title": b.get("title") or "", "total": len(episodes),
+            "posted": sum(e["state"] == "posted" for e in episodes), "episodes": episodes}
+
+
+def _activity(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], now: datetime,
+              titles: dict[int, str]) -> list[dict[str, Any]]:
+    """The factory log: jobs that finished or started in the last day, newest first."""
+    since = now - ACTIVITY_WINDOW
+    out = []
+    for r in conn.execute(
+            "select j.story_id, j.stage, j.role, j.status, j.attempts, j.last_error, j.locked_at, j.finished_at,"
+            " s.channel, s.topic, s.episode from jobs j join stories s on s.id = j.story_id"
+            " where not coalesce((s.meta->>'preview')::boolean, false)"
+            " and (j.finished_at > %s or (j.status = 'running' and j.locked_at > %s))"
+            " order by coalesce(j.finished_at, j.locked_at) desc limit %s", (since, since, ACTIVITY_SHOWN)):
+        at = r["finished_at"] or r["locked_at"]
+        took = (r["finished_at"] - r["locked_at"]).total_seconds() if r["finished_at"] and r["locked_at"] else None
+        err = (r["last_error"] or "").strip()
+        out.append({"at": _iso(at), "id": r["story_id"], "channel": r["channel"],
+                    "channel_name": (channels.get(r["channel"]) or {}).get("name") or r["channel"],
+                    "title": titles.get(r["story_id"]) or r["topic"], "episode": r["episode"],
+                    "stage": r["stage"], "status": r["status"], "attempt": r["attempts"],
+                    "seconds": round(took) if took is not None else None,
+                    "error": err.splitlines()[-1][:200] if r["status"] == "failed" and err else None})
+    return out
 
 
 def _upnext(conn: psycopg.Connection, settings: dict[str, Any],

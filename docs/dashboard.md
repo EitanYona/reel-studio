@@ -1,7 +1,8 @@
 # Status dashboard
 
-One page in the browser that shows, for every channel, what is being made right now, what is ready,
-what goes live next and when, and what is stuck.
+One page in the browser that shows the factory: each channel is a production line, each pipeline stage
+is a station, and every video sits at the station it is at now. It shows what is being made right now,
+what is ready, what goes live next and when, and what is stuck.
 
 Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.sh up` start it with the rest).
 
@@ -9,8 +10,19 @@ Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.s
 > It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
 > login, VPN or tunnel in front of it.
 
-It is view-only: you can filter by channel and by bucket, search by title, play a video and download it.
+It is view-only: you can pick a channel, a stage or a video, play a video and download it.
 Nothing on the page changes anything.
+
+## The layout
+
+| Part | What it shows |
+|---|---|
+| **Top bar** | Autopilot on or off (how many lines are running), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
+| **Factory floor** | A grid: one row per channel (its production line), one column per station: Up next, then every pipeline stage (script, review, voice, render, publish), then Ready, Scheduled and Posted (last 24 h). Each station header has its count and says "working now", with a moving stripe, when a job runs there. Each video is a card at its station; a running one has a moving stripe, a stopped one or one with a failed post is red. The row header shows the line running or stopped and made today against the pace. Up next shows the topics left and the next one, or for a series the next episode of the season. Click a row to see only that line. Above the grid: on the line, ready, scheduled and needs-you counts, and the problems that belong to no video (a stalled queue, a channel out of topics). |
+| **Factory log** (right) | Job events of the last 24 hours: a stage started, done and how long it took, or failed and why. |
+| **Video panel** | Click a card or a log line: the player (or cover), every station with its time and cost, slot, platforms and caption, download buttons. Esc closes it. |
+
+Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
 
 ## How it runs
 

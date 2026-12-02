@@ -1,16 +1,21 @@
-// Reel Studio status dashboard. Read-only: it only GETs /api/status, /api/videos/<id> and /media.
-// All text goes in through textContent (h() below), never innerHTML.
+// Reel Studio dashboard: the factory floor. Each channel is a production line (a row); the stages are
+// stations (columns); every video sits at the station it is at now. Read-only: it only GETs
+// /api/status, /api/videos/<id> and /media. All text goes in through textContent (h() below), never
+// innerHTML; styles go through the CSSOM.
 "use strict";
 
 const REFRESH_MS = 5000;
-const STAGE_WORDS = { script: "Writing", review: "Review", voice: "Voice", render: "Rendering", publish: "Publishing" };
-const BUCKET_WORDS = { production: "In production", ready: "Ready", scheduled: "Scheduled", live: "Live", attention: "Needs attention" };
+const DEFAULT_STAGES = ["script", "review", "voice", "render", "publish"];
+const STAGE_WORDS = { script: "Script", review: "Review", voice: "Voice", render: "Render", publish: "Publish" };
 const KIND_WORDS = {
-  parked: "Parked", failed: "Failed", post_failed: "post failed", post_missing: "post missing in Postiz",
-  post_late: "still queued", stalled: "Queue stalled", topics_low: "Running out of topics", topics_out: "Out of topics",
+  parked: "Parked", failed: "Failed", post_failed: "Post failed", post_missing: "Post missing in Postiz",
+  post_late: "Post is late", stalled: "Queue stalled", topics_low: "Running out of topics", topics_out: "Out of topics",
 };
+const PLAT_WORDS = { published: "posted", queued: "queued", failed: "failed", missing: "missing", unknown: "unknown", draft: "draft" };
+const BUCKET = { production: ["In production", "var(--prod)"], ready: ["Ready", "var(--ready)"], scheduled: ["Scheduled", "var(--sched)"],
+  live: ["Posted", "var(--live)"], attention: ["Needs you", "var(--bad)"] };
 
-const state = { data: null, video: null, error: null, q: "", channel: "", lastOk: null, timer: null };
+const state = { data: null, video: null, error: null, lastOk: null, sel: null, ch: null };
 
 // ---------- tiny DOM helper ----------
 function h(tag, attrs, ...kids) {
@@ -28,371 +33,288 @@ function h(tag, attrs, ...kids) {
   }
   return el;
 }
-const svg = (inner, size = 15) => {
-  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  s.setAttribute("width", size); s.setAttribute("height", size); s.setAttribute("viewBox", "0 0 24 24");
-  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2");
-  s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); s.setAttribute("aria-hidden", "true");
-  for (const d of inner) { const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.append(p); }
-  return s;
-};
-const ICON = {
-  warn: ["M12 3l9.5 17h-19z", "M12 10v4", "M12 17.5v.01"],
-  back: ["M15 18l-6-6 6-6"],
-  down: ["M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"],
-};
+const $ = (id) => document.getElementById(id);
+const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
 
-// ---------- time ----------
-const minute = 60000;
-function rel(iso, now = Date.now()) {
-  const ms = new Date(iso).getTime() - now;
-  const future = ms >= 0;
-  let m = Math.round(Math.abs(ms) / minute);
-  if (m < 1) return future ? "now" : "just now";
-  let s;
-  if (m < 60) s = `${m} min`;
-  else if (m < 60 * 24) { const hh = Math.floor(m / 60), mm = m % 60; s = mm ? `${hh} h ${mm} min` : `${hh} h`; }
-  else { const d = Math.round(m / 1440); s = d === 1 ? "1 day" : `${d} days`; }
-  return future ? `in ${s}` : `${s} ago`;
+// ---------- time and money ----------
+const pad = (n) => String(n).padStart(2, "0");
+function clock(iso) { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function when(iso, now = Date.now()) {
+  const d = new Date(iso), t = new Date(now);
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+  const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+  return `${day} ${clock(iso)}`;
 }
-function clock(iso) {
-  const d = new Date(iso), now = new Date();
-  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return t;
-  const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
-  if (d.toDateString() === tomorrow.toDateString()) return `Tomorrow ${t}`;
-  if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${t}`;
-  return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${t}`;
+function ago(iso, now = Date.now()) {
+  const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim();
 }
-function countdown(iso, now = Date.now()) {
-  let s = Math.max(0, Math.round((new Date(iso).getTime() - now) / 1000));
-  const hh = Math.floor(s / 3600); s -= hh * 3600;
-  const mm = Math.floor(s / 60); s -= mm * 60;
-  const pad = (n) => String(n).padStart(2, "0");
-  return hh ? `${hh}:${pad(mm)}:${pad(s)}` : `${pad(mm)}:${pad(s)}`;
-}
-const money = (n) => `$${(n || 0).toFixed(2)}`;
-
-// ---------- pieces ----------
-function artClass(seed) {
-  let x = 0;
-  for (const c of String(seed)) x = (x * 31 + c.charCodeAt(0)) >>> 0;
-  return `art-${x % 7}`;
-}
-function cover(v, small) {
-  const kids = [];
-  if (v.cover) kids.push(h("img", { src: v.cover, alt: "", loading: "lazy" }));
-  if (v.episode) kids.push(h("span", { class: "ep" }, `E${v.episode}`));
-  return h("div", { class: `cover${small ? " s" : ""} ${v.cover ? "" : artClass(v.channel + ":" + (v.topic || v.title || ""))}` }, kids);
-}
-function plats(list) {
-  return h("div", { class: "plats" }, (list || []).map((p) =>
-    h("span", { class: `plat p-${p.state}`, title: `${p.name}: ${p.state}${p.error ? " · " + p.error : ""}` }, p.label)));
-}
-function channelLine(v) {
-  return h("span", { class: "ch" }, v.channel_name + (v.format && v.format !== "shorts" ? ` · ${v.format}` : ""));
-}
-function link(v, cls, kids) { return h("a", { href: `#/video/${v.id}`, class: cls }, kids); }
-
-function jobText(v) {
-  const j = v.job || {}, stage = STAGE_WORDS[v.stage] || v.stage || "Next step";
-  if (j.status === "running") return { text: `${stage} · ${rel(j.since).replace(" ago", "")}`, tone: "now" };
-  if (j.status === "waiting") return { text: `Waiting: ${j.reason}${j.run_after ? " · " + rel(j.run_after) : ""}`, tone: "wait" };
-  if (j.status === "retrying") return { text: `${stage} · retry ${j.attempt} of ${j.max_attempts} ${rel(j.run_after)}`, tone: "wait" };
-  if (j.status === "queued") return { text: `${stage} · queued`, tone: "now" };
-  return { text: `${stage} · next check`, tone: "now" };
-}
-function segs(v, tone) {
-  const n = Math.max(1, (v.stages || []).length);
-  return h("div", { class: "seg", "aria-hidden": "true" }, Array.from({ length: n }, (_, i) =>
-    h("span", { class: i < v.stage_index ? "done" : i === v.stage_index ? tone : "" })));
+const money = (x) => `$${(+x || 0).toFixed(2)}`;
+function secs(n) { if (n == null) return ""; return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60 ? (n % 60) + " s" : ""}`.trim(); }
+function chColor(slug) {
+  let x = 0; for (const c of slug) x = (x * 31 + c.charCodeAt(0)) % 360;
+  return { a: `hsl(${x} 62% 50%)`, b: `hsl(${(x + 40) % 360} 58% 18%)` };
 }
 
-// ---------- filters ----------
-function matches(v) {
-  if (state.channel && v.channel !== state.channel) return false;
-  if (!state.q) return true;
-  const hay = `${v.title || ""} ${v.topic || ""} ${v.channel_name || ""}`.toLowerCase();
-  return hay.includes(state.q);
+// ---------- shaping: where each video is ----------
+function placed(d) {
+  // every video once, at the station it is at; a failed post marks the video, it does not move it
+  const map = new Map();
+  const put = (v, at) => { if (v.id && !map.has(v.id)) map.set(v.id, { ...v, at, issue: null }); };
+  d.production.forEach((v) => put(v, v.stage || "script"));
+  d.ready.forEach((v) => put(v, "ready"));
+  d.scheduled.forEach((v) => put(v, "sched"));
+  d.live.forEach((v) => put(v, "live"));
+  d.attention.forEach((a) => {
+    if (!a.id) return;
+    if (map.has(a.id)) map.get(a.id).issue = a;
+    else map.set(a.id, { ...a, at: a.stage || "script", issue: a });
+  });
+  return [...map.values()];
 }
-
-// ---------- overview ----------
-function column(name, color, items, render, emptyText) {
-  return h("div", { class: "col" },
-    h("div", { class: "colhead" }, h("span", { class: "dot", style: `background:${color}` }), name, h("span", { class: "count" }, items.length)),
-    items.length ? items.map(render) : h("div", { class: "empty" }, emptyText));
-}
-
-function overview(d) {
-  const now = Date.now();
-  const prod = d.production.filter(matches), ready = d.ready.filter(matches);
-  const sched = d.scheduled.filter(matches), live = d.live.filter(matches);
-  const att = d.attention.filter((a) => !state.channel || !a.channel || a.channel === state.channel)
-    .filter((a) => !state.q || matches(a));
-  const up = d.upnext.filter((g) => !state.channel || g.channel === state.channel);
-  const upCount = up.reduce((n, g) => n + g.left, 0);
-  const next = sched.find((v) => new Date(v.slot_at).getTime() > now) || null;
-  const date = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
-  const chCount = state.channel ? 1 : d.channels.length;
-
-  const svcBad = d.services.filter((s) => s.state !== "ok");
-  const budget = d.spend.budget;
-  const pct = budget ? Math.min(100, (d.spend.today / budget) * 100) : 0;
-
+function stationList(d) {
+  const seen = [];
+  for (const c of d.channels) for (const s of c.stages || []) if (!seen.includes(s)) seen.push(s);
+  for (const v of d.production) for (const s of v.stages || []) if (!seen.includes(s)) seen.push(s);
+  const stages = seen.length ? seen : DEFAULT_STAGES;
   return [
-    h("div", { class: "pagehead" },
-      h("div", { class: "stack" }, h("span", { class: "eyebrow" }, date),
-        h("h1", {}, `Today across ${chCount} channel${chCount === 1 ? "" : "s"}`)),
-      h("span", { class: "muted", style: "font-size:13px" }, "View only")),
-
-    h("section", { class: "tiles", "aria-label": "Summary" },
-      next
-        ? link(next, "tile row", [cover(next),
-            h("div", { class: "stack", style: "gap:4px;min-width:0" },
-              h("span", { class: "eyebrow" }, "Next to go live"),
-              h("span", { class: "big", style: "color:var(--sched)", "data-rel": next.slot_at }, rel(next.slot_at).replace("in ", "")),
-              h("span", { style: "font-size:13px;color:var(--text-2);line-height:1.35" }, `${clock(next.slot_at)} · ${next.title}`))])
-        : h("div", { class: "tile" }, h("span", { class: "eyebrow" }, "Next to go live"),
-            h("span", { class: "headline" }, "Nothing scheduled"),
-            h("span", { class: "muted", style: "font-size:13px" }, ready.length ? `${ready.length} ready, waiting for a slot` : "Finished videos show up here")),
-      h("div", { class: "tile" }, h("span", { class: "eyebrow" }, "Now"),
-        h("div", { class: "nums" },
-          h("div", {}, h("span", { class: "big" }, live.length), h("small", {}, "live, last 24 h")),
-          h("div", {}, h("span", { class: "big" }, sched.length), h("small", {}, "scheduled")),
-          h("div", {}, h("span", { class: "big" }, prod.length), h("small", {}, "in production")))),
-      h("div", { class: "tile" }, h("span", { class: "eyebrow" }, "AI spend today"),
-        h("div", { style: "display:flex;align-items:baseline;gap:6px" },
-          h("span", { class: "big" }, money(d.spend.today)),
-          budget ? h("span", { class: "mono muted", style: "font-size:14px" }, `/ ${money(budget)}`) : h("span", { class: "muted", style: "font-size:13px" }, "no daily limit")),
-        budget ? h("div", { class: `bar${pct >= 100 ? " over" : ""}` }, h("span", { style: `width:${pct.toFixed(1)}%` })) : null),
-      h("div", { class: "tile" }, h("span", { class: "eyebrow" }, "System"),
-        h("span", { class: "headline" },
-          h("span", { class: "dot", style: `width:9px;height:9px;background:${svcBad.length ? "var(--warn)" : "var(--live)"}` }),
-          svcBad.length ? `${svcBad.length} need${svcBad.length === 1 ? "s" : ""} a look` : "All services running"),
-        h("div", { class: "svc" }, d.services.map((s) =>
-          h("span", { title: s.note }, h("span", { class: "dot", style: `background:${s.state === "ok" ? "var(--live)" : "var(--warn)"}` }), `${s.name} · ${s.note}`))))),
-
-    att.length ? h("section", { class: "attention", "aria-label": "Needs attention" },
-      h("div", { class: "head" }, h("span", { style: "color:#fb8a6b;display:flex" }, svg(ICON.warn, 18)),
-        h("h2", {}, "Needs attention"), h("span", { class: "count", style: "margin-left:0;background:rgba(251,113,79,0.15);color:var(--warn-soft)" }, att.length)),
-      h("div", { class: "alist" }, att.map(alertCard))) : null,
-
-    h("section", { class: "board", "aria-label": "Videos by status" },
-      column("Up next", "var(--next)", up, topicGroup, "No topic lists yet"),
-      column("In production", "var(--prod)", prod, prodCard, "Nothing in production"),
-      column("Ready", "var(--ready)", ready, readyCard, "No finished videos waiting"),
-      column("Scheduled", "var(--sched)", sched, schedCard, "Nothing scheduled"),
-      column("Live · last 24 h", "var(--live)", live, liveCard, "Nothing went live in the last 24 hours")),
-
-    d.postiz.enabled ? h("div", { class: "legend" },
-      h("span", {}, h("span", { class: "plat p-published" }, "IG"), "published"),
-      h("span", {}, h("span", { class: "plat p-queued" }, "IG"), "queued in Postiz"),
-      h("span", {}, h("span", { class: "plat p-failed" }, "IG"), "failed"),
-      h("span", {}, h("span", { class: "plat p-unknown" }, "IG"), "Postiz status unavailable")) : null,
+    { key: "next", label: "Up next", color: "var(--mute)" },
+    ...stages.map((s) => ({ key: s, label: STAGE_WORDS[s] || s, color: "var(--prod)", work: true })),
+    { key: "ready", label: "Ready", color: "var(--ready)" },
+    { key: "sched", label: "Scheduled", color: "var(--sched)" },
+    { key: "live", label: "Posted · 24 h", color: "var(--live)" },
   ];
 }
-
-function topicGroup(g) {
-  return h("div", { class: "topicgroup" },
-    h("div", { class: "top-row" }, h("span", { class: "ch" }, g.channel_name + (g.format ? ` · ${g.format}` : "")),
-      h("span", { class: `left${g.enabled && g.days_left < 2 ? " low" : ""}` },
-        g.left ? `${g.left} left${g.days_left < 2 ? ` · about ${g.days_left} day${g.days_left === 1 ? "" : "s"}` : ""}` : "none left")),
-    h("span", { class: "why" }, g.why),
-    g.topics.length ? h("ol", { class: "topics" }, g.topics.map((t, i) =>
-      h("li", {}, h("span", { class: "n" }, String(i + 1).padStart(2, "0")), t))) : null,
-    g.left > g.topics.length ? h("span", { class: "more" }, `+ ${g.left - g.topics.length} more`) : null);
-}
-function prodCard(v) {
-  const s = jobText(v);
-  return link(v, "vcard", [cover(v), h("div", { class: "vbody" }, channelLine(v), h("span", { class: "vt" }, v.title),
-    segs(v, s.tone), h("span", { class: "state", style: s.tone === "wait" ? "color:var(--sched-soft)" : "color:var(--prod-soft)", "data-job": v.id }, s.text))]);
-}
-function readyCard(v) {
-  return link(v, "vcard", [cover(v), h("div", { class: "vbody" }, channelLine(v), h("span", { class: "vt" }, v.title),
-    h("span", { class: "state", style: "margin-top:auto" }, v.waiting),
-    h("span", { class: "muted", style: "font-size:12px" }, `Finished ${clock(v.finished)}`))]);
-}
-function schedCard(v) {
-  const soon = new Date(v.slot_at).getTime() - Date.now() < 60 * minute;
-  return link(v, "vcard", [cover(v), h("div", { class: "vbody" },
-    h("div", { class: "when" }, h("span", { class: "t mono" }, clock(v.slot_at)),
-      h("span", { class: `rel${soon ? " soon" : ""}`, "data-rel": v.slot_at }, rel(v.slot_at))),
-    h("span", { class: "vt" }, v.title), channelLine(v), plats(v.platforms))]);
-}
-function liveCard(v) {
-  return link(v, "vcard", [cover(v), h("div", { class: "vbody" },
-    h("span", { class: "mono muted", style: "font-size:13px" }, clock(v.slot_at)),
-    h("span", { class: "vt" }, v.title), channelLine(v), plats(v.platforms))]);
-}
-function alertCard(a) {
-  const kind = a.platform ? `${a.platform} ${KIND_WORDS[a.kind] || a.kind}` : (KIND_WORDS[a.kind] || a.kind);
-  const body = h("div", { class: "vbody" },
-    h("div", { style: "display:flex;align-items:center;gap:8px" }, h("span", { class: "kind" }, kind),
-      a.when ? h("span", { class: "muted", style: "font-size:12px;margin-left:auto" }, clock(a.when)) : null),
-    h("span", { class: "vt" }, a.title), a.channel_name && a.id ? channelLine(a) : null,
-    a.reason ? h("span", { class: "why" }, a.reason) : null);
-  return a.id ? link(a, "vcard alert", [cover(a, true), body]) : h("div", { class: "vcard alert" }, body);
+const running = (v) => v.job && v.job.status === "running";
+function pace(c) {
+  const f = c.formats || [];
+  return { made: f.reduce((a, x) => a + (x.made_today || 0), 0), per: f.reduce((a, x) => a + (+x.per_day || 0), 0),
+    slots: [...new Set(f.flatMap((x) => x.slots || []))], plats: [...new Set(f.flatMap((x) => x.platforms || []))] };
 }
 
-// ---------- one video ----------
-function videoPage(v) {
-  const now = Date.now();
-  const wide = v.format === "long";
-  const media = v.video
-    ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
-    : v.cover ? h("img", { src: v.cover, alt: "" }) : null;
-  const poster = h("div", { class: `poster${wide ? " wide" : ""} ${v.cover || v.video ? "" : artClass(v.channel + ":" + v.topic)}` },
-    media,
-    !v.video ? h("div", { class: "shade" }) : null,
-    !v.video && v.episode ? h("span", { class: "badge l" }, `Episode ${v.episode}`) : null,
-    !v.video ? h("span", { class: "notyet" }, v.bucket === "production" ? "The video is not rendered yet" : "") : null,
-    !v.video && !v.cover ? h("p", { class: "ptitle" }, v.title) : null);
-
-  const dl = (href, label) => h("a", { class: `btn${href ? "" : " disabled"}`, href: href ? `${href}?download=1` : null, download: true }, svg(ICON.down), label);
-
-  const goes = v.slot_at ? h("section", { class: "panel" },
-    h("div", { class: "row" },
-      h("div", { class: "stack" },
-        h("span", { class: "eyebrow" }, `${new Date(v.slot_at).getTime() > now ? "Goes live" : "Slot was"} ${clock(v.slot_at)}`),
-        new Date(v.slot_at).getTime() > now
-          ? h("span", { class: "countdown", "data-countdown": v.slot_at }, countdown(v.slot_at))
-          : h("span", { class: `countdown${v.bucket === "live" ? " live" : ""}` }, v.bucket === "live" ? "Live" : rel(v.slot_at))),
-      h("span", { class: "muted", style: "font-size:12px" },
-        v.postiz.enabled ? (v.postiz.ok ? `Postiz checked ${rel(v.postiz.checked_at)}` : v.postiz.ok === null ? "Postiz not checked yet" : "Postiz status unavailable") : "")),
-    v.platforms.length ? h("div", { class: "pgrid" }, v.platforms.map((p) => h("div", { class: "pbox" },
-      h("span", { class: "name" }, p.name),
-      h("span", { class: `pill p-${p.state}`, style: "align-self:flex-start" }, stateWord(p.state)),
-      p.error ? h("span", { class: "err" }, p.error) : null,
-      p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open the post") : null))) : null)
-    : h("section", { class: "panel" }, h("h2", {}, "Where it is now"),
-        h("p", { class: "caption", style: "font-size:14px;color:var(--muted)" }, whereNow(v)));
-
-  const steps = h("section", { class: "panel" },
-    h("div", { class: "row" }, h("h2", {}, "Production"), h("span", { class: "muted", style: "font-size:13px" },
-      "AI cost ", h("span", { class: "mono", style: "color:var(--text)" }, money(v.cost)))),
-    h("ol", { class: "timeline" }, v.steps.map((s) => h("li", {},
-      h("div", { class: "rail" }, h("span", { class: `knot ${s.state === "current" && v.status !== "active" ? "bad" : s.state}` }), h("span", { class: "wire" })),
-      h("div", { class: "step" },
-        h("div", { class: "what" }, h("span", { class: "name" }, s.stage), h("span", { class: "sub" }, stepText(v, s))),
-        h("span", { class: "at mono" }, s.at ? clock(s.at) : ""),
-        h("span", { class: "usd mono" }, s.cost ? money(s.cost) : ""))))));
-
-  return h("div", { class: "stack", style: "gap:24px", "data-video": String(v.id), "data-media": `${v.video}|${v.cover}` },
-    h("a", { class: "back", href: "#/" }, svg(ICON.back), "Status"),
-    h("div", { class: "detail" },
-      h("section", { class: "media" }, poster, h("div", { class: "btns" }, dl(v.video, "Video"), dl(v.cover, "Cover"))),
-      h("div", { class: "info" },
-        h("div", { class: "stack", style: "gap:12px" },
-          h("div", { class: "meta" }, h("span", { class: `pill b-${v.bucket}` }, BUCKET_WORDS[v.bucket] || v.bucket),
-            [v.channel_name, v.episode ? `Episode ${v.episode}` : null, v.format, v.seconds ? `${Math.round(v.seconds)} s` : null].filter(Boolean).join(" · ")),
-          h("h1", {}, v.title),
-          v.title !== v.topic ? h("p", { class: "lede" }, `Topic: ${v.topic}`) : null,
-          v.note && v.status !== "active" ? h("p", { class: "lede", style: "color:var(--warn-soft)" }, v.note) : null),
-        goes, steps,
-        v.caption ? h("section", { class: "panel" }, h("h2", {}, "Caption"), h("p", { class: "caption" }, v.caption)) : null)));
+// ---------- top bar ----------
+function topBar(d) {
+  const on = d.channels.filter((c) => c.enabled);
+  const auto = $("auto");
+  auto.className = `auto ${on.length ? "on" : ""}`;
+  auto.textContent = on.length ? `Autopilot on · ${on.length} of ${d.channels.length} line${d.channels.length === 1 ? "" : "s"} on` : "Autopilot off · every line is off";
+  $("svc").replaceChildren(...d.services.map((s) => h("span", { class: `sv ${s.state}`, title: `${s.name}: ${s.note}` }, s.name)));
+  const b = d.spend.budget;
+  $("spend").replaceChildren("Spend today ", h("b", { class: "mono" }, money(d.spend.today)), b ? ` of ${money(b)}` : "",
+    b ? h("span", { class: "meter" }, h("i", { style: `width:${Math.min(100, d.spend.today / b * 100)}%` })) : null);
 }
-function stateWord(s) {
-  return { published: "Published", queued: "Queued in Postiz", failed: "Failed", missing: "Not found in Postiz",
-    unknown: "Status unavailable", draft: "Draft in Postiz" }[s] || s;
+
+// ---------- the floor ----------
+function thumb(v) {
+  const col = chColor(v.channel);
+  return h("span", { class: "thumb", style: `background:linear-gradient(160deg,${col.a},${col.b})` },
+    v.cover ? h("img", { src: v.cover, alt: "", loading: "lazy" }) : null);
 }
-function stepText(v, s) {
-  if (s.state === "current") {
-    if (v.status !== "active") return v.note || "Stopped here";
-    return jobText({ ...v, stage: s.stage }).text;
+function card(v) {
+  const run = running(v);
+  let meta;
+  if (v.issue) meta = h("span", { class: "why" }, `${KIND_WORDS[v.issue.kind] || "Needs you"}${v.issue.platform ? " · " + v.issue.platform : ""}`);
+  else if (v.at === "ready") meta = v.slot_at ? `takes ${when(v.slot_at)}` : (v.waiting || "waiting for a slot");
+  else if (v.at === "sched") meta = `goes out ${when(v.slot_at)}`;
+  else if (v.at === "live") meta = `posted ${when(v.slot_at)}`;
+  else if (run) meta = `working · ${ago(v.job.since)}`;
+  else meta = v.job && v.job.status === "retrying" ? "retrying" : v.job && v.job.status === "waiting" ? "waiting" : "queued";
+  return h("button", { class: `card ${v.issue ? "bad" : ""} ${run ? "run" : ""} ${state.sel === v.id ? "on" : ""}`, title: v.title, onclick: () => go(`#/video/${v.id}`) },
+    thumb(v),
+    h("span", { class: "cb" }, h("span", { class: "ct" }, v.episode ? `Ep ${v.episode} · ${v.title}` : v.title), h("span", { class: "cm" }, meta)),
+    run ? h("span", { class: "belt", "aria-hidden": "true" }) : null);
+}
+function nextCell(d, c) {
+  if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("code", {}, `channel on ${c.slug}`));
+  if (c.season) {
+    const nx = c.season.episodes.find((e) => e.state === "todo");
+    return h("div", { class: "nx" }, h("b", {}, nx ? `Ep ${nx.n}` : "Season done"), h("span", {}, nx ? nx.title : `Season ${c.season.n} is all made`),
+      h("span", { class: "dim" }, `Season ${c.season.n} · ${c.season.posted}/${c.season.total} posted`));
   }
-  if (s.state === "done") {
-    const m = s.meta || {};
-    if (s.stage === "review") return m.passed === false ? `Failed, round ${s.version}` : `Passed${s.version > 1 ? ` on round ${s.version}` : ""}`;
-    if (s.stage === "publish") return m.posted === false ? `Not posted${m.reason ? ": " + m.reason : ""}` : "Sent to Postiz";
-    return s.version > 1 ? `Done, version ${s.version}` : "Done";
-  }
-  return "Not started";
+  const g = (d.upnext || []).filter((x) => x.channel === c.slug);
+  const first = g.flatMap((x) => x.topics)[0];
+  const left = g.reduce((a, x) => a + x.left, 0);
+  return h("div", { class: `nx ${left < 3 ? "low" : ""}` }, h("b", {}, `${left} topic${left === 1 ? "" : "s"}`), first ? h("span", {}, first) : null,
+    g[0] ? h("span", { class: "dim" }, g[0].why) : null);
 }
-function whereNow(v) {
-  if (v.bucket === "attention") return v.note || "Stopped. See the step marked in orange.";
-  if (v.bucket === "ready") return v.job && v.job.reason ? `Finished. Waiting: ${v.job.reason}` : "Finished, waiting for its slot.";
-  if (v.bucket === "production") return jobText({ ...v, stage: (v.job && v.job.stage) || (v.steps.find((s) => s.state === "current") || {}).stage }).text;
-  return "";
+function floor(d) {
+  const st = stationList(d), all = placed(d);
+  const lines = state.ch ? d.channels.filter((c) => c.slug === state.ch) : d.channels;
+  const grid = h("div", { class: "grid", style: `grid-template-columns:160px repeat(${st.length}, minmax(108px, 1fr))` });
+  // station headers
+  grid.append(h("div", { class: "corner" }, h("span", {}, "Line"), h("span", { class: "dim" }, "station →")));
+  st.forEach((s, i) => {
+    const here = all.filter((v) => v.at === s.key && lines.some((c) => c.slug === v.channel));
+    const busy = here.some(running);
+    const n = s.key === "next" ? lines.reduce((a, c) => a + (c.topics_left || 0), 0) : here.length;
+    grid.append(h("div", { class: `stn ${busy ? "busy" : ""}`, style: `--k:${s.color}` },
+      h("span", { class: "sn" }, h("span", { class: "idx mono" }, String(i).padStart(2, "0")), s.label),
+      h("b", { class: "mono" }, String(n)),
+      h("span", { class: "sl" }, s.key === "next" ? "topics waiting" : busy ? "working now" : s.work ? "idle" : ""),
+      i < st.length - 1 ? h("span", { class: "arrow", "aria-hidden": "true" }) : null));
+  });
+  // one row per channel
+  for (const c of lines) {
+    const p = pace(c), col = chColor(c.slug);
+    const mine = all.filter((v) => v.channel === c.slug);
+    const ls = lineState(d, c, mine);
+    grid.append(h("button", { class: `line ${c.enabled ? "" : "stopped"} ${state.ch === c.slug ? "on" : ""}`, onclick: () => go(state.ch === c.slug ? "#/" : `#/channel/${c.slug}`) },
+      h("span", { class: "lh" }, h("span", { class: "sw", style: `background:linear-gradient(140deg,${col.a},${col.b})` }, c.name[0]),
+        h("span", { class: "ln" }, h("b", {}, c.name), h("span", { class: `lamp ${ls.cls}` }, ls.text))),
+      ls.why ? h("span", { class: "lwhy" }, ls.why) : null,
+      h("span", { class: "pace" }, h("span", { class: "dim" }, "Today"), h("b", { class: "mono" }, `${p.made}/${p.per || "–"}`),
+        h("span", { class: "bar" }, h("i", { style: `width:${p.per ? Math.min(100, p.made / p.per * 100) : 0}%` }))),
+      h("span", { class: "dim small" }, [c.kind === "series" ? "Series" : null, p.slots.length ? `slots ${p.slots.join(", ")}` : null].filter(Boolean).join(" · "))));
+    st.forEach((s) => {
+      const here = mine.filter((v) => v.at === s.key);
+      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""}` },
+        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : h("span", { class: "none" }, "·")));
+    });
+  }
+  const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
+    issues: all.filter((v) => v.issue).length + d.attention.filter((a) => !a.id).length };
+  const c = state.ch ? d.channels.find((x) => x.slug === state.ch) : null;
+  $("floor").replaceChildren(
+    h("div", { class: "fhead" },
+      h("div", {}, h("h1", {}, c ? c.name : "Factory floor"),
+        h("p", {}, c ? "One production line. Click the line again to see every channel." : `${d.channels.length} production lines. Each video sits at the station it is at now.`)),
+      h("div", { class: "kpis" },
+        kpi("On the line", totals.work, `${totals.run} working now`, "var(--prod)"),
+        kpi("Ready to go out", all.filter((v) => v.at === "ready").length, "waiting for a slot", "var(--ready)"),
+        kpi("Scheduled", all.filter((v) => v.at === "sched").length, nextPost(all), "var(--sched)"),
+        kpi("Needs you", totals.issues, totals.issues ? "see the red cards" : "all clear", "var(--bad)"))),
+    ...[issuesBox(d)].filter(Boolean),
+    h("div", { class: "gridwrap" }, grid));
+}
+// what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
+function lineState(d, c, mine) {
+  if (!c.enabled) return { cls: "", text: "Off", why: null };
+  const run = mine.filter(running);
+  if (run.length) return { cls: "on", text: `Working · ${[...new Set(run.map((v) => STAGE_WORDS[v.at] || v.at))].join(", ")}`, why: null };
+  const made = mine.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue);
+  if (made.length) return { cls: "wait", text: "Queued", why: made[0].job && made[0].job.reason ? made[0].job.reason : "waiting for a free worker" };
+  const g = (d.upnext || []).find((x) => x.channel === c.slug);
+  return { cls: "idle", text: "Idle", why: g ? g.why : c.season ? "waiting for the next episode to start" : null };
+}
+function kpi(label, n, sub, k) { return h("div", { class: "kpi", style: `--k:${k}` }, h("span", { class: "kl" }, label), h("b", { class: "mono" }, String(n)), h("span", { class: "dim" }, sub)); }
+function nextPost(all) {
+  const n = all.filter((v) => v.at === "sched" && v.slot_at).sort((a, b) => a.slot_at.localeCompare(b.slot_at))[0];
+  return n ? `next ${when(n.slot_at)}` : "nothing booked";
+}
+function issuesBox(d) {
+  const general = d.attention.filter((a) => !a.id && (!state.ch || !a.channel || a.channel === state.ch));
+  if (!general.length) return null;
+  return h("div", { class: "issues" }, general.map((a) => h("div", { class: "issue" }, h("b", {}, a.title), h("span", {}, a.reason))));
+}
+
+// ---------- factory log ----------
+function factoryLog(d) {
+  const list = (d.activity || []).filter((a) => !state.ch || a.channel === state.ch);
+  $("log").replaceChildren(h("div", { class: "lhd" }, h("b", {}, "Factory log"), h("span", { class: "dim" }, "last 24 h")),
+    list.length ? h("ol", { class: "log" }, list.map((a) => h("li", { class: a.status },
+      h("span", { class: "lt mono" }, clock(a.at)),
+      h("button", { class: "lb", onclick: () => go(`#/video/${a.id}`) },
+        h("span", {}, h("b", {}, STAGE_WORDS[a.stage] || a.stage), " ",
+          a.status === "running" ? "started" : a.status === "failed" ? `failed${a.attempt > 1 ? ` (try ${a.attempt})` : ""}` : `done${a.seconds ? ` in ${secs(a.seconds)}` : ""}`),
+        h("span", { class: "dim" }, `${a.title} · ${a.channel_name}`),
+        a.error ? h("span", { class: "err" }, a.error) : null))))
+      : h("p", { class: "dim pad" }, "Nothing happened in the last 24 hours."));
+}
+
+// ---------- one video: side drawer ----------
+function drawer() {
+  const el = $("drawer");
+  if (!state.sel) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
+  el.hidden = false;
+  const v = state.video;
+  if (!v) { if (!el.dataset.key) el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
+  const key = `${v.id}|${v.video}|${v.cover}`;
+  const media = el.querySelector(".dmedia");
+  const body = videoBody(v);
+  if (el.dataset.key === key && media) { el.querySelector(".dbody").replaceWith(body); return; }   // keep the player playing
+  el.dataset.key = key;
+  const col = chColor(v.channel), wide = v.format === "long";
+  el.replaceChildren(
+    h("div", { class: "dhead" }, h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
+      h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(state.ch ? `#/channel/${state.ch}` : "#/"), "aria-label": "Close" }, "✕")),
+    h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
+      v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
+        : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file")),
+    body);
+}
+function sec(title, ...kids) { return h("div", { class: "sec" }, h("h4", {}, title), ...kids); }
+function videoBody(v) {
+  const issue = v.bucket === "attention" ? (v.note || (v.platforms || []).find((p) => p.error)?.error || "Stopped") : null;
+  return h("div", { class: "dbody" },
+    h("h2", {}, v.title),
+    v.title !== v.topic ? h("p", { class: "dim" }, `Topic: ${v.topic}`) : null,
+    issue ? h("div", { class: "alert" }, issue) : null,
+    sec("Stations", h("ol", { class: "steps" }, (v.steps || []).map((s) => h("li", { class: s.state === "current" ? (v.status === "active" ? "cur" : "stop") : s.state },
+      h("span", { class: "dot" }), h("span", { class: "sname" }, STAGE_WORDS[s.stage] || s.stage),
+      h("span", { class: "dim" }, s.state === "done" ? (s.at ? clock(s.at) : "done") : s.state === "current" ? (v.status === "active" ? "here now" : "stopped here") : ""),
+      h("span", { class: "mono dim" }, s.cost ? money(s.cost) : ""))))),
+    sec("Details", h("div", { class: "kv" }, [["Channel", v.channel_name], v.episode ? ["Episode", String(v.episode)] : null,
+      v.slot_at ? ["Slot", when(v.slot_at)] : null, v.seconds ? ["Length", `${Math.round(v.seconds)} s`] : null, ["AI cost", money(v.cost)]]
+      .filter(Boolean).map(([k, x]) => [h("span", {}, k), h("span", {}, x)]))),
+    (v.platforms || []).length ? sec("Platforms", h("div", { class: "pills" }, v.platforms.map((p) => h("span", { class: `pf ${p.state === "published" ? "ok" : ["failed", "missing"].includes(p.state) ? "bad" : ""}`, title: p.error || "" },
+      p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, `${p.name} ${PLAT_WORDS[p.state] || p.state}`) : `${p.name} ${PLAT_WORDS[p.state] || p.state}`)))) : null,
+    h("div", { class: "dl" }, v.video ? h("a", { class: "btn", href: `${v.video}?download=1`, download: true }, "Download video") : null,
+      v.cover ? h("a", { class: "btn", href: `${v.cover}?download=1`, download: true }, "Cover") : null),
+    v.caption ? sec("Caption", h("p", { class: "cap" }, v.caption)) : null);
 }
 
 // ---------- render, fetch, tick ----------
 function route() {
-  const m = location.hash.match(/^#\/video\/(\d+)$/);
-  return m ? { page: "video", id: m[1] } : { page: "home" };
+  const v = location.hash.match(/^#\/video\/(\d+)$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
+  const sel = v ? +v[1] : null;
+  if (sel !== state.sel) state.video = null;
+  state.sel = sel;
+  if (c) state.ch = c[1]; else if (!v) state.ch = null;
+  render(); load();
 }
 function render() {
-  const app = document.getElementById("app");
-  const r = route();
-  let view;
-  if (r.page === "video" && state.video && String(state.video.id) === r.id) {
-    // A refresh keeps the player (rebuilding it would stop playback): swap only the info column.
-    const old = app.querySelector(`[data-video="${r.id}"]`);
-    const fresh = videoPage(state.video);
-    if (old && old.dataset.media === fresh.dataset.media) {
-      old.querySelector(".info").replaceWith(fresh.querySelector(".info"));
-      return;
-    }
-    app.replaceChildren(fresh);
-    return;
-  }
-  if (r.page === "video") view = state.video && String(state.video.id) === r.id ? videoPage(state.video)
-    : h("div", { class: "loading" }, state.error && state.error.includes("404") ? "No such video." : "Loading…");
-  else view = state.data ? overview(state.data) : h("div", { class: "loading" }, "Loading…");
-  app.replaceChildren(...[view].flat().filter(Boolean));
-}
-function fillChannels(d) {
-  const sel = document.getElementById("channel");
-  const want = ["", ...d.channels.map((c) => c.slug)].join("|");
-  if (sel.dataset.have === want) return;
-  sel.replaceChildren(h("option", { value: "" }, "All channels"), d.channels.map((c) => h("option", { value: c.slug }, c.name)));
-  sel.value = state.channel;
-  sel.dataset.have = want;
+  const d = state.data;
+  if (d) { topBar(d); floor(d); factoryLog(d); }
+  drawer();
 }
 function pulse() {
-  const el = document.getElementById("pulse"), text = document.getElementById("pulse-text");
-  const banner = document.getElementById("banner");
-  el.classList.toggle("off", !!state.error);
-  const pz = state.data && state.data.postiz;
-  const pzText = pz && pz.enabled ? (pz.ok ? ` · Postiz checked ${rel(pz.checked_at)}` : pz.ok === null ? "" : " · Postiz status unavailable") : "";
-  text.textContent = state.error ? "Not updating" : `Live${pzText}`;
+  $("pulse").classList.toggle("off", !!state.error);
+  $("pulse-text").textContent = state.error ? "Not updating" : "Live";
+  const banner = $("banner");
   banner.hidden = !state.error;
   banner.textContent = state.error ? `Can't load the status (${state.error}). Showing the last data${state.lastOk ? " from " + clock(new Date(state.lastOk).toISOString()) : ""}. Retrying…` : "";
 }
+let loading = false;
 async function load() {
-  const r = route();
-  const url = r.page === "video" ? `/api/videos/${r.id}` : "/api/status";
+  if (loading) return;
+  loading = true;
   try {
-    const res = await fetch(url, { cache: "no-store" });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error ? `${res.status}: ${body.error}` : `HTTP ${res.status}`);
-    if (r.page === "video") state.video = body; else { state.data = body; fillChannels(body); }
+    const get = async (url) => {
+      const res = await fetch(url, { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ? `${res.status}: ${body.error}` : `HTTP ${res.status}`);
+      return body;
+    };
+    const sel = state.sel;
+    const [data, video] = await Promise.all([get("/api/status"), sel ? get(`/api/videos/${sel}`).catch(() => null) : null]);
+    state.data = data;
+    if (sel && sel === state.sel) state.video = video;
     state.error = null; state.lastOk = Date.now();
   } catch (e) {
     state.error = e.message || String(e);
-  }
-  render();
-  pulse();
-}
-function schedule() {
-  clearInterval(state.timer);
-  state.timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+  } finally { loading = false; }
+  render(); pulse();
 }
 function tick() {
-  const now = Date.now();
-  document.querySelectorAll("[data-countdown]").forEach((el) => { el.textContent = countdown(el.dataset.countdown, now); });
-  document.querySelectorAll("[data-rel]").forEach((el) => {
-    const t = rel(el.dataset.rel, now);
-    el.textContent = el.classList.contains("big") ? t.replace("in ", "") : t;
-  });
+  const now = new Date();
+  $("clock").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  const q = document.getElementById("q"), ch = document.getElementById("channel");
-  q.addEventListener("input", () => { state.q = q.value.trim().toLowerCase(); if (route().page !== "home") location.hash = "#/"; render(); });
-  ch.addEventListener("change", () => { state.channel = ch.value; if (route().page !== "home") location.hash = "#/"; render(); });
-  window.addEventListener("hashchange", () => { state.video = null; window.scrollTo(0, 0); render(); load(); });
+  window.addEventListener("hashchange", route);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.sel) go(state.ch ? `#/channel/${state.ch}` : "#/"); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-  load(); schedule(); setInterval(tick, 1000);
+  route();
+  setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+  setInterval(tick, 1000); tick();
 });
