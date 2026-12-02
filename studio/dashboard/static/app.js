@@ -89,7 +89,7 @@ function stationList(d) {
     ...stages.map((s) => ({ key: s, label: STAGE_WORDS[s] || s, color: "var(--prod)", work: true })),
     { key: "ready", label: "Ready", color: "var(--ready)" },
     { key: "sched", label: "Scheduled", color: "var(--sched)" },
-    { key: "live", label: "Posted · 24 h", color: "var(--live)" },
+    { key: "live", label: "Posted", color: "var(--live)" },
   ];
 }
 const running = (v) => v.job && v.job.status === "running";
@@ -149,7 +149,8 @@ function nextCell(d, c) {
 function floor(d) {
   const st = stationList(d), all = placed(d);
   const lines = state.ch ? d.channels.filter((c) => c.slug === state.ch) : d.channels;
-  const grid = h("div", { class: "grid", style: `grid-template-columns:144px repeat(${st.length}, minmax(86px, 1fr))` });
+  const cols = st.map((s) => s.key === "next" ? "minmax(140px, 1.3fr)" : s.work ? "minmax(66px, .7fr)" : s.key === "ready" ? "minmax(150px, 1.5fr)" : "minmax(96px, .9fr)").join(" ");
+  const grid = h("div", { class: "grid", style: `grid-template-columns:168px ${cols}` });
   // station headers
   grid.append(h("div", { class: "corner" }, h("span", {}, "Line"), h("span", { class: "dim" }, "station →")));
   st.forEach((s, i) => {
@@ -159,8 +160,7 @@ function floor(d) {
     grid.append(h("div", { class: `stn ${busy ? "busy" : ""}`, style: `--k:${s.color}` },
       h("span", { class: "sn" }, h("span", { class: "idx mono" }, String(i).padStart(2, "0")), s.label),
       h("b", { class: "mono" }, String(n)),
-      h("span", { class: "sl" }, s.key === "next" ? "ideas waiting" : busy ? "working now" : s.work ? "idle" : ""),
-      i < st.length - 1 ? h("span", { class: "arrow", "aria-hidden": "true" }) : null));
+      h("span", { class: "sl" }, s.key === "next" ? "ideas waiting" : s.key === "live" ? "last 24 h" : busy ? "working now" : s.work ? "idle" : "")));
   });
   // one row per channel
   for (const c of lines) {
@@ -174,10 +174,17 @@ function floor(d) {
       h("span", { class: "pace" }, h("span", { class: "dim" }, "Today"), h("b", { class: "mono" }, `${p.made}/${p.per || "–"}`),
         h("span", { class: "bar" }, h("i", { style: `width:${p.per ? Math.min(100, p.made / p.per * 100) : 0}%` }))),
       h("span", { class: "dim small" }, [c.kind === "series" ? "Series" : null, p.slots.length ? `slots ${p.slots.join(", ")}` : null].filter(Boolean).join(" · "))));
+    if (!c.enabled && !mine.length) {          // a stopped, empty line: one calm banner across the stations
+      grid.append(h("div", { class: "cell stopped span", style: `grid-column: span ${st.length}` },
+        h("div", { class: "offnote" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Nothing is made on this line until you turn it on:"),
+          h("code", {}, `./studio.sh channel on ${c.slug}`))));
+      continue;
+    }
     st.forEach((s) => {
       const here = mine.filter((v) => v.at === s.key);
-      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""}` },
-        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : passed(d, c, s) || h("span", { class: "none" }, "·")));
+      const past = !here.length && s.key !== "next" ? passed(d, c, s) : null;
+      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""} ${past ? "trail" : ""}` },
+        s.key === "next" ? nextCell(d, c) : here.length ? here.map(card) : past));
     });
   }
   const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
@@ -230,9 +237,9 @@ function passed(d, c, s) {
   if (!s.work) return null;
   const a = (d.activity || []).find((x) => x.channel === c.slug && x.stage === s.key && x.status === "done");
   if (!a) return null;
-  return h("button", { class: "card past", title: `${a.title}: ${STAGE_WORDS[a.stage] || a.stage} done at ${clock(a.at)}`, onclick: () => go(`#/video/${a.id}`) },
-    h("span", { class: "cb" }, h("span", { class: "ct" }, a.title),
-      h("span", { class: "cm" }, h("span", { class: "tick", "aria-hidden": "true" }, "✓"), `${clock(a.at)}${a.seconds ? ` · ${dur(a.seconds)}` : ""}`)));
+  return h("button", { class: "done", title: `${a.title}: ${STAGE_WORDS[a.stage] || a.stage} done at ${clock(a.at)}`, onclick: () => go(`#/video/${a.id}`) },
+    h("span", { class: "tick", "aria-hidden": "true" }, "✓"),
+    h("b", { class: "mono" }, a.seconds ? dur(a.seconds) : "done"), h("span", { class: "dim" }, clock(a.at)));
 }
 // what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
 function lineState(d, c, mine) {
