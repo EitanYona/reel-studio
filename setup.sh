@@ -479,21 +479,23 @@ choose_skill() {
     opts+=("$(basename "$d")|on this computer")
   done
   opts+=("Another folder|type its path, Tab completes it" "A GitHub link|https://github.com/...")
-  ui_select pick "Which skill?" 1 "${opts[@]}" || return 3
-  if [ "$pick" -le "$n" ]; then
-    src="${paths[$((pick - 1))]}"
-  elif [ "$pick" = $((n + 1)) ]; then
-    while :; do
-      ui_path src "Skill folder"
-      if [ -n "$src" ] && [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break; fi
-      ui_note "there is no folder ${src:-with that name}; try again"
-    done
-  else
-    while :; do
-      ui_input src "GitHub link to the skill (or its repo)" "" || return 3
-      case "$src" in https://*|git@*) break ;; *) ui_note "paste a link that starts with https://github.com/" ;; esac
-    done
-  fi
+  while :; do
+    ui_select pick "Which skill?" 1 "${opts[@]}" || return 3
+    if [ "$pick" -le "$n" ]; then
+      src="${paths[$((pick - 1))]}"; break
+    elif [ "$pick" = $((n + 1)) ]; then
+      while :; do
+        ui_path src "Skill folder" || continue 2       # Esc: back to "Which skill?"
+        if [ -n "$src" ] && [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break 2; fi
+        ui_note "there is no folder ${src:-with that name}; try again"
+      done
+    else
+      while :; do
+        ui_input src "GitHub link to the skill (or its repo)" "" || continue 2
+        case "$src" in https://*|git@*) break 2 ;; *) ui_note "paste a link that starts with https://github.com/" ;; esac
+      done
+    fi
+  done
   CH_SKILL="$src"; CH_LOOK="skill: $(basename "${src%.git}")"
 }
 # channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
@@ -684,41 +686,57 @@ show_bible() {
   printf '\n'
 }
 
-# season_bible IDEA...: pick season one's idea, an optional reference bible, write the bible and
-# approve it (or change it first) -> SEASON_PREMISE; returns 0 once it is approved
-SEASON_PREMISE=""
-season_bible() {
-  local pick ref act notes src f cnt=0 log="$LOGDIR/season.log"
-  local -a labels=() refs=() opts=() args=()
-  ui_step "Season 1"
-  ui_note "A series is made season by season. Each season has a bible: the premise, the cast,"
-  ui_note "the places, the rules and every episode's beats. Nothing is made until you approve it."
-  for f in "$@"; do labels+=("$(fit "$f")"); done
-  ui_select pick "Which idea should season 1 be?" 1 "${labels[@]}"
-  SEASON_PREMISE="${!pick}"
+# pick_reference: choose a bible to start from (one you already have, or a file) -> REF_ARGS
+REF_ARGS=()
+pick_reference() {
+  local ref src f cnt=0
+  local -a refs=() opts=()
+  REF_ARGS=()
   for f in channels/*/seasons/*/bible.md; do
     [ -f "$f" ] || continue
+    case "$f" in "channels/$CH_SLUG/"*) continue ;; esac
     [ "$cnt" -lt 5 ] || break
     refs+=("$f"); cnt=$((cnt + 1))
     opts+=("$(printf '%s' "$f" | sed -E 's#^channels/([^/]+)/seasons/0*([0-9]+)/bible.md$#Season \2 of \1#')|a bible you already have")
   done
-  ui_select ref "Write it from an existing bible?" 1 \
-    "No, a new one|from your idea and the research" ${opts[@]+"${opts[@]}"} \
-    "A bible file on this computer|type its path, Tab completes it"
-  if [ "$ref" -ge 2 ] && [ "$ref" -le $((cnt + 1)) ]; then
-    args=(--reference "${refs[$((ref - 2))]}")
-  elif [ "$ref" = $((cnt + 2)) ]; then
+  while :; do
+    ui_select ref "Which bible should it follow?" 1 ${opts[@]+"${opts[@]}"} \
+      "A file on this computer|type its path, Tab completes it" \
+      "Never mind|keep the bible you have" || return 1
+    if [ "$ref" -le "$cnt" ]; then
+      REF_ARGS=(--reference "${refs[$((ref - 1))]}"); return 0
+    fi
+    [ "$ref" = $((cnt + 1)) ] || return 1
     while :; do
-      ui_path src "Bible file (.md, .txt or .json; Enter alone: a new one)"
-      if [ -z "$src" ] || [ -f "$src" ]; then break; fi
+      ui_path src "Bible file (.md, .txt or .json)" || continue 2
+      [ -n "$src" ] || return 1
+      [ -f "$src" ] && break 2
       ui_note "there is no file $src; try again"
     done
-    if [ -n "$src" ]; then
-      mkdir -p "channels/$CH_SLUG/seasons"
-      cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
-      args=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
-    fi
-  fi
+  done
+  mkdir -p "channels/$CH_SLUG/seasons"
+  cp "$src" "channels/$CH_SLUG/seasons/reference-$(basename "$src")"
+  REF_ARGS=(--reference "channels/$CH_SLUG/seasons/reference-$(basename "$src")")
+}
+
+SEASON_PREMISE=""
+# season_pick IDEA...: which idea is season one -> SEASON_PREMISE (returns 3 on Esc)
+season_pick() {
+  local pick f
+  local -a labels=()
+  for f in "$@"; do labels+=("$(fit "$f")"); done
+  ui_select pick "Which idea should season 1 be?" 1 "${labels[@]}" || return 3
+  SEASON_PREMISE="${!pick}"
+}
+# season_bible IDEA...: write the bible for SEASON_PREMISE and get it approved. Esc in the review
+# menu goes back to choosing the idea (and writes that idea's bible).
+season_bible() {
+  local act notes rc log="$LOGDIR/season.log"
+  local -a args=()
+  ui_step "Season 1"
+  ui_note "A series is made season by season. Each season has a bible: the premise, the cast,"
+  ui_note "the places, the rules and every episode's beats. Nothing is made until you approve it."
+  ui_note "Season 1: $(fit "$SEASON_PREMISE")"
   if ! ui_run "Writing the season 1 bible ($CH_EPS episodes, a few minutes)" "$log" \
        ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
     ui_warn "no bible this time: ./studio.sh season draft $CH_SLUG writes one"
@@ -726,16 +744,24 @@ season_bible() {
   fi
   while :; do
     show_bible "$log"
+    rc=0; UI_CAN_BACK=1
     ui_select act "Season 1's bible. What now?" 1 \
       "Approve it|episodes are made from it, in order" \
       "Change something|tell Claude what to change" \
-      "Write another one|a new bible for the same idea"
+      "Write another one|a new bible for the same idea" \
+      "Follow a bible you have|rewrite it in the shape of one of yours" || rc=$?
+    if [ "$rc" = 3 ]; then                          # Esc: choose the idea again
+      season_pick "$@" || { UI_CAN_BACK=0; continue; }
+      act=3; args=()
+    fi
+    UI_CAN_BACK=0
     case "$act" in
       1)
         ui_run "Approving season 1" "$LOGDIR/season-approve.log" ./studio.sh season approve "$CH_SLUG" && return 0
         ui_warn "not approved; try: ./studio.sh season approve $CH_SLUG"; return 1 ;;
       2)
-        ui_input notes "What should change? (cast, an episode, the tone...)" ""
+        UI_CAN_BACK=1; ui_input notes "What should change? (cast, an episode, the tone...)" "" || notes=""
+        UI_CAN_BACK=0
         [ -n "$notes" ] || continue
         if ui_run "Rewriting the bible" "$log.new" ./studio.sh season revise "$CH_SLUG" --notes "$notes"; then
           mv "$log.new" "$log"
@@ -744,6 +770,16 @@ season_bible() {
         fi ;;
       3)
         if ui_run "Writing another bible" "$log.new" \
+             ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
+          mv "$log.new" "$log"
+        else
+          ui_warn "no new bible this time; the last version is kept"
+        fi ;;
+      4)
+        UI_CAN_BACK=1; pick_reference || { UI_CAN_BACK=0; continue; }
+        UI_CAN_BACK=0
+        args=(${REF_ARGS[@]+"${REF_ARGS[@]}"})
+        if ui_run "Writing the bible from yours" "$log.new" \
              ./studio.sh season draft "$CH_SLUG" --premise "$SEASON_PREMISE" ${args[@]+"${args[@]}"}; then
           mv "$log.new" "$log"
         else
@@ -777,20 +813,32 @@ channel_go() {
   fi
   if propose_ideas 3; then
     ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown=("${NEW_T[@]}")
+    local list=1
     while :; do
-      printf '\n'
-      for k in "${!ideas[@]}"; do
-        printf '  %s%d. %s%s\n' "$C_B" $((k + 1)) "${ideas[$k]}" "$C_0"
-        [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
-      done
-      printf '\n'
+      if [ "$list" = 1 ]; then
+        printf '\n'
+        for k in "${!ideas[@]}"; do
+          printf '  %s%d. %s%s\n' "$C_B" $((k + 1)) "${ideas[$k]}" "$C_0"
+          [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
+        done
+        printf '\n'
+      fi
+      list=1
       ui_select act "Your first ${#ideas[@]} $([ "$CH_SERIES" = 1 ] && echo "season ideas" || echo topics). What now?" 1 \
         "Keep these|7 more are added, to start with 10" "Swap one" "Show me ${#ideas[@]} others"
       case "$act" in
-        1) break ;;
+        1)
+          [ "$CH_SERIES" = 1 ] || break
+          UI_CAN_BACK=1; season_pick "${ideas[@]}" && { UI_CAN_BACK=0; break; }
+          UI_CAN_BACK=0; printf '\033[1A\r\033[K'; list=0 ;;   # Esc: back to this menu
         2)
           labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
-          ui_select which "Which one should go?" 1 "${labels[@]}"
+          UI_CAN_BACK=1
+          if ! ui_select which "Which one should go?" 1 "${labels[@]}"; then
+            UI_CAN_BACK=0; printf '\033[1A\r\033[K'; list=0; continue
+          fi
+          # shellcheck disable=SC2034  # read by ui_select (scripts/tui.sh)
+          UI_CAN_BACK=0
           if propose_ideas 1 "${shown[@]}"; then
             ideas[$((which - 1))]="${NEW_T[0]}"; whys[$((which - 1))]="${NEW_W[0]}"; shown+=("${NEW_T[0]}")
           else
