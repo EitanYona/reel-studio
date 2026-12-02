@@ -134,7 +134,7 @@ def cmd_channel_create(args, out: Out) -> int:
         dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
-                                         update=args.update, skill_source=skill, skill_from=args.skill_from,
+                                         voice=(args.voice or "").strip() or None, update=args.update, skill_source=skill, skill_from=args.skill_from,
                                          no_skill=args.no_skill, idea=args.idea)
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
@@ -681,6 +681,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--look", default="midnight", help="built-in look (./studio.sh looks list)")
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")
     p.add_argument("--language", default="en", help="language code of the narration")
+    p.add_argument("--voice", help="narrator voice: a name or id from ./studio.sh voices list "
+                                   "(default: the provider's default voice)")
     p.add_argument("--update", action="store_true", help="rewrite channel.yaml of an existing channel")
     p.add_argument("--skill", metavar="FOLDER_OR_URL",
                    help="make the videos with your own Claude Code skill instead of a built-in look: a folder"

@@ -8,6 +8,7 @@ Pick the provider with `TTS_PROVIDER` in `.env`.
 |---|---|---|
 | `kokoro` (default) | the bundled, self-hosted Kokoro server | built in |
 | `openai` | any OpenAI-compatible speech endpoint: OpenAI itself or a self-hosted server | from an alignment step |
+| `elevenlabs` | ElevenLabs, for Hebrew and other languages Kokoro does not speak | built in (character timings) |
 | `fake` | silent audio, for tests and dry runs | even spacing |
 
 ## kokoro
@@ -58,6 +59,45 @@ docker build --build-arg WITH_WHISPER=1 -t reel-studio:local .
 The model downloads on first use into the data volume (`/data/models/whisper`), so it is fetched
 once and kept across restarts. `base` is about 150 MB and runs on CPU; `small` is more accurate
 and slower. Outside Docker: `pip install 'reel-studio[whisper]'`.
+
+## elevenlabs
+
+ElevenLabs speaks Hebrew and many other languages. You need your own ElevenLabs account and API
+key; what you synthesize is billed by ElevenLabs to that account (reel-studio adds no cost and
+does not track it).
+
+```
+./studio.sh init --tts elevenlabs          # or switch later:
+./studio.sh auth elevenlabs                # hidden prompt; scripts: --from-env VAR
+./studio.sh auth elevenlabs --language he  # optional: also send the language code
+./studio.sh voices list                    # the account's voices, to pick voice.name
+```
+
+| Variable | Meaning |
+|---|---|
+| `TTS_PROVIDER=elevenlabs` | turn it on (`auth elevenlabs` sets it) |
+| `ELEVENLABS_API_KEY` | the key, from https://elevenlabs.io/app/settings/api-keys; stored only in `.env` |
+| `ELEVENLABS_MODEL` | default `eleven_v3`: the text-to-speech model whose language list includes Hebrew (`he`). `eleven_multilingual_v2` and `eleven_flash_v2_5` do not list Hebrew |
+| `ELEVENLABS_LANGUAGE` | optional ISO 639-1 code (`he`) sent with each request; models that do not take it ignore it |
+| `ELEVENLABS_VOICE` | voice id used when a channel has no `voice.name` |
+| `ELEVENLABS_BASE_URL` | default `https://api.elevenlabs.io`; a regional host (e.g. `https://api.eu.residency.elevenlabs.io`) works too |
+
+How it works: each request goes to `POST /v1/text-to-speech/{voice_id}/with-timestamps` with the
+key in the `xi-api-key` header. The answer holds the MP3 and the time of every character; the
+characters are grouped into words on spaces, so captions work in Hebrew and any other script and
+keep their punctuation. No alignment step is needed. Text over 4500 characters (eleven_v3 takes
+5000 a request) is spoken in sentence-sized pieces and joined.
+
+Voices: in `channel.yaml`, `voice.name` is an ElevenLabs voice id (or the voice's exact name on
+your account). `./studio.sh voices list` prints one line per voice, `id<TAB>name<TAB>description`
+(gender, age, accent, language and use labels); `--json` gives
+`{"provider": "elevenlabs", "voices": [{"id", "name", "description"}]}`. In a dialogue series the
+bible writer picks cast voices from that same list. `voice.speed` is sent as the voice's speed,
+kept within ElevenLabs' 0.7 to 1.2.
+
+Errors: a wrong key, a used-up quota and an unknown voice stop the job with a message (running again
+would fail the same way); `429`, "busy" and server errors are retried. `studio doctor` checks the
+key by listing the models and says whether the chosen model speaks Hebrew.
 
 ## fake
 

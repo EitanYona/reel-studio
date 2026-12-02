@@ -41,4 +41,10 @@ Output
 - passed: true only if every check holds.
 - notes: when passed is false, one short, concrete instruction per problem, naming the line number (1-based) and what to change. When passed is true, notes may be empty or hold at most two optional polish tips.
 
+Language
+- The channel's language is the `language` named at the top of these instructions (English when none is named). Fail any `say`, `screen`, title, caption or hashtag that is not in that language, or that reads like translated English instead of the way native speakers talk (for Hebrew, modern spoken Israeli Hebrew without nikud, with the idioms and word order Israelis use, never translated English); name the line and give the natural wording.
+- Numbers in `say` must be words in that language; digits in `say` fail in every language.
+- The word counts and reading speed above are for English. Count words in that language and use the language's own narration pace: Hebrew runs at about 2.3 words per second (fewer, longer words), so use 2.3 in place of the rate above and scale every word count above by 2.3 divided by that rate (about 0.85 to 0.9 times). Other languages: their usual narration pace.
+- Checks above that quote English phrases apply to their equivalents in the language.
+
 Return only the JSON object with `passed` and `notes`.

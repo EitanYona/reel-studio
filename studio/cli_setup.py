@@ -11,12 +11,13 @@ from studio import envfile
 from studio.cli_common import CliError, Out, env_path
 
 LLMS = ("claude-code", "anthropic", "fake")
-TTSS = ("kokoro", "openai", "fake")
+TTSS = ("kokoro", "openai", "elevenlabs", "fake")
 PUBLISHERS = ("none", "fake", "postiz")
 POSTIZ_LOCAL_URL = "http://host.docker.internal:4007/api"
 
 # every secret `auth status` reports on (as booleans only)
 SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
+               "ELEVENLABS_API_KEY",
                "POSTIZ_API_KEY", "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
                "POSTGRES_PASSWORD", "DATABASE_URL")
 
@@ -39,6 +40,8 @@ def missing(env: dict[str, str]) -> list[dict[str, str]]:
         need("ANTHROPIC_API_KEY", "./studio.sh auth key", "Anthropic API key")
     if env.get("TTS_PROVIDER") == "openai":
         need("OPENAI_API_KEY", "./studio.sh auth openai", "key for the OpenAI-compatible voice")
+    if env.get("TTS_PROVIDER") == "elevenlabs":
+        need("ELEVENLABS_API_KEY", "./studio.sh auth elevenlabs", "ElevenLabs API key (Hebrew and other voices)")
     if env.get("PUBLISH_PROVIDER") == "postiz":
         need("POSTIZ_API_KEY", "./studio.sh auth postiz", "Postiz Settings > Developers > Public API")
         need("POSTIZ_URL", "./studio.sh auth postiz --url URL", "Postiz backend URL including /api")
@@ -270,6 +273,22 @@ def cmd_auth(args, out: Out) -> int:
         if len(key) < 20:
             out.warn("this key looks short; check it if doctor fails")
         return _save(out, path, {"OPENAI_API_KEY": key, **values}, ("OPENAI_API_KEY",))
+    if which == "elevenlabs":
+        values = {"TTS_PROVIDER": "elevenlabs"}
+        if args.base_url:
+            values["ELEVENLABS_BASE_URL"] = _http_url(args.base_url, "--base-url")
+        if args.model:
+            if not re.fullmatch(r"[a-z0-9_.-]{3,64}", args.model.strip()):
+                raise CliError(f"--model looks wrong: {args.model!r}", "e.g. eleven_v3 (docs/providers/tts.md)")
+            values["ELEVENLABS_MODEL"] = args.model.strip()
+        if args.language:
+            if not re.fullmatch(r"[a-z]{2,3}", args.language.strip()):
+                raise CliError(f"--language must be an ISO 639-1 code like he, got {args.language!r}")
+            values["ELEVENLABS_LANGUAGE"] = args.language.strip()
+        key = read_secret(args, "ElevenLabs API key (https://elevenlabs.io/app/settings/api-keys)")
+        if len(key) < 20:
+            out.warn("this key looks short; check it if doctor fails")
+        return _save(out, path, {"ELEVENLABS_API_KEY": key, **values}, ("ELEVENLABS_API_KEY",))
     if which == "postiz":
         values = {"PUBLISH_PROVIDER": "postiz"}
         if args.url:
@@ -311,6 +330,36 @@ def cmd_auth(args, out: Out) -> int:
     raise CliError(f"unknown auth command {which}")
 
 
+# ---------- voices ----------
+
+def voice_rows(settings) -> list[dict[str, str]]:
+    """[{id, name, description}] for the configured TTS provider."""
+    from studio import voices
+    if voices.provider(settings) == "elevenlabs":
+        from studio.providers.tts_elevenlabs import ElevenLabsTTS
+        return ElevenLabsTTS((settings.get("tts") or {}).get("elevenlabs") or {}).list_voices()
+    rows = []
+    for vid, desc in voices.available(settings).items():
+        rows.append({"id": vid, "name": vid, "description": desc})
+    return rows
+
+
+def cmd_voices(args, out: Out) -> int:
+    from studio import config, voices
+    from studio.contracts import ProviderError
+    settings = config.load_settings(args.config)
+    name = voices.provider(settings)
+    try:
+        rows = voice_rows(settings)
+    except ProviderError as e:
+        raise CliError(f"could not list the {name} voices: {e}",
+                       "./studio.sh auth elevenlabs" if name == "elevenlabs" else "./studio.sh doctor")
+    out.set(provider=name, voices=rows)
+    for r in rows:
+        out.say("\t".join(" ".join(str(r[k]).split()) for k in ("id", "name", "description")))
+    return 0
+
+
 # ---------- host-only verbs ----------
 
 def cmd_host_only(args, out: Out) -> int:
@@ -333,7 +382,7 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,postiz,telegram,s3,status}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,elevenlabs,postiz,telegram,s3,status}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
@@ -350,6 +399,12 @@ def add_parsers(sub, leaf) -> None:
     a = auth_leaf("openai", "OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai",
                   "Any OpenAI-compatible speech API (docs/providers/tts.md).")
     a.add_argument("--base-url", help="API base URL (default https://api.openai.com/v1)")
+    a = auth_leaf("elevenlabs", "ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs",
+                  "For Hebrew and other languages Kokoro does not speak (docs/providers/tts.md). "
+                  "Costs are billed by ElevenLabs to your account.")
+    a.add_argument("--base-url", help="API host (default https://api.elevenlabs.io; regional hosts work)")
+    a.add_argument("--model", help="model id (default eleven_v3, the text-to-speech model with Hebrew)")
+    a.add_argument("--language", help="ISO 639-1 language code sent with each request, e.g. he")
     a = auth_leaf("postiz", "Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz",
                   "The key is in Postiz under Settings > Developers > Public API. See `publish connect`.")
     a.add_argument("--url", help=f"Postiz backend URL including /api (default when unset: {POSTIZ_LOCAL_URL})")
@@ -364,6 +419,13 @@ def add_parsers(sub, leaf) -> None:
     a.add_argument("--region", help="region (empty = auto)")
     auth_leaf("status", "Which secrets are set (booleans only) and what is still missing",
               "Never prints a secret value.")
+
+    vo = sub.add_parser("voices", help="Voices of the configured TTS provider")
+    vsub = vo.add_subparsers(dest="voices_cmd", required=True, metavar="{list}")
+    leaf(vsub, "list", cmd_voices, "List the voices of the configured TTS provider (for voice.name)",
+         "One line per voice: <id>TAB<name>TAB<description>. Kokoro and OpenAI lists are built in; "
+         "ElevenLabs lists the account's voices (needs ELEVENLABS_API_KEY). --json: "
+         '{"provider": ..., "voices": [{"id", "name", "description"}]}.')
 
     leaf(sub, "up", cmd_host_only, "Host only: build and start the stack, wait for doctor",
          "docker compose up -d --build, then waits until `doctor` passes (up to 5 minutes).")

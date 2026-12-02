@@ -317,6 +317,28 @@ Its tokens count in costs and against `budget.daily_usd` like other agent jobs. 
 programs or packages the agent image lacks can install them in its own steps, or you extend
 `Dockerfile.agent`.
 
+### Captions
+
+Every video has word-by-word captions unless the channel switches them off (owner decision
+2026-12-02):
+
+```yaml
+captions: true            # the default; false: no captions (top level, or in a formats.<format> block)
+```
+
+- Built-in look: the renderer draws them as before (2-4 words, the spoken word in the accent colour,
+  the speaker's name above dialogue lines). `captions: false` leaves them out.
+- Videos made by your own skill: the skill is told not to draw captions or subtitles and to keep the
+  bottom of the frame free (`brief.json` `captions.keep_clear_from_y`). After its `out/final.mp4`
+  passes the check, reel-studio burns the captions in with ffmpeg + libass from `words.json`
+  (`studio/render/captions.py`): same chunks, highlight and speaker name, the font of the channel's
+  `language` (Hebrew and Arabic read right to left), colours from `video.text`, `accent` and
+  `palette`. 9:16: the text's bottom edge sits at 1480 of 1920 px, 120 px in from each side, clear of
+  the Reels/Shorts/TikTok buttons and caption; 16:9: a lower third 9 % above the bottom. The cover
+  and the audio are left as they are; the video is re-encoded to H.264. If the burn fails the job
+  keeps the skill's video and logs a warning. With `captions: false` the skill hears nothing about
+  captions and nothing is burned.
+
 ### Serial channels
 
 ```yaml
@@ -355,6 +377,16 @@ Without `--premise` Claude picks the strongest premise from the research and the
 ```sh
 ./studio.sh channel create tales --niche "..." --audience "..." --format series --telling dialogue
 ```
+
+### Language
+
+`language` in `channel.yaml` (a code such as `en` or `he`, or `he-IL`; `studio channel create --language he`) is the language of everything the viewer hears or reads. Every prompt is told it:
+
+- The writer, reviewer, outline and bible prompts in `templates/` write `say`, `screen`, the title, caption, hashtags and the bible in that language, the way native speakers talk (Hebrew: modern spoken Israeli Hebrew, not translated English). Numbers in `say` are written as words in that language. The word counts in the prompts are for English; for another language the model keeps the same seconds at that language's pace (Hebrew about 2.3 words per second, so about 0.85 to 0.9 times the English counts).
+- Topic research searches in that language too and looks at what is trending for its audience (Israel for Hebrew); topics, reasons and the brief come back in that language.
+- The built-in renderer draws right-to-left languages (Hebrew, Arabic, Persian, Urdu) right to left: headlines laid out by libraqm (bundled with Pillow), caption words running from right to left with the highlight on the spoken word, and the progress bar filling from the right. Hebrew uses the bundled Heebo Bold (OFL, `studio/render/assets/`); Arabic-script languages use DejaVu Sans Bold. A script written in Hebrew or Arabic letters is drawn this way even when `language` is not set.
+- `RENDER_FONT_<CODE>` (for example `RENDER_FONT_HE=/path/Font-Bold.ttf`) overrides the font of one language; `RENDER_FONT` stays the font of everything else. Code that draws text (such as the caption burner) gets the font with `studio.render.fonts.font_for(language)`.
+- The voice has to speak the language too: pick a TTS voice that does.
 
 ### Templates
 

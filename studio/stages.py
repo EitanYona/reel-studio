@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -11,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from studio import bible as bibles
 from studio import slots
+from studio.render import captions
 from studio import voices as voicing
 from studio.contracts import Defer, ProviderError, PublishRequest, StageContext
 from studio.pipeline import artifact_kind
@@ -459,8 +461,8 @@ def render(ctx: StageContext) -> None:
     words = json.loads(vfiles["words.json"].read_text())
     out_dir = ctx.workdir / "out"
     out_dir.mkdir(exist_ok=True)
-    result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words,
-                        out_dir=out_dir, video=ctx.channel["video"])
+    result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words, out_dir=out_dir,
+                        video={**ctx.channel["video"], "captions": captions.enabled(ctx.channel)})
     _finish_render(ctx, data, result.video, result.cover)
 
 
@@ -492,7 +494,7 @@ In this folder:
 - voice.mp3: the finished narration, {seconds:.2f} seconds. It IS the video's audio track: use it
   as it is (no new voice, no cuts, no speed change). Music or sound effects under it are fine.
 - words.json: when each word is spoken: [{{"word", "start", "end"}}] in seconds, for timing
-  pictures and captions to the voice.
+  {words_use} to the voice.
 - When the characters speak (brief.json has `speakers`): each line of script.json and each word of
   words.json has a `speaker`. brief.json `speakers` gives each one's voice and look: draw every
   character exactly as described, the same in every episode, and make clear who is talking.
@@ -501,11 +503,31 @@ The result:
 - out/final.mp4: {width}x{height}, {fps} fps, H.264 video with AAC audio, exactly as long as
   voice.mp3 ({seconds:.2f} s, within half a second), with voice.mp3 as its audio.
 - out/cover.jpg: a {width}x{height} still for the thumbnail.
-
+{captions_rule}
 Work only inside this folder. Skip any step of the skill this job cannot or must not do here
 (asking the user, making a voice, uploading or posting, paid services that need keys you don't
 have): the voice is done and publishing happens elsewhere. Before you finish, check the file with
 ffprobe. Then reply with one short paragraph: what you made and the two file paths."""
+
+
+CAPTIONS_RULE = """- No captions of your own: reel-studio burns word-by-word captions (and the speaker's name on
+  dialogue lines) into out/final.mp4 after you finish. Do NOT draw captions, subtitles or any
+  on-screen text of the spoken words, and keep the bottom of the frame from y={top} px down free of
+  text and important detail (that is where the captions go). Titles and labels that are not the
+  narration are fine above it.
+"""
+
+
+def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool) -> str:
+    """The prompt for the skill's agent. With captions on (the default) it tells the skill to leave
+    the captions and their part of the frame to reel-studio; with captions off it says nothing about them."""
+    w, h = video.get("width"), video.get("height")
+    if with_captions:
+        words_use, rule = "pictures", CAPTIONS_RULE.format(top=captions.keep_clear_from(video))
+    else:
+        words_use, rule = "pictures and captions", ""
+    return SKILL_PROMPT.format(name=name, skill=skill, seconds=seconds, width=w, height=h,
+                               fps=video.get("fps", 30), words_use=words_use, captions_rule=rule)
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -553,7 +575,7 @@ def _cover_from_video(final: Path, cover: Path, seconds: float) -> None:
 
 
 def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], probe_fn=None,
-                      voices: dict[str, str] | None = None):
+                      voices: dict[str, str] | None = None, burn_fn=None):
     """The render stage of a channel whose videos its own Claude Code skill makes (`skill:` on the
     stage, role agent). One agent (`claude -p`) gets a work folder with the script, voice and word
     times and the skill as a project skill; its video is checked with ffprobe, sent back to the
@@ -609,12 +631,15 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
                            "screen": l.get("screen", "")} for l in lines]
         brief["speakers"] = [{"name": n, "voice": v, "look": looks.get(n, ""),
                               "narrator": n == voicing.NARRATOR} for n, v in vmap.items()]
+    with_captions = captions.enabled(ch)
+    if with_captions:       # reel-studio burns them in afterwards (owner 2026-12-02)
+        brief["captions"] = {"by": "reel-studio", "draw_none_yourself": True,
+                             "keep_clear_from_y": captions.keep_clear_from(video)}
     (work / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=1))
     model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
     timeout = float(st.get("timeout_minutes", 60)) * 60
     tolerance = float(st.get("tolerance_seconds", 0.5))
-    prompt = SKILL_PROMPT.format(name=ch.get("name"), skill=name, seconds=seconds,
-                                 width=video.get("width"), height=video.get("height"), fps=video.get("fps", 30))
+    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions)
     run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
                env=(ctx.extra or {}).get("agent_env"))
     res = agent.run(prompt=prompt, **run)
@@ -640,7 +665,15 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
         if not cover.is_file():
             raise ProviderError(f"the skill {name!r} wrote no out/cover.jpg and none could be cut from"
                                 " the video", retryable=False)
-    return final, cover, {"skill": name, "skill_tries": tries}
+    meta: dict[str, Any] = {"skill": name, "skill_tries": tries}
+    if with_captions:       # after the cover: the thumbnail stays as the skill made it
+        try:
+            (burn_fn or captions.burn)(final, work / "words.json", video, language=ch.get("language"))
+            meta["captions"] = "burned"
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            log.warning("story %s: captions could not be burned into the skill's video, it goes out"
+                        " without them: %s", ctx.story["id"], e)
+    return final, cover, meta
 
 
 def _now() -> datetime:

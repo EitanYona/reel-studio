@@ -33,8 +33,9 @@ git clone <this repo> reel-studio && cd reel-studio
 | # | Question | Answers | What it runs |
 |---|---|---|---|
 | 0 | `reel-studio is already set up here` (asked only when there is a `.env`) | keep it and add only what is missing; add publishing, storage or alerts only; change Claude, voice or database (passwords and keys are kept) | `init`, the optional questions, or `init --force` |
+| 0b | Which language are the videos in? | English (default), Hebrew, another language (type its code: `es`, `de`, `pt-BR`) | `channel create --language ...`; it also decides the voice choices below |
 | 1 | Which Claude | subscription (default), Anthropic API key, skip for now (canned scripts) | `init --llm ...` |
-| 2 | Voice | Kokoro, bundled and free (default), OpenAI-compatible TTS (asks for a base URL and a key) | `init --tts ...`, then `auth openai`. See [providers/tts.md](providers/tts.md). |
+| 2 | Voice | English: Kokoro, bundled and free (default), ElevenLabs, or OpenAI-compatible TTS. Any other language: ElevenLabs (default) or OpenAI-compatible TTS, because Kokoro speaks English only. ElevenLabs connects like Claude: setup opens the ElevenLabs key page in your browser, you sign in, create a key and click Copy, and setup picks it up from the clipboard by itself, saves it and clears the clipboard (Enter lets you paste it instead; ElevenLabs bills the voice minutes to your account). OpenAI-compatible asks for a base URL and a key | `init --tts kokoro\|elevenlabs\|openai`, then `auth elevenlabs` or `auth openai` (through `--from-env`). See [providers/tts.md](providers/tts.md). |
 | 3 | Database | bundled Postgres (default), your own | `init` (or `init --database-url URL`) |
 | 4 | Connect Claude | sign in with the browser (automatic) or paste a token; for an API key, paste it | `auth claude` or `auth key` (through `--from-env`, never on the command line) |
 | 5 | Post videos through Postiz? | If yes: run Postiz on this machine too? Then the Postiz API key, which you can add later. | `publish connect [--bundled]`, then `auth postiz` |
@@ -47,6 +48,7 @@ git clone <this repo> reel-studio && cd reel-studio
 | 12 | Who is it for? | free text (default "curious adults") | `--audience ...` |
 | 13 | A series, or standalone Reels? | standalone Reels (default): each video stands on its own. A series: one story told over episodes, posted in order | `--format series` |
 | 14 | Which videos? How often? | Reels / Shorts (default), Reels and long videos, long videos only; Reels a day 1, 2, 3 (default), 5; long videos a week 1, 2 (default), 3. A series: episodes in a season 6, 10 (default), 20, 30, episodes a day 1 (default), 2, 3, and how the story is told: a narrator (default), the characters talking to each other (each with their own voice, no narrator), or both | `--format shorts\|both\|long`, `--per-day N`, `--per-week N`, `--episodes N`, `--telling narrator\|dialogue\|both` |
+| 14b | Which narrator voice? | up to 12 voices of your voice provider (for ElevenLabs: the voices in your account), or the default | `voices list`, then `channel create --voice ID` |
 | 15 | How should the videos look? | a built-in look (setup draws a sample of each into `previews/looks/` and opens them on macOS) or a Claude skill you pick | `channel create --look ...` or `--skill ...` |
 | 16 | Your first 3 topics: keep these, swap one, or show 3 others | after the research (below); each idea comes with one line on why it works | `topics propose`, then `topics add` |
 | 16b | A series only: which idea is season 1, write it from an existing bible?, then *Approve it*, *Change something* or *Write another one* | the 3 ideas; no reference, a season bible of one of your channels, or a bible file on this computer (Tab completes); your notes in your own words | `season draft --premise ... [--reference FILE]`, `season revise --notes ...`, `season approve` |
@@ -92,7 +94,8 @@ claude setup-token
 | Option | Effect |
 |---|---|
 | `--llm claude-code\|anthropic\|fake` | Skips the Claude question. |
-| `--tts kokoro\|openai\|fake` | Skips the voice question. |
+| `--tts kokoro\|elevenlabs\|openai\|fake` | Skips the voice question. |
+| `--language CODE` | The videos' language (`en`, `he`, ...); skips the language question. With `--yes` the default is `en`. |
 | `--publish none\|fake\|postiz` | Sets `PUBLISH_PROVIDER`. The default is `none`. |
 | `--database-url URL` | Uses your own Postgres and skips the database question. |
 | `--yes`, `-y` | Accepts every default and skips the optional questions. Without `--llm`, the default is `claude-code`, so it still needs a token from `STUDIO_LLM_TOKEN` or from a paste. |
@@ -100,11 +103,12 @@ claude setup-token
 | `--no-start` | Writes `.env` without starting the stack. |
 | `--force` | Replaces the provider choices in an existing `.env` (the database password and pasted keys are kept). |
 
-For scripts and CI, set `STUDIO_LLM_TOKEN` (the token or the key) and, for `--tts openai`, `STUDIO_TTS_KEY` in the environment:
+For scripts and CI, set `STUDIO_LLM_TOKEN` (the token or the key) and, for `--tts openai` or `--tts elevenlabs`, `STUDIO_TTS_KEY` in the environment:
 
 ```sh
 ./setup.sh --llm fake --yes                                   # no key: canned scripts, real voice and video
 STUDIO_LLM_TOKEN=sk-ant-oat... ./setup.sh --llm claude-code --yes
+STUDIO_LLM_TOKEN=... STUDIO_TTS_KEY=... ./setup.sh --llm claude-code --tts elevenlabs --language he --yes
 ```
 
 Run `./setup.sh` again at any time to change your choices, or use `./studio.sh auth ...` for a single secret. After a secret changes, `./studio.sh auth` recreates the running containers for you (`docker compose up -d`).

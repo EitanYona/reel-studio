@@ -37,31 +37,34 @@ def narrator_voice(channel: dict[str, Any]) -> str:
     return str((channel.get("voice") or {}).get("name") or "")
 
 
-def voices_text(channel: dict[str, Any]) -> str:
-    """The {voices} placeholder: the voices to pick from, or a note that none is used."""
+def voices_text(channel: dict[str, Any], settings: dict[str, Any] | None = None) -> str:
+    """The {voices} placeholder: the TTS provider's voices to pick from, or a note that none is used."""
     if not voices.has_speakers(channel):
         return 'none: this series is narrated, so write "" for every cast member\'s voice.'
     nv = narrator_voice(channel)
     head = ("Give every cast member a different voice from this list that fits their age, sex and "
             "character" + (f"; never {nv}, the narrator's voice" if nv else "") + ":\n")
-    return head + "\n".join(line for line in voices.voice_list().splitlines()
+    return head + "\n".join(line for line in voices.voice_list(settings).splitlines()
                              if not (nv and line.startswith(f"- {nv}:")))
 
 
-def fix_voices(data: dict[str, Any], channel: dict[str, Any]) -> dict[str, Any]:
-    """Every cast member gets a voice the series can use (in place; returns data)."""
+def fix_voices(data: dict[str, Any], channel: dict[str, Any],
+               settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Every cast member gets a voice the series' TTS provider has (in place; returns data)."""
     cast = [c for c in data.get("cast") or [] if isinstance(c, dict)]
     if not voices.has_speakers(channel):
         for c in cast:
             c["voice"] = ""
         return data
     names = [str(c.get("name") or "").strip() for c in cast]
-    picked = voices.voices_for([n for n in names if n], cast, narrator_voice(channel))
+    choices = voices.available(settings)
+    picked = voices.voices_for([n for n in names if n], cast, narrator_voice(channel), choices)
     seen: set[str] = set()
     for c, n in zip(cast, names):
         v = picked.get(n, "")
         if not n or v in seen:                           # a nameless or same-named member
-            v = voices._stable_pick(n or str(len(seen)), seen | set(picked.values()) | {narrator_voice(channel)})
+            v = voices._stable_pick(n or str(len(seen)), seen | set(picked.values()) | {narrator_voice(channel)},
+                                    choices)
         c["voice"] = v
         seen.add(v)
     return data
@@ -145,7 +148,7 @@ def values(settings: dict[str, Any], channel: dict[str, Any], *, season: int, ep
             "reference": ref, "revision": rev, "season": int(season), "episodes": int(episodes),
             "arcs": arcs_text(episodes), "max_seconds": max_seconds,
             "niche": channel.get("niche") or "", "audience": channel.get("audience") or "",
-            "telling": TELLING_TEXT[voices.telling(channel)], "voices": voices_text(channel)}
+            "telling": TELLING_TEXT[voices.telling(channel)], "voices": voices_text(channel, settings)}
 
 
 def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, episodes: int,
@@ -173,7 +176,7 @@ def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, epi
         _check_shape(data)
         got = count(data)
         if got == int(episodes):
-            return fix_voices(_strip(data), channel)
+            return fix_voices(_strip(data), channel, settings)
         prompt += (f"\n\nYour last answer had {got} episodes; the season needs exactly {episodes} "
                    f"episodes in total across all arcs. Write it again with exactly {episodes} episodes.")
     raise BibleError(f"the bible has {count(data)} episodes, not {episodes}, after a retry; "

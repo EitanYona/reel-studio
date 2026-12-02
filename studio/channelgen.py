@@ -241,6 +241,10 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         else:                                            # a new series channel says it outright
             spec["telling"] = "narrator"
         formats = {**formats, SERIES: spec}
+    if voice is None and old is not None:                # --update keeps the channel's voice
+        prev_voice = (yaml.safe_load(old) or {}).get("voice")
+        if isinstance(prev_voice, dict) and prev_voice.get("name"):
+            voice = str(prev_voice["name"])
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
                        language=language, timezone=timezone, voice=voice, skill_source=skill_source,
                        idea=idea, bible=bible)

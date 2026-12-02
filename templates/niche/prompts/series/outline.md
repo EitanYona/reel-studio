@@ -26,4 +26,7 @@ Fields
 - logline: one sentence that sells the series.
 - episodes: a list of exactly {episodes} objects, in order, each with `title` (2 to 6 words) and `summary`.
 
+Language
+- The channel's language is the `language` named at the top of these instructions (English when none is named). Write the series title, logline, episode titles and summaries in it, the way native speakers of that language talk (for Hebrew, modern spoken Israeli Hebrew without nikud, with the idioms and word order Israelis use, never translated English). Names of people and places are written as that audience knows them.
+
 Return only the JSON object with these fields.

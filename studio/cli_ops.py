@@ -108,8 +108,9 @@ def _fix(name: str, settings: dict[str, Any], error: str) -> str:
         return {"claude-code": "./studio.sh auth claude (make a token with `claude setup-token`)",
                 "anthropic": "./studio.sh auth key"}.get(llm, "set LLM_PROVIDER: ./studio.sh init")
     if name == "tts":
-        return ("./studio.sh auth openai" if tts == "openai" else
-                "kokoro is still loading: wait until `docker compose ps kokoro` shows healthy")
+        if tts in ("openai", "elevenlabs"):
+            return f"./studio.sh auth {tts}"
+        return "kokoro is still loading: wait until `docker compose ps kokoro` shows healthy"
     if name == "publish":
         return "./studio.sh publish connect, then ./studio.sh auth postiz"
     if name == "notify":

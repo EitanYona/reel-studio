@@ -64,4 +64,7 @@ Fields
 - places, rules: as above.
 - arcs: in order, each with title, summary and episodes; every episode has title (2 to 6 words), beats and cliffhanger (for the last episode: the payoff and the hook into the next season).
 
+Language
+- The channel's language is the `language` named at the top of these instructions (English when none is named). Write all the bible's text in it (title, premise, logline, cast names, roles, looks and wants, places, rules, arc and episode titles, beats, cliffhangers), the way native speakers of that language talk (for Hebrew, modern spoken Israeli Hebrew without nikud, with the idioms and word order Israelis use, never translated English). Names of people and places are written as that audience knows them. A cast `voice` stays exactly as written in the voice list. The episodes are short in every language: Hebrew narration runs at about 2.3 words per second, so an episode holds a little fewer words than in English.
+
 Return only the JSON object with these fields.
