@@ -142,6 +142,23 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
 
 RESEARCH_FILE = "research.md"
 SAMPLE_FILE = "sample-script.md"
+
+# The sample also names each line's beat, so setup can show the script as a breakdown table.
+BEAT_NOTE = (
+    "\n\nThis script is a sample shown to the channel's owner as a breakdown. In each line's `beat`,"
+    " name the job the line does in the structure, in one to three words, using the names of the"
+    " shape you followed: for example Hook, The picture, Who and how much, How it worked, The question,"
+    " The turn, Payoff; Rehook for a line whose job is to win back attention mid-video with a new open"
+    " question or promise; Recap and Cliffhanger in a series episode.")
+
+
+def _with_beats(schema: dict[str, Any]) -> dict[str, Any]:
+    """`schema` with a required `beat` on every line."""
+    item = schema["properties"]["lines"]["items"]
+    item = {**item, "required": [*item["required"], "beat"],
+            "properties": {**item["properties"], "beat": {"type": "string"}}}
+    lines = {**schema["properties"]["lines"], "items": item}
+    return {**schema, "properties": {**schema["properties"], "lines": lines}}
 RESEARCH_TIMEOUT = 240.0      # seconds a web research may take before topics come without it
 
 RESEARCH_SCHEMA = {
@@ -379,12 +396,12 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
     system = stages.SYSTEM.replace("{name}", str(channel.get("name") or channel.get("slug"))).replace(
         "{language}", str(channel.get("language") or "en"))
 
-    def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any], extra: str = "") -> dict[str, Any]:
         key = e.get("model", "write")
         _say(progress, {"outline": "Claude is outlining the episodes",
                         "review": "Claude is checking the script"}.get(str(e.get("stage") or e.get("role")),
                                                                        "Claude is writing the script"))
-        prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values)
+        prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values) + extra
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
                                  effort=e.get("effort") or (conf.get("effort") or {}).get(key, "medium")).data
@@ -411,21 +428,35 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
         episodes = int((channel.get("series") or {}).get("episodes", 3))
         outline = call(o, {**values, "episodes": episodes}, stages.OUTLINE_SCHEMA)
         values.update(stages.series_values(outline, 1, clean(topic)))
-    script = call(entry, values, stages.SCRIPT_SCHEMA)
+    script = call(entry, values, _with_beats(stages.script_schema(channel)), BEAT_NOTE)
     return {"script": script, "outline": outline}
 
 
+def _cell(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).replace("|", "/").strip()
+
+
 def sample_text(topic: str, result: dict[str, Any]) -> str:
-    """The sample as plain text (what sample-script.md holds and setup shows)."""
+    """The sample as Markdown (what sample-script.md holds and setup shows): a breakdown table with
+    each line's beat, when it is heard, what is said and the on-screen headline."""
     s, o = result.get("script") or {}, result.get("outline")
-    says = [str(line.get("say") or "") for line in s.get("lines") or []]
-    words = sum(len(x.split()) for x in says)
+    lines = [ln for ln in s.get("lines") or [] if isinstance(ln, dict)]
+    words = sum(len(str(ln.get("say") or "").split()) for ln in lines)
     out = [f"# Sample script: {s.get('title') or topic}", "", f"Topic: {topic}"]
     if o:
         out += [f"Series: {o.get('series_title') or ''} ({len(o.get('episodes') or [])} episodes)",
                 "This is episode one."]
-    out += [f"About {round(words / 2.6)} seconds, {words} words.", ""]
-    out += [f"{i}. {x}" for i, x in enumerate(says, 1)]
+    out += [f"About {round(words / 2.6)} seconds, {words} words.", "",
+            "| # | Beat | Time | Says | On screen |", "|---|---|---|---|---|"]
+    t = 0.0
+    for i, ln in enumerate(lines, 1):
+        say = _cell(ln.get("say"))
+        if ln.get("speaker"):
+            say = f"{_cell(ln['speaker'])}: {say}"
+        end = t + len(str(ln.get("say") or "").split()) / 2.6
+        out.append(f"| {i} | {_cell(ln.get('beat')) or '-'} | {round(t)}-{round(end)}s | {say} | "
+                   f"{_cell(ln.get('screen'))} |")
+        t = end
     if s.get("caption"):
         out += ["", f"Caption: {s['caption']} {' '.join(s.get('hashtags') or [])}".rstrip()]
     return "\n".join(out) + "\n"

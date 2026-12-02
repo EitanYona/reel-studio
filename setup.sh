@@ -789,6 +789,66 @@ season_bible() {
   done
 }
 
+# show_sample FILE: sample-script.md on screen, its breakdown as a table with lines. Narrow
+# terminals put the on-screen headline under the spoken line instead of in its own column.
+show_sample() {
+  local cols; cols="$(tui_cols)"
+  LC_ALL=C awk -v C="$cols" -v B="$C_B" -v D="$C_DIM" -v Z="$C_0" -v A="$C_ACC" '
+    function trim(x) { gsub(/^ +| +$/, "", x); return x }
+    function dl(x) { gsub(/[\200-\277]/, "", x); return length(x) }   # characters, not bytes
+    function rep(ch, n,   o) { o = ""; while (n-- > 0) o = o ch; return o }
+    function wrap(text, w, out,   k, i, words, line, n) {     # -> out[1..n], returns n
+      k = split(text, words, " "); line = ""; n = 0
+      for (i = 1; i <= k; i++) {
+        while (dl(words[i]) > w) { if (line != "") { out[++n] = line; line = "" }
+                                       out[++n] = substr(words[i], 1, w); words[i] = substr(words[i], w + 1) }
+        if (line != "" && length(line) + 1 + dl(words[i]) > w) { out[++n] = line; line = words[i] }
+        else line = (line == "" ? words[i] : line " " words[i])
+      }
+      if (line != "" || n == 0) out[++n] = line
+      return n
+    }
+    function rule(l, m, r,   i, o) {
+      o = "    " D l
+      for (i = 1; i <= NC; i++) o = o rep("─", WD[i] + 2) (i < NC ? m : r)
+      print o Z
+    }
+    function cells(v, hi,   i, j, n, mx, L, o, t) {      # v[1..NC] -> one wrapped table row
+      mx = 0
+      for (i = 1; i <= NC; i++) { n = wrap(v[i], WD[i], L); for (j = 1; j <= n; j++) T[i, j] = L[j]; H[i] = n; if (n > mx) mx = n }
+      for (j = 1; j <= mx; j++) {
+        o = "    " D "│" Z
+        for (i = 1; i <= NC; i++) {
+          t = (j <= H[i]) ? T[i, j] : ""
+          o = o " " (hi[i] ? hi[i] : "") t (hi[i] ? Z : "") rep(" ", WD[i] - dl(t)) " " D "│" Z
+        }
+        print o
+      }
+    }
+    BEGIN {
+      wide = (C >= 100); NC = wide ? 5 : 4
+      WD[1] = 2; WD[2] = 14; WD[3] = 7
+      if (wide) { WD[5] = 22; WD[4] = C - 4 - 16 - WD[1] - WD[2] - WD[3] - WD[5] - 1 }
+      else WD[4] = C - 4 - 13 - WD[1] - WD[2] - WD[3] - 1
+      if (WD[4] < 20) WD[4] = 20
+      HEAD[1] = "#"; HEAD[2] = "Beat"; HEAD[3] = "Time"; HEAD[4] = "Says"; HEAD[5] = "On screen"
+    }
+    /^# / { sub(/^# /, ""); print "    " B $0 Z; next }
+    /^\| *# *\|/ { rule("┌", "┬", "┐"); for (i = 1; i <= NC; i++) { hb[i] = B }; cells(HEAD, hb); rows = 0; next }
+    /^\|[-| ]+\|$/ { next }
+    /^\|/ {
+      split($0, c, "|")
+      rule("├", "┼", "┤")
+      v[1] = trim(c[2]); v[2] = trim(c[3]); v[3] = trim(c[4]); v[4] = trim(c[5])
+      if (wide) v[5] = trim(c[6]); else if (trim(c[6]) != "") v[4] = v[4] "  [on screen: " trim(c[6]) "]"
+      split("", hl); hl[2] = A
+      cells(v, hl); intable = 1; next
+    }
+    { if (intable) { rule("└", "┴", "┘"); intable = 0 } print "    " $0 }
+    END { if (intable) rule("└", "┴", "┘") }
+  ' "$1"
+}
+
 # channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
 channel_go() {
   [ -n "$CH_SLUG" ] || return 0
@@ -879,7 +939,7 @@ channel_go() {
     if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "$sample_topic" \
        && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
       printf '\n'
-      sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"
+      show_sample "channels/$CH_SLUG/sample-script.md"
       printf '\n'
       ui_note "Every video is written this way: a hook, a picture, the turn, a payoff that loops back."
       ui_note "Not your style? Change channels/$CH_SLUG/prompts/ (and the research in channels/$CH_SLUG/research.md)."

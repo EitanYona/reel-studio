@@ -202,12 +202,14 @@ def test_sample_for_a_shorts_channel(repo, capsys):  # noqa: F811
     llm.complete_json = lambda **kw: (seen.append(kw), orig(**kw))[1]
     r = topics.sample({"llm": {"models": {"write": "m"}}}, ch, " Why Venus spins backwards ", llm=llm)
     assert r["outline"] is None and r["script"]["lines"]
-    assert len(seen) == 1 and seen[0]["schema"] is stages.SCRIPT_SCHEMA
+    assert len(seen) == 1 and "beat" in seen[0]["schema"]["properties"]["lines"]["items"]["required"]
+    assert "`beat`" in seen[0]["prompt"]
     assert "calm planet stories" in seen[0]["prompt"] and "{idea}" not in seen[0]["prompt"]
     assert "{topic}" not in seen[0]["prompt"] and "Space" in seen[0]["system"]
     text = topics.sample_text("Why Venus spins backwards", r)
     assert text.startswith("# Sample script:") and "Topic: Why Venus spins backwards" in text
-    assert "1. " in text and "Caption:" in text and "Series:" not in text
+    assert "| # | Beat | Time | Says | On screen |" in text and "| 1 | Hook | 0-" in text
+    assert "| Payoff |" in text and "Caption:" in text and "Series:" not in text
 
 
 def test_sample_for_a_series_channel(repo, capsys):  # noqa: F811
@@ -218,7 +220,7 @@ def test_sample_for_a_series_channel(repo, capsys):  # noqa: F811
     orig = llm.complete_json
     llm.complete_json = lambda **kw: (seen.append(kw), orig(**kw))[1]
     r = topics.sample({}, ch, "A ship found sailing with no crew", llm=llm)
-    assert [c["schema"] for c in seen] == [stages.OUTLINE_SCHEMA, stages.SCRIPT_SCHEMA]
+    assert seen[0]["schema"] is stages.OUTLINE_SCHEMA and "beat" in str(seen[1]["schema"])
     assert "exactly 4 episodes" in seen[0]["prompt"] and "{idea}" not in seen[0]["prompt"]
     assert "not given" in seen[0]["prompt"]
     assert len(r["outline"]["episodes"]) == 4 and r["script"]["lines"]
