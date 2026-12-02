@@ -12,6 +12,14 @@ from studio import channelgen, config, skills, stages
 from studio.contracts import ProviderError, StageContext
 from studio.providers.agent_fake import FakeAgent
 
+
+@pytest.fixture(autouse=True)
+def _no_caption_burn(monkeypatch):
+    """These skill renders write a stand-in final.mp4: skip the real caption burn
+    (tests/test_captions.py covers it; a failed burn fails the video)."""
+    from studio.render import captions
+    monkeypatch.setattr(captions, "burn", lambda *a, **k: None)
+
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = {"templates_dir": str(ROOT / "templates")}
 SHORTS = {"shorts": {"per_day": 3, "platforms": ["youtube"]}}
@@ -217,7 +225,8 @@ def test_render_with_skill_passes(tmp_path):
     assert call["model"] == "opus" and "Skill" in call["tools"] and "`red-look`" in call["prompt"]
     assert "64x112" in call["prompt"] and "2.00" in call["prompt"]
     assert saved["kind"] == "video" and set(saved["files"]) == {"final.mp4", "cover.jpg", "post.txt"}
-    assert saved["meta"] == {"title": "Why Mars is red", "skill": "red-look", "skill_tries": 1}
+    assert saved["meta"] == {"title": "Why Mars is red", "skill": "red-look", "skill_tries": 1,
+                             "captions": "burned"}
     assert notes[0][0] == "produced" and len(costs) == 1 and len(agent.calls) == 1
 
 

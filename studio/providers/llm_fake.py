@@ -13,6 +13,31 @@ def _topic(prompt: str) -> str:
     return line.strip().strip('"\'') or "the topic"
 
 
+def _speakers(prompt: str) -> list[str]:
+    """Names from the prompt's "Speakers you may use" block: a comma list on that line, or the
+    `- Name: ...` lines under it. Without that block (a Reel or long video told in dialogue or
+    both) two invented characters, plus the narrator for both; else ["Narrator"]."""
+    i = prompt.find("Speakers you may use:")
+    if i < 0:                                   # a Reel or long video: the writer invents its cast
+        if "there is NO narrator" in prompt:
+            return ["Mara", "Tobi"]
+        if "a narrator and a few characters" in prompt:
+            return ["Narrator", "Mara", "Tobi"]
+        return ["Narrator"]
+    block = prompt[i + len("Speakers you may use:"):].split("\n\n")[0]
+    names = re.findall(r"^\s*-\s*([^:\n]+?)\s*:", block, re.MULTILINE)
+    if not names:
+        first = block.strip().splitlines()[0] if block.strip() else ""
+        names = [n.strip() for n in first.split(",")
+                 if n.strip() and not n.strip().lower().startswith("none")]
+    return names or ["Narrator"]
+
+
+def _line_props(schema: dict[str, Any]) -> list[str]:
+    items = ((schema.get("properties") or {}).get("lines") or {}).get("items") or {}
+    return list(items.get("required") or [])
+
+
 class FakeLLM:
     def check(self) -> str:
         return "fake LLM (no network)"
@@ -20,7 +45,27 @@ class FakeLLM:
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
                       model: str, effort: str, workdir: Any = None) -> LLMResult:
         props = schema.get("properties", {})
-        if "lines" in props:
+        if "arcs" in props:                # studio/bible_write.py: a season bible
+            m = re.search(r"exactly (\d+) episodes", prompt)
+            n = int(m.group(1)) if m else 5
+            niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
+            niche = niche.group(1).strip() if niche else "the channel"
+            arcs = []
+            for start in range(0, n, 5):
+                eps = [{"title": f"Episode {i + 1}", "beats": f"Mara tries step {i + 1} of the plan; it goes wrong.",
+                        "cliffhanger": "The door opens." if i + 1 < n else "It worked, but someone saw."}
+                       for i in range(start, min(n, start + 5))]
+                arcs.append({"title": f"Arc {len(arcs) + 1}", "summary": f"Part {len(arcs) + 1} of the plan.",
+                             "episodes": eps})
+            data = {"title": "The Long Night", "premise": f"A story about {niche}.",
+                    "logline": "Two friends have one night to fix one mistake.",
+                    "cast": [{"name": "Mara", "role": "lead", "look": "short red hair, green coat",
+                              "wants": "to fix her mistake", "voice": "bf_emma"},
+                             {"name": "Tobi", "role": "friend", "look": "tall, grey cap, blue scarf",
+                              "wants": "to keep Mara safe", "voice": "am_michael"}],
+                    "places": [{"name": "The harbour", "look": "wet stones, one yellow lamp"}],
+                    "rules": ["Nobody can leave the town before dawn."], "arcs": arcs}
+        elif "lines" in props:
             t = _topic(prompt)
             says = [f"Here is something about {t}.", f"Most people get {t} wrong.",
                     f"The first thing to know about {t} is simple.",
@@ -35,6 +80,10 @@ class FakeLLM:
                 "lines": [{"say": s, "screen": " ".join(s.split()[:5])} for s in says],
                 "caption": f"All about {t}.", "hashtags": ["#shorts", "#learn"],
             }
+            if "speaker" in _line_props(schema):       # told in dialogue (or both)
+                who = _speakers(prompt)
+                for i, line in enumerate(data["lines"]):
+                    line["speaker"] = who[i % len(who)]
         elif "episodes" in props:
             t = _topic(prompt)
             m = re.search(r"exactly (\d+) episodes", prompt)

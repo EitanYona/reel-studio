@@ -261,6 +261,17 @@ def test_upnext(db, tmp_path):
 
 
 @needs_db
+def test_upnext_added_topics_and_season_channels(db, tmp_path):
+    db.execute("insert into channel_topics (channel, topic) values ('demo', 'Added by the stack')")
+    demo = make_channel(tmp_path, topics=("A",))
+    out = run_overview(db, tmp_path, {"demo": demo})
+    assert out["upnext"][0]["topics"] == ["A", "Added by the stack"]
+    saga = make_channel(tmp_path, slug="saga", topics=(), series={"bible": True})
+    out = run_overview(db, tmp_path, {"saga": saga})
+    assert out["upnext"] == []
+    assert not [a for a in out["attention"] if a.get("kind") in ("topics_out", "topics_low")]
+
+
 def test_upnext_out_of_topics_and_daily_limit(db, tmp_path):
     chans = {"demo": make_channel(tmp_path, topics=("A",))}
     add_story(db, "A", status="done")

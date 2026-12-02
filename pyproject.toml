@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 include = ["studio*"]
 
 [tool.setuptools.package-data]
-studio = ["migrations/*.sql", "dashboard/static/*"]
+studio = ["migrations/*.sql", "render/assets/*", "dashboard/static/*"]   # render/assets: Heebo Bold (OFL) for Hebrew
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

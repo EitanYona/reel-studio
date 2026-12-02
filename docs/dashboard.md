@@ -29,7 +29,7 @@ Worked out from the tables on every refresh, the same way the pipeline does it. 
 
 | Bucket | Rule |
 |---|---|
-| **Up next** | Topics in the channel's `topics.txt`, in order, that have no story yet (per format, like the orchestrator). The first 10 per channel, how many are left, and why nothing is starting right now: channel off, out of topics, "2 of 2 already in production", the day's limit, or "daily budget reached, starts tomorrow". |
+| **Up next** | Topics in the channel's `topics.txt`, then the ones the stack added itself, in order, that have no story yet (per format, like the orchestrator). The first 10 per channel, how many are left, and why nothing is starting right now: channel off, out of topics, "2 of 2 already in production", the day's limit, or "daily budget reached, starts tomorrow". Series made from season bibles are not listed: topics never start their episodes. |
 | **In production** | Story `active` with no video yet. Shows the stage (e.g. script → review → voice → render), whether the job is running, queued, retrying or waiting and why, and the review round. |
 | **Ready** | The video exists but has no Postiz post yet: waiting for a free slot, or publishing is off (`PUBLISH_PROVIDER=none`). |
 | **Scheduled** | Posted to Postiz and not published yet (Postiz still shows it queued). Countdown and platforms. |

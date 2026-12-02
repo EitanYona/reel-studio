@@ -29,7 +29,7 @@ llm:
     claude-sonnet-5-5: {input: 2.0, output: 10.0}
 
 tts:
-  provider: ${TTS_PROVIDER:-kokoro}      # kokoro | openai | fake (fake = silent audio with even word timings)
+  provider: ${TTS_PROVIDER:-kokoro}      # kokoro | openai | elevenlabs | fake (fake = silent audio with even word timings)
   url: ${KOKORO_URL:-http://kokoro:8880}
   openai:                                # any OpenAI-compatible speech API, docs/providers/tts.md
     base_url: ${OPENAI_BASE_URL:-}       # empty = https://api.openai.com/v1
@@ -40,6 +40,12 @@ tts:
       provider: ${TTS_ALIGN:-auto}       # auto (whisper if built in, else even) | whisper | openai | even
       model: ${WHISPER_MODEL:-}          # empty = base (whisper) / whisper-1 (openai)
       download_root: ${WHISPER_DIR:-}    # empty = <STORAGE_PATH>/models/whisper
+  elevenlabs:                            # Hebrew and other languages; docs/providers/tts.md
+    api_key: ${ELEVENLABS_API_KEY:-}
+    base_url: ${ELEVENLABS_BASE_URL:-}   # empty = https://api.elevenlabs.io
+    model: ${ELEVENLABS_MODEL:-}         # empty = eleven_v3 (the text-to-speech model that speaks Hebrew)
+    language: ${ELEVENLABS_LANGUAGE:-}   # optional ISO 639-1 code sent with each request, e.g. he
+    voice: ${ELEVENLABS_VOICE:-}         # voice id used when a channel has no voice.name
 
 publish:                   # docs/providers/postiz.md; slots and platforms are per channel
   provider: ${PUBLISH_PROVIDER:-none}    # none (videos stay in storage) | postiz | fake (logs only)

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from studio.languages import language_brief, language_line
+
 MAX_LEN = 200
 
 
@@ -68,11 +70,13 @@ SCHEMA = {
 
 SYSTEM = ("You plan topics for a faceless narrated video channel. Each topic is one specific, "
           "concrete idea that a single video can cover, written as a short title (at most 12 words). "
-          "No numbering, no hashtags, no duplicates of the existing topics.")
+          "No numbering, no hashtags, no duplicates of the existing topics. Write the topics in the "
+          "channel's language (given in the prompt), as its native speakers would say them.")
 SERIES_SYSTEM = ("You plan premises for a faceless narrated channel of mini-series. Each topic is the premise "
                  "of one whole series that is told over several short episodes: one or two sentences, at most "
                  "25 words, naming who or what the story follows and the open question that carries it to the "
-                 "last episode. No numbering, no hashtags, no duplicates of the existing topics.")
+                 "last episode. No numbering, no hashtags, no duplicates of the existing topics. Write the "
+                 "premises in the channel's language (given in the prompt), as its native speakers would say them.")
 
 
 def is_series(channel: dict[str, Any]) -> bool:
@@ -96,9 +100,9 @@ def prompt(channel: dict[str, Any], count: int, existing: list[str]) -> str:
         f"Channel: {channel.get('name') or channel.get('slug')}",
         f"Niche: {channel.get('niche') or channel.get('name') or channel.get('slug')}",
         f"Audience: {channel.get('audience') or 'a general audience'}",
-        f"Language: {channel.get('language') or 'en'}",
+        language_line(channel),
         f"Videos: {' and '.join(kinds)}",
-    ]
+    ] + language_brief(channel, "every topic")
     if channel.get("idea"):
         lines.append(f"What the creator wants the channel to be: {channel['idea']}")
     brief = read_research(channel)
@@ -178,14 +182,19 @@ RESEARCH_SYSTEM = (
     "what people search for and ask about, the kinds of stories that hold viewers (a problem, a "
     "surprising turn, a real person, a number), and what is overdone or risky. Plain bullet points "
     "under short headings, concrete (names, events, findings, dates), at most 400 words. "
-    "List every URL you relied on in `sources`.")
+    "List every URL you relied on in `sources`. "
+    "The channel's language is given in the prompt: search in that language as well as in English, and "
+    "look at what is trending for that language's own audience (its country's news sites, local YouTube, "
+    "TikTok and Instagram trends, Google Trends for that country; for Hebrew, Israel). Write `what`, "
+    "`why` and `brief` in the channel's language.")
 RESEARCH_SYSTEM_OFFLINE = (
     "You prepare a niche brief for a new faceless narrated video channel before anyone picks topics. "
     "You have no web access: say so in the first line of the brief and work from what you know. "
     "Cover what videos in this niche get watched and shared, what people ask about, the kinds of "
     "stories that hold viewers, and what is overdone or risky. Plain bullet points under short "
     "headings, concrete, at most 300 words. `trending` and `sources` stay empty: without the web you "
-    "cannot know what is trending now.")
+    "cannot know what is trending now. Write the brief in the channel's language (given in the prompt), "
+    "about that language's own audience.")
 PROPOSE_SYSTEM = (
     "You pick the first topics for a new faceless narrated video channel, using the creator's own "
     "description and a research brief with a list of what is trending in the niche now. At least two "
@@ -196,7 +205,9 @@ PROPOSE_SYSTEM = (
     "calls overdone. `topic` is a short title (at most 12 words; for a series, the premise of the "
     "whole series in at most 25 words). `why` is one plain sentence (at most 25 words) on why it "
     "works for this channel's viewers, citing the brief where it can. The topics differ from each "
-    "other in kind, and none repeats a topic the user has already seen.")
+    "other in kind, and none repeats a topic the user has already seen. Write `topic` and `why` in the "
+    "channel's language (given in the prompt), natural for its native speakers, and pick stories that "
+    "audience cares about.")
 
 
 def research_path(channel: dict[str, Any]) -> Path:
@@ -222,8 +233,8 @@ def describe(channel: dict[str, Any]) -> list[str]:
     lines = [f"Channel: {channel.get('name') or channel.get('slug')}",
              f"Niche: {channel.get('niche') or channel.get('name') or channel.get('slug')}",
              f"Audience: {channel.get('audience') or 'a general audience'}",
-             f"Language: {channel.get('language') or 'en'}",
-             f"Videos: {kind}"]
+             language_line(channel),
+             f"Videos: {kind}"] + language_brief(channel, "everything you write (topics, reasons, brief)")
     if channel.get("idea"):
         lines.append(f"What the creator wants the channel to be: {channel['idea']}")
     return lines
@@ -235,7 +246,22 @@ def _models(settings: dict[str, Any]) -> tuple[str, str]:
             (conf.get("effort") or {}).get("check") or "medium")
 
 
-def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write: bool = True) -> dict[str, Any]:
+def _say(progress, text: str) -> None:
+    """Tell the person waiting what is happening now (setup shows it under its spinner)."""
+    if progress:
+        progress(text)
+
+
+def _takes_progress(fn) -> bool:
+    import inspect
+    try:
+        return "progress" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write: bool = True,
+             progress=None) -> dict[str, Any]:
     """Research the niche (on the web when the LLM can) and write research.md (not with
     write=False: the stack's channels folder is read-only, so the topic refill keeps it in the
     database). Returns {brief, trending, sources, web}. A web research that fails or times
@@ -254,13 +280,16 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write:
     data, web = None, False
     if hasattr(llm, "research_json"):
         try:
+            kw = {"progress": progress} if progress and _takes_progress(llm.research_json) else {}
+            _say(progress, "Claude is searching the web for what is trending")
             data = llm.research_json(system=RESEARCH_SYSTEM, prompt=prompt, schema=RESEARCH_SCHEMA,
-                                     model=model, effort=effort, timeout=timeout).data
+                                     model=model, effort=effort, timeout=timeout, **kw).data
             web = True
         except Exception as e:          # noqa: BLE001 - any failure: fall back to no web
             import logging
             logging.getLogger("studio.topics").warning("web research failed, going on without it: %s", e)
     if data is None:
+        _say(progress, "Claude is writing the research from what it knows")
         data = llm.complete_json(system=RESEARCH_SYSTEM_OFFLINE, prompt=prompt, schema=RESEARCH_SCHEMA,
                                  model=model, effort=effort).data
     brief = str(data.get("brief") or "").strip()
@@ -293,7 +322,7 @@ def research_text(channel: dict[str, Any], r: dict[str, Any], day: str) -> str:
 
 
 def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
-            avoid: list[str] = (), llm=None, brief: str | None = None) -> list[dict[str, str]]:
+            avoid: list[str] = (), llm=None, brief: str | None = None, progress=None) -> list[dict[str, str]]:
     """`count` topic ideas with a reason each, from the research brief (`brief` when given, else
     research.md, researched first when the channel has none). Deduped against the bank and
     `avoid` (ideas already shown or used). Not written."""
@@ -305,7 +334,7 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if not brief:
         brief = read_research(channel)
     if not brief:
-        research(settings, channel, llm)
+        research(settings, channel, llm, progress=progress)
         brief = read_research(channel)
     model, effort = _models(settings)
     existing = read(channel)
@@ -314,6 +343,7 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if seen:
         lines.append("Do not repeat or closely resemble these topics the user has already seen:")
         lines += [f"- {t}" for t in seen[-80:]]
+    _say(progress, f"Claude is picking {count} topic{'s' if int(count) != 1 else ''} from the research")
     data = llm.complete_json(system=PROPOSE_SYSTEM, prompt="\n".join(lines), schema=PROPOSE_SCHEMA,
                              model=model, effort=effort).data
     out: list[dict[str, str]] = []
@@ -329,7 +359,8 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     return out[: int(count)]
 
 
-def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None) -> dict[str, Any]:
+def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None,
+           progress=None) -> dict[str, Any]:
     """A sample script for `topic`, written with the channel's own writer prompt (a series: the
     outline first, then episode one). Returns {script, outline}; nothing is queued or voiced."""
     from studio import stages
@@ -350,6 +381,9 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
 
     def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
         key = e.get("model", "write")
+        _say(progress, {"outline": "Claude is outlining the episodes",
+                        "review": "Claude is checking the script"}.get(str(e.get("stage") or e.get("role")),
+                                                                       "Claude is writing the script"))
         prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values)
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
@@ -362,8 +396,18 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
               "audience": channel.get("audience") or "", "idea": channel.get("idea") or "not given",
               "format": view.get("format") or ""}
     outline = None
+    values["bible"] = "none"
     o = find("outline")
-    if o is not None:
+    from studio import bible as bibles
+    season = None
+    if bibles.uses_bible(channel):                 # a season bible: episode one of its newest season
+        nums = bibles.seasons(channel)
+        season = bibles.load(channel, nums[-1]) if nums else None
+    if season is not None:
+        outline = bibles.outline(season)
+        values.update(stages.series_values(outline, 1, season.get("premise") or clean(topic)))
+        values["bible"] = bibles.prompt_text(season, 1)
+    elif o is not None:
         episodes = int((channel.get("series") or {}).get("episodes", 3))
         outline = call(o, {**values, "episodes": episodes}, stages.OUTLINE_SCHEMA)
         values.update(stages.series_values(outline, 1, clean(topic)))

@@ -2,21 +2,32 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
-from studio import config
+import yaml
+
+from studio import config, voices
+from studio.voices import TELLINGS
 from studio.cli_common import CliError, Out, rel
 
 FORMATS = ("shorts", "long")
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "threads", "pinterest")
 DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "long": ["youtube"],
                      "series": ["youtube", "tiktok", "instagram", "facebook"]}
-EPISODES = (2, 12)                 # --episodes for --format series (channelgen.EPISODES)
+EPISODES = (2, 60)                 # --episodes for --format series (channelgen.EPISODES)
+SERIES_EPISODES = 10               # channelgen.SERIES_EPISODES
 
+
+
+def _progress(text: str) -> None:
+    """One line on stderr, at once: setup shows the latest one under its spinner."""
+    print(f"… {text}", file=sys.stderr, flush=True)
 
 def _settings(args) -> dict[str, Any]:
     return config.load_settings(args.config)
@@ -64,6 +75,7 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
         if n is not None and not 1 <= n <= 50:
             raise CliError(f"{flag} must be between 1 and 50")
     episodes = getattr(args, "episodes", None)
+    telling = getattr(args, "telling", None)
     if args.format == "series":
         for value, flag in ((args.per_week, "--per-week"), (args.long_platforms, "--long-platforms")):
             if value is not None:
@@ -71,9 +83,10 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
                                "--per-day sets the episodes posted per day")
         if episodes is not None and not EPISODES[0] <= episodes <= EPISODES[1]:
             raise CliError(f"--episodes must be between {EPISODES[0]} and {EPISODES[1]}")
-        return {"series": {"episodes": episodes if episodes is not None else 4,
+        return {"series": {"episodes": episodes if episodes is not None else SERIES_EPISODES,
                            "per_day": args.per_day if args.per_day is not None else 1,
-                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms")}}
+                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms"),
+                           **({"telling": telling} if telling else {})}}
     if episodes is not None:
         raise CliError("--episodes is only for --format series")
     kinds = list(FORMATS) if args.format == "both" else [args.format]
@@ -127,8 +140,9 @@ def cmd_channel_create(args, out: Out) -> int:
         dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
-                                         update=args.update, skill_source=skill, skill_from=args.skill_from,
-                                         no_skill=args.no_skill, idea=args.idea)
+                                         voice=(args.voice or "").strip() or None, update=args.update, skill_source=skill, skill_from=args.skill_from,
+                                         no_skill=args.no_skill, idea=args.idea,
+                                         telling=None if args.format == "series" else getattr(args, "telling", None))
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
     look = config.load_channel(dest / "channel.yaml").get("look")
@@ -163,6 +177,9 @@ def _summary(ch: dict[str, Any]) -> dict[str, Any]:
             "audience": ch.get("audience"), "look": ch.get("look"), "language": ch.get("language"),
             "enabled_in_yaml": bool(ch.get("enabled")), "planner": ch.get("planner") or "pipeline",
             "series_episodes": (ch.get("series") or {}).get("episodes"),
+            "series_bible": bool((ch.get("series") or {}).get("bible")),
+            "series_telling": voices.telling(ch) if ch.get("series") else None,
+            "telling": voices.telling(ch),
             "formats": ({f: block(_view(ch, f), fmts[f] or {}) for f in fmts} if fmts
                         else {"default": block(ch, {})})}
 
@@ -210,7 +227,11 @@ def cmd_channel_show(args, out: Out) -> int:
     if "unused_topics" in out.data:
         out.say("  unused topics: " + ", ".join(f"{f} {n}" for f, n in out.data["unused_topics"].items()))
     if summary["series_episodes"]:
-        out.say(f"  series: {summary['series_episodes']} episodes per premise, posted in order")
+        per = "season" if summary.get("series_bible") else "premise"
+        told = f", telling: {summary['series_telling']}" if summary.get("series_telling") else ""
+        out.say(f"  series: {summary['series_episodes']} episodes per {per}, posted in order{told}")
+    if not summary["series_episodes"]:
+        out.say(f"  told by: {summary['telling']}")
     for f, b in summary["formats"].items():
         out.say(f"  {f:<8} {b['video']} max {b['max_seconds']}s  per day {b['per_day'] or '-'}"
                 f"  per week {b['per_week'] or '-'}  slots {', '.join(b['slots'] or [])}"
@@ -218,6 +239,78 @@ def cmd_channel_show(args, out: Out) -> int:
     if "produced_counts" in out.data:
         out.say(f"  enabled: {'on' if out.data['enabled'] else 'off'}; produced "
                 + "; ".join(f"{f}: today {c['today']}, week {c['week']}" for f, c in out.data["produced_counts"].items()))
+    return 0
+
+
+def set_telling_text(text: str, style: str) -> str:
+    """channel.yaml text with the channel's telling set to `style`, the rest left as written.
+    A series channel keeps it in its series: block (series.telling); any other channel at the top
+    level, just before topics_file: (where `channel create` writes it)."""
+    lines = text.splitlines(keepends=True)
+    data = yaml.safe_load(text) or {}
+    if isinstance(data.get("series"), dict):
+        start = next(i for i, l in enumerate(lines) if re.match(r"^series:\s*(#.*)?$", l))
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in (" ", "\t")):
+            end += 1
+        for i in range(start + 1, end):
+            m = re.match(r"^(\s+)telling:.*$", lines[i])
+            if m:
+                lines[i] = f"{m.group(1)}telling: {style}\n"
+                return "".join(lines)
+        indent = next((re.match(r"^(\s+)", l).group(1) for l in lines[start + 1:end] if l.strip()), "  ")
+        lines.insert(end, f"{indent}telling: {style}\n")
+        return "".join(lines)
+    for i, l in enumerate(lines):
+        if re.match(r"^telling:", l):
+            lines[i] = f"telling: {style}\n"
+            return "".join(lines)
+    at = next((i for i, l in enumerate(lines) if re.match(r"^topics_file:", l)), len(lines))
+    if at == len(lines) and lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.insert(at, f"telling: {style}\n")
+    return "".join(lines)
+
+
+def cmd_channel_telling(args, out: Out) -> int:
+    """Show or change how a channel's videos are told, leaving everything else in channel.yaml."""
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    file = Path(ch["dir"]) / "channel.yaml"
+    before = voices.telling(ch)
+    if args.style is None:
+        out.set(channel=args.slug, telling=before)
+        out.say(f"{args.slug}: told by {before}")
+        return 0
+    old = file.read_text()
+    new = set_telling_text(old, args.style)
+    if new != old:
+        try:
+            file.write_text(new)
+        except OSError as e:
+            raise CliError(f"cannot write {rel(file)}: {e.strerror or e}",
+                           "channels/ is read-only inside the stack; run it as ./studio.sh channel telling"
+                           f" {args.slug} {args.style} (it edits the file on your machine)") from None
+        try:
+            ch = config.load_channel(file)
+        except ValueError as e:
+            file.write_text(old)
+            raise CliError(f"{rel(file)}: {e}") from None
+    else:
+        ch = config.load_channel(file)
+    after = voices.telling(ch)
+    overridden = sorted(f for f, b in _formats_of(ch).items()
+                        if (b or {}).get("telling") not in (None, args.style))
+    out.set(channel=args.slug, telling=args.style, previous=before, changed=new != old,
+            overridden_by_format=overridden)
+    out.say(f"{args.slug}: told by {args.style}" + ("" if before != args.style else " (no change)"))
+    for f in overridden:
+        out.warn(f"formats.{f}.telling in {rel(file)} still says {_formats_of(ch)[f]['telling']} for {f}")
+    if after != args.style and not overridden:
+        out.warn(f"the channel still resolves to {after}")
+    if args.style != "narrator":
+        out.say("new scripts get a `speaker` on every line, each speaker in their own voice;"
+                " ./studio.sh preview " + args.slug + " shows one")
     return 0
 
 
@@ -328,7 +421,7 @@ def cmd_topics(args, out: Out) -> int:
                 out.say(t["topic"])
         return 0
     if args.topics_cmd == "research":
-        r = topics.research(settings, ch)
+        r = topics.research(settings, ch, progress=_progress)
         out.set(channel=ch["slug"], file=rel(topics.research_path(ch)), web=r["web"], sources=r["sources"],
                 brief=r["brief"], trending=r["trending"])
         out.say(f"wrote {rel(topics.research_path(ch))} ({'web research' if r['web'] else 'no web access'}, "
@@ -339,8 +432,8 @@ def cmd_topics(args, out: Out) -> int:
         return 0
     if args.topics_cmd == "propose":
         if args.fresh:
-            topics.research(settings, ch)
-        ideas = topics.propose(settings, ch, args.count, args.avoid or [])
+            topics.research(settings, ch, progress=_progress)
+        ideas = topics.propose(settings, ch, args.count, args.avoid or [], progress=_progress)
         added = topics.add(ch, [i["topic"] for i in ideas]) if args.add else []
         out.set(channel=ch["slug"], ideas=ideas, research=rel(topics.research_path(ch)), added=added)
         for n, i in enumerate(ideas, 1):            # setup.sh reads these two line shapes
@@ -351,7 +444,7 @@ def cmd_topics(args, out: Out) -> int:
         topic = " ".join(args.topic).strip()
         if not topic:
             raise CliError("give the topic to write the sample for")
-        result = topics.sample(settings, ch, topic)
+        result = topics.sample(settings, ch, topic, progress=_progress)
         text = topics.sample_text(topic, result)
         path = topics.path(ch).parent / topics.SAMPLE_FILE
         path.write_text(text)
@@ -369,6 +462,188 @@ def cmd_topics(args, out: Out) -> int:
     for t in new:
         out.say(f"  + {t}")
     return 0
+
+
+# ---------- season (season bibles of a series channel) ----------
+
+REFERENCE_TYPES = (".md", ".json", ".txt")
+
+
+def _host(p: Path) -> str:
+    """A channel file as the host sees it (channels/<slug>/...): stack-write commands write to a
+    channels folder mounted at STUDIO_CHANNELS_DIR, outside the working directory."""
+    d = os.environ.get("STUDIO_CHANNELS_DIR")
+    if d:
+        try:
+            return str(Path("channels") / Path(p).resolve().relative_to(Path(d).resolve()))
+        except ValueError:
+            pass
+    return rel(p)
+
+
+def _reference(raw: str) -> tuple[str, str]:
+    """(label, text) of a --reference file. It must be under the repo (the working directory):
+    the CLI runs in a container that sees only the repo."""
+    root = Path.cwd().resolve()
+    p = Path(raw).expanduser()
+    p = (p if p.is_absolute() else root / p).resolve()
+    hint = ("copy it into the repo first, e.g. channels/<slug>/seasons/, and pass that path "
+            "(./setup.sh does this for you)")
+    try:
+        label = str(p.relative_to(root))
+    except ValueError:
+        raise CliError(f"--reference {raw}: the file is outside the repo", hint) from None
+    if p.suffix.lower() not in REFERENCE_TYPES:
+        raise CliError(f"--reference {raw}: use a {', '.join(REFERENCE_TYPES)} file")
+    if not p.is_file():
+        raise CliError(f"--reference {raw}: no such file", hint)
+    text = p.read_text(errors="replace")
+    if p.suffix.lower() == ".json":
+        from studio import bible as bibles
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise CliError(f"--reference {raw}: not valid JSON") from None
+        if isinstance(data, dict) and data.get("arcs"):
+            text = bibles.render_md(data)
+    if not text.strip():
+        raise CliError(f"--reference {raw}: the file is empty")
+    return label, text
+
+
+def _season_lines(out: Out, ch: dict[str, Any], n: int, b: dict[str, Any]) -> None:
+    """The lines setup.sh reads (keep their shapes)."""
+    from studio import bible as bibles
+    eps = bibles.episodes(b)
+    file = _host(bibles.season_dir(ch, n) / bibles.MD_FILE)
+    out.set(channel=ch["slug"], season=n, file=file, episodes=len(eps), approved=bibles.approved(b), bible=b)
+    out.say(f"season: {n}")
+    out.say(f"title: {b.get('title', '')}")
+    out.say(f"logline: {b.get('logline', '')}")
+    out.say(f"episodes: {len(eps)}")
+    out.say("cast: " + ", ".join(f"{c.get('name')} ({c.get('role')})" for c in b.get("cast") or []))
+    first = 1
+    for i, arc in enumerate(b.get("arcs") or [], 1):
+        k = len(arc.get("episodes") or [])
+        out.say(f"arc {i}: {arc.get('title', '')} (episodes {first}-{first + k - 1})")
+        first += k
+    out.say(f"file: {file}")
+
+
+def _series_channel(settings: dict[str, Any], slug: str) -> dict[str, Any]:
+    from studio import topics
+    ch, _ = _channel(settings, slug)
+    if not topics.is_series(ch):
+        raise CliError(f"{slug} is not a series channel", "seasons are for channels made with --format series")
+    return ch
+
+
+def cmd_season(args, out: Out) -> int:
+    from studio import bible as bibles
+    settings = _settings(args)
+    ch = _series_channel(settings, args.channel)
+    nums = bibles.seasons(ch)
+    if args.season_cmd == "list":
+        rows = []
+        for n in nums:
+            b = bibles.load(ch, n) or {}
+            rows.append({"season": n, "title": b.get("title", ""), "episodes": len(bibles.episodes(b)),
+                         "approved": bibles.approved(b), "approved_at": b.get("approved_at"),
+                         "file": _host(bibles.season_dir(ch, n) / bibles.MD_FILE)})
+            out.say(f"season {n}: {b.get('title', '')}  {len(bibles.episodes(b))} episodes  "
+                    + (f"approved {b['approved_at']}" if bibles.approved(b) else "not approved"))
+        if not rows:
+            out.say(f"no seasons yet: ./studio.sh season draft {ch['slug']}")
+        out.set(channel=ch["slug"], seasons=rows)
+        return 0
+    if args.season_cmd in ("show", "approve"):
+        n = args.season if args.season is not None else (nums[-1] if nums else None)
+        if n is None or n not in nums:
+            raise CliError(f"{ch['slug']} has no season {n}" if n is not None else f"{ch['slug']} has no season yet",
+                           f"./studio.sh season draft {ch['slug']}")
+        b = bibles.load(ch, n)
+        if args.season_cmd == "show":
+            file = bibles.season_dir(ch, n) / bibles.MD_FILE
+            text = file.read_text() if file.is_file() else bibles.render_md(b)
+            out.set(channel=ch["slug"], season=n, file=_host(file), approved=bibles.approved(b), bible=b)
+            out.say(text.rstrip())
+            return 0
+        if bibles.approved(b):
+            raise CliError(f"season {n} is already approved ({b['approved_at']})",
+                           f"draft the next one: ./studio.sh season draft {ch['slug']}")
+        earlier = [m for m in nums if m < n and not bibles.approved(bibles.load(ch, m))]
+        if earlier:
+            raise CliError(f"season {earlier[0]} is not approved yet; seasons are approved in order",
+                           f"./studio.sh season approve {ch['slug']} {earlier[0]}")
+        from datetime import datetime, timezone
+        b["approved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        bibles.save(ch, n, b)
+        out.set(channel=ch["slug"], season=n, approved_at=b["approved_at"],
+                file=_host(bibles.season_dir(ch, n) / bibles.MD_FILE))
+        out.say(f"season: {n}")
+        out.say(f"approved: {b['approved_at']}")
+        out.say(f"file: {_host(bibles.season_dir(ch, n) / bibles.MD_FILE)}")
+        return 0
+    from studio import bible_write
+    latest = bibles.load(ch, nums[-1]) if nums else None
+    notes = (args.notes or "").strip() or None
+    if args.season_cmd == "revise":
+        if latest is None:
+            raise CliError(f"{ch['slug']} has no season to revise", f"./studio.sh season draft {ch['slug']}")
+        if bibles.approved(latest):
+            raise CliError(f"season {latest['season']} is approved; an approved bible is not rewritten",
+                           f"draft the next season: ./studio.sh season draft {ch['slug']}")
+        if not notes:
+            raise CliError("--notes must not be empty", "say what to change")
+        n = latest["season"]
+        label, ref_text, continuing = latest.get("reference"), None, False
+        if latest.get("continues"):
+            prev = bibles.load(ch, int(latest["continues"]))
+            ref_text, continuing = (bibles.render_md(prev), True) if prev else (None, False)
+        elif label:
+            try:
+                ref_text = _reference(label)[1]
+            except CliError:
+                ref_text = None             # the reference file is gone: the draft already holds it
+        episodes = len(bibles.episodes(latest))
+        data = _draft(bible_write, settings, ch, season=n, episodes=episodes, premise=latest.get("premise"),
+                      reference_text=ref_text, continuing=continuing, notes=notes, previous=latest)
+        data.update(reference=label, continues=latest.get("continues"), approved_at=None)
+    else:
+        n = latest["season"] if latest is not None and not bibles.approved(latest) else (nums[-1] + 1 if nums else 1)
+        if args.continue_ and args.reference:
+            raise CliError("--continue and --reference together", "pick one reference")
+        series = ch.get("series") or {}
+        episodes = args.episodes if args.episodes is not None else int(series.get("episodes") or SERIES_EPISODES)
+        if not EPISODES[0] <= episodes <= EPISODES[1]:
+            raise CliError(f"--episodes must be between {EPISODES[0]} and {EPISODES[1]}")
+        label, ref_text, continues = None, None, None
+        if args.continue_:
+            prev = bibles.load(ch, n - 1) if n > 1 else None
+            if prev is None:
+                raise CliError(f"there is no season before season {n} to continue",
+                               "leave out --continue for a fresh story, or use --reference FILE")
+            continues = n - 1
+            label = f"season {n - 1} ({_host(bibles.season_dir(ch, n - 1) / bibles.MD_FILE)}), continued"
+            ref_text = bibles.render_md(prev)
+        elif args.reference:
+            label, ref_text = _reference(args.reference)
+        premise = (args.premise or "").strip() or None
+        data = _draft(bible_write, settings, ch, season=n, episodes=episodes, premise=premise,
+                      reference_text=ref_text, continuing=continues is not None, notes=notes)
+        data.update(reference=label, continues=continues, approved_at=None)
+    bibles.save(ch, n, data)
+    _season_lines(out, ch, n, bibles.load(ch, n))
+    out.set(next=[f"./studio.sh season approve {ch['slug']} {n}",
+                  f"./studio.sh season revise {ch['slug']} --notes \"...\""])
+    return 0
+
+
+def _draft(bible_write, settings, ch, **kw) -> dict[str, Any]:
+    try:
+        return bible_write.draft(settings, ch, progress=_progress, **kw)
+    except bible_write.BibleError as e:
+        raise CliError(str(e), "run it again; a smaller --episodes is easier to get right") from None
 
 
 # ---------- preview / export ----------
@@ -459,12 +734,16 @@ def cmd_export(args, out: Out) -> int:
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,list,on,off,new,templates}")
+                             metavar="{create,show,telling,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
-             "--format series makes a serial channel: each topic is a premise that the outline stage "
-             "plans as --episodes episodes, posted in order.")
+             "--format series makes a serial channel, made season by season: each season has a bible "
+             "(./studio.sh season draft) of --episodes episodes that a person approves before any "
+             "episode of it is made; episodes are posted in order. --telling says how the videos are told, "
+             "for every format: narrator (one voice tells it), dialogue (the characters talk, each with "
+             "their own voice) or both. A series uses its bible's cast; a Reel or long video invents two "
+             "or three characters of its own. Change it later with `channel telling`.")
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
@@ -474,7 +753,11 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--format", choices=["shorts", "long", "both", "series"], default="shorts",
                    help="shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series "
                         "(1080x1920 episodes of a serial story, posted in order)")
-    p.add_argument("--episodes", type=int, help="series only: episodes planned per premise, 2 to 12 (default 4)")
+    p.add_argument("--episodes", type=int, help="series only: episodes per season, 2 to 60 (default 10)")
+    p.add_argument("--telling", choices=list(TELLINGS),
+                   help="how the videos are told: narrator (default), dialogue (the characters talk "
+                        "to each other, no narrator) or both (a narrator plus the characters' voices); "
+                        "--update keeps the channel's value unless given")
     p.add_argument("--per-day", type=int, help="shorts per day (default 3); series: episodes per day (default 1)")
     p.add_argument("--per-week", type=int, help="long videos per week (default 2)")
     p.add_argument("--platforms", help="comma list for shorts or series (default youtube,tiktok,instagram,facebook)")
@@ -482,6 +765,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--look", default="midnight", help="built-in look (./studio.sh looks list)")
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")
     p.add_argument("--language", default="en", help="language code of the narration")
+    p.add_argument("--voice", help="narrator voice: a name or id from ./studio.sh voices list "
+                                   "(default: the provider's default voice)")
     p.add_argument("--update", action="store_true", help="rewrite channel.yaml of an existing channel")
     p.add_argument("--skill", metavar="FOLDER_OR_URL",
                    help="make the videos with your own Claude Code skill instead of a built-in look: a folder"
@@ -493,6 +778,13 @@ def add_parsers(sub, leaf) -> None:
              "Formats, limits, slots, platforms, look and topic count. With the database: also the topics "
              "the stack's refill added and the unused topics per format.")
     p.add_argument("slug", help="channel")
+    p = leaf(csub, "telling", cmd_channel_telling, "Show or change how a channel's videos are told",
+             "Sets only the narration style in channels/<slug>/channel.yaml (the rest of the file stays as "
+             "it is): narrator (one voice), dialogue (characters talk, each in their own voice, no narrator) "
+             "or both. A series keeps it as series.telling; other channels as the top-level telling. "
+             "Without a style it prints the current one. New scripts follow it; finished videos stay.")
+    p.add_argument("slug", help="channel")
+    p.add_argument("style", nargs="?", choices=list(TELLINGS), help="narrator, dialogue or both")
     leaf(csub, "list", cmd_channel, "Channels and whether they are on", "Needs the database.")
     p = leaf(csub, "on", cmd_channel, "Switch a channel on (it starts making videos)", "Needs the database.")
     p.add_argument("slug", help="channel")
@@ -555,6 +847,39 @@ def add_parsers(sub, leaf) -> None:
              "writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.")
     p.add_argument("channel", help="channel")
     p.add_argument("topic", nargs="+", help="topic text")
+
+    sp = sub.add_parser("season", help="Season bibles of a series channel (written, read, approved)",
+                        description="A series channel is made season by season. Each season has a bible "
+                        "(premise, cast, places, season rules, arcs of about five episodes with every "
+                        "episode's beats and cliffhanger) in channels/<slug>/seasons/<NN>/bible.md, written "
+                        "by Claude and approved by a person before any episode of it is made.")
+    ssub = sp.add_subparsers(dest="season_cmd", required=True, metavar="{draft,revise,approve,show,list}")
+    p = leaf(ssub, "draft", cmd_season, "Write the next season's bible (or rewrite the unapproved latest one)",
+             "Prints season, title, logline, episodes, cast, one line per arc and the file. Without "
+             "--premise Claude picks the strongest premise from the research and the topic bank. "
+             "--continue goes on from the previous season (same cast); --reference borrows cast, world, "
+             "tone and structure from any bible file (.md, .json or .txt inside the repo).")
+    p.add_argument("channel", help="series channel")
+    p.add_argument("--premise", help="what the season is about (default: Claude picks one)")
+    p.add_argument("--episodes", type=int, help="episodes in the season, 2 to 60 (default: the channel's series.episodes)")
+    p.add_argument("--reference", metavar="PATH", help="a bible file inside the repo to borrow from")
+    p.add_argument("--continue", dest="continue_", action="store_true",
+                   help="continue the previous season's story (its bible is the reference)")
+    p.add_argument("--notes", help="extra instructions for the writer")
+    p = leaf(ssub, "revise", cmd_season, "Rewrite the latest season's bible with notes (only while not approved)",
+             "Same output lines as draft.")
+    p.add_argument("channel", help="series channel")
+    p.add_argument("--notes", required=True, help="what to change")
+    p = leaf(ssub, "approve", cmd_season, "Approve a season's bible, so its episodes can be made",
+             "The latest season by default. Seasons are approved in order; an approved bible is final.")
+    p.add_argument("channel", help="series channel")
+    p.add_argument("season", type=int, nargs="?", help="season number (default: the latest)")
+    p = leaf(ssub, "show", cmd_season, "Print a season's bible.md", "The latest season by default.")
+    p.add_argument("channel", help="series channel")
+    p.add_argument("season", type=int, nargs="?", help="season number (default: the latest)")
+    p = leaf(ssub, "list", cmd_season, "One line per season: number, title, episodes, approved or not",
+             "Reads channels/<slug>/seasons/.")
+    p.add_argument("channel", help="series channel")
 
     p = leaf(sub, "preview", cmd_preview, "Make one video now without posting it",
              "Runs a story in-process with publishing off (it can't post) and prints the story id, status "

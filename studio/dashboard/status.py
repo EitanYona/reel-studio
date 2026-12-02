@@ -19,7 +19,7 @@ from typing import Any
 
 import psycopg
 
-from studio import pipeline
+from studio import bible, pipeline
 from studio.config import channel_view
 
 RECENT = timedelta(days=7)          # parked, failed and unposted videos older than this drop off
@@ -281,6 +281,8 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
     from studio.orchestrator import _room, read_topics
     groups, warnings = [], []
     for slug, ch in channels.items():
+        if bible.uses_bible(ch):    # made from season bibles: the topic bank never starts anything
+            continue
         for fmt in (list(ch.get("formats") or {}) or [None]):
             try:
                 view = channel_view(ch, fmt)
@@ -288,7 +290,7 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
                 continue
             used = {r["topic"] for r in conn.execute(
                 f"select topic from stories where {pipeline.COUNTED}", (slug, fmt))}
-            topics = [t for t in read_topics(ch) if t not in used]
+            topics = [t for t in read_topics(ch, conn) if t not in used]
             active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED}"
                                   " and status = 'active'", (slug, fmt)).fetchone()["n"]
             flight = int(view.get("stories_in_flight", 1))

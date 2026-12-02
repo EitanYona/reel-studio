@@ -2,8 +2,9 @@
 
 The channel.yaml is generated; the prompts come from templates/niche/prompts/<format>/. Running it
 again with the same answers changes nothing, so a setup script can call it every time.
-The pseudo-format `series` makes a 9:16 serial channel instead (no formats: block; each topic is a
-premise that the outline stage plans as series.episodes episodes, posted in order)."""
+The pseudo-format `series` makes a 9:16 serial channel instead (no formats: block). It is made season
+by season from season bibles (series.bible: true, studio/bible.py); series.episodes is the episodes
+per season, posted in order."""
 from __future__ import annotations
 
 import shutil
@@ -15,6 +16,7 @@ import yaml
 from studio.config import FORMATS, SLUG, load_channel
 from studio.looks import LOOKS
 from studio.skills import SKILL_DIR
+from studio.voices import TELLINGS
 
 TEMPLATE = "niche"
 PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram"], "long": ["youtube"]}
@@ -22,8 +24,8 @@ LINES = {"shorts": [4, 7], "long": [35, 60]}
 LONG_SLOT = "16:30"
 VOICE = {"name": "af_heart", "speed": 1.0}
 SERIES = "series"                      # a serial channel, not a key of formats:
-EPISODES = (2, 12)                     # allowed series.episodes
-SERIES_EPISODES = 4
+EPISODES = (2, 60)                     # allowed series.episodes (episodes per season)
+SERIES_EPISODES = 10
 SERIES_PLATFORMS = PLATFORMS["shorts"]
 SERIES_LINES = [5, 8]
 SERIES_VIDEO = {"width": 1080, "height": 1920, "fps": 30, "max_seconds": 55}
@@ -98,24 +100,30 @@ def _format_block(fmt: str, spec: dict[str, Any], taken: set[str]) -> dict[str, 
     return block
 
 
-def _series_data(spec: dict[str, Any]) -> dict[str, Any]:
-    """The keys a serial channel has instead of formats: (series, video, slots, platforms, pipeline)."""
+def _series_data(spec: dict[str, Any], bible: bool | None = True) -> dict[str, Any]:
+    """The keys a serial channel has instead of formats: (series, video, slots, platforms, pipeline).
+    bible: series.bible (None leaves the key out, as an older channel.yaml has it). spec telling:
+    series.telling (studio/voices.py; missing or None leaves the key out)."""
     where = SERIES
     if not isinstance(spec, dict):
         raise ValueError(f"{where} must be a mapping")
-    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots"})
+    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots", "telling"})
     if unknown:
         raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}")
     episodes = spec.get("episodes", SERIES_EPISODES)
     if isinstance(episodes, bool) or not isinstance(episodes, int) or not EPISODES[0] <= episodes <= EPISODES[1]:
         raise ValueError(f"{where}.episodes must be a whole number from {EPISODES[0]} to {EPISODES[1]}")
+    telling = spec.get("telling")
+    if telling is not None and telling not in TELLINGS:
+        raise ValueError(f"{where}.telling must be one of {', '.join(TELLINGS)}")
     per_day = _count(spec, "per_day", where) or 1
     slots = [str(s) for s in spec["slots"]] if spec.get("slots") else derive_slots(per_day)
     platforms = spec.get("platforms") or SERIES_PLATFORMS
     if not isinstance(platforms, list) or not all(isinstance(p, str) and p for p in platforms):
         raise ValueError(f"{where}.platforms must be a list of platform names")
     return {
-        "series": {"episodes": episodes},
+        "series": {"episodes": episodes, **({} if bible is None else {"bible": bible}),
+                   **({} if telling is None else {"telling": telling})},
         "max_per_day": per_day,        # stories started per day, episodes included
         "video": dict(SERIES_VIDEO),
         "slots": slots,
@@ -143,8 +151,12 @@ def skill_render(skill_source: str | None) -> dict[str, Any]:
 
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
-                voice: str | None = None, skill_source: str | None = None, idea: str | None = None) -> str:
+                voice: str | None = None, skill_source: str | None = None, idea: str | None = None,
+                bible: bool | None = True, telling: str | None = None) -> str:
     """The channel.yaml text for these answers (deterministic, so re-runs can be compared).
+    bible: series.bible for a series channel (None leaves it out: an older channel without bibles).
+    telling: the top-level `telling` of a Reels/long channel (None leaves it out: narrator); a
+    series says it in formats["series"]["telling"] (series.telling).
     skill_source: the channel's videos are made by the Claude Code skill in channels/<slug>/skill/
     (look: {colors, skill, source}; the colours stay for captions and covers)."""
     if not isinstance(niche, str) or not niche.strip():
@@ -160,7 +172,11 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         raise ValueError(f"unknown format(s) {', '.join(unknown)}; use {', '.join((*FORMATS, SERIES))}")
     if SERIES in formats and len(formats) > 1:
         raise ValueError(f"{SERIES} is a channel of its own; it cannot be combined with {', '.join(FORMATS)}")
-    series = _series_data(formats[SERIES] or {}) if SERIES in formats else None
+    series = _series_data(formats[SERIES] or {}, bible) if SERIES in formats else None
+    if telling is not None and telling not in TELLINGS:
+        raise ValueError(f"telling must be one of {', '.join(TELLINGS)}")
+    if telling is not None and series:
+        raise ValueError("a series says its telling in its series answers (series.telling)")
     data: dict[str, Any] = {
         "name": name or slug.replace("-", " ").title(),
         "language": language,
@@ -169,6 +185,7 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "audience": audience.strip(),
         **({"idea": " ".join(idea.split())} if idea and idea.strip() else {}),
         "look": ({"colors": look, "skill": SKILL_DIR, "source": skill_source} if skill_source else look),
+        **({"telling": telling} if telling is not None else {}),
         "topics_file": "topics.txt",
         "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
     }
@@ -198,7 +215,7 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
                    language: str = "en", timezone: str = "UTC", voice: str | None = None,
                    dest_root: str | Path | None = None, update: bool = False,
                    skill_source: str | None = None, skill_from: str | Path | None = None,
-                   no_skill: bool = False, idea: str | None = None) -> Path:
+                   no_skill: bool = False, idea: str | None = None, telling: str | None = None) -> Path:
     """Write channels/<slug>/ (channel.yaml, prompts, empty topics.txt). Returns the folder.
 
     Same answers as the existing channel.yaml: no-op. Different answers: ValueError unless
@@ -207,7 +224,10 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
 
     skill_source (a folder or git URL, see studio/skills.py) puts that skill in channels/<slug>/skill/
     (replaced on update; skill_from: where ./studio.sh already fetched it) and renders with it. On
-    update without skill_source the channel keeps its skill unless no_skill."""
+    update without skill_source the channel keeps its skill unless no_skill.
+
+    telling (Reels/long channels; a series passes it in formats["series"]): narrator, dialogue or
+    both, written as the top-level `telling`. None on update keeps the channel's value (or none)."""
     if not SLUG.match(slug):
         raise ValueError(f"bad channel slug {slug!r}: lowercase letters, digits and '-', at most 40")
     dest = Path(dest_root or settings["channels_dir"]) / slug
@@ -218,9 +238,30 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         prev = (yaml.safe_load(old) or {}).get("look")
         if isinstance(prev, dict) and prev.get("skill") and prev.get("source"):
             skill_source = str(prev["source"])           # keep the skill the channel has
+    bible: bool | None = True                            # a new series channel is made from bibles
+    prev_series = (yaml.safe_load(old) or {}).get("series") if old is not None else None
+    if isinstance(prev_series, dict):                    # an existing series keeps its value (or none):
+        bible = prev_series.get("bible")                 # adding bible: true would stop its episodes
+    spec = formats.get(SERIES) if isinstance(formats, dict) else None
+    if isinstance(spec, dict) and spec.get("telling") is None:
+        spec = {k: v for k, v in spec.items() if k != "telling"}
+        if isinstance(prev_series, dict):                # --update keeps the channel's telling (or none)
+            if prev_series.get("telling") is not None:
+                spec["telling"] = prev_series["telling"]
+        else:                                            # a new series channel says it outright
+            spec["telling"] = "narrator"
+        formats = {**formats, SERIES: spec}
+    if telling is None and old is not None and SERIES not in (formats or {}):   # --update keeps it
+        prev_telling = (yaml.safe_load(old) or {}).get("telling")
+        if prev_telling is not None:
+            telling = str(prev_telling)
+    if voice is None and old is not None:                # --update keeps the channel's voice
+        prev_voice = (yaml.safe_load(old) or {}).get("voice")
+        if isinstance(prev_voice, dict) and prev_voice.get("name"):
+            voice = str(prev_voice["name"])
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
                        language=language, timezone=timezone, voice=voice, skill_source=skill_source,
-                       idea=idea)
+                       idea=idea, bible=bible, telling=telling)
     src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
     if not src.is_dir():
         raise ValueError(f"template prompts not found: {src}")

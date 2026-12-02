@@ -12,14 +12,32 @@ else
   C_ACC=""; C_DIM=""; C_B=""; C_OK=""; C_ERR=""; C_WARN=""; C_0=""
 fi
 
-tui_cols() { local c; c="$(tput cols 2>/dev/null || echo 80)"; [ "$c" -gt 10 ] 2>/dev/null || c=80; echo "$c"; }
+# the terminal's size: asked of the terminal itself (tput inside $(...) reports 80x24 on macOS)
+tui_cols() {
+  local c; c="$( { stty size </dev/tty; } 2>/dev/null | cut -d' ' -f2)"
+  [ "${c:-0}" -gt 10 ] 2>/dev/null || c="$(tput cols 2>/dev/null || echo 80)"
+  [ "$c" -gt 10 ] 2>/dev/null || c=80; echo "$c"
+}
+tui_rows() {
+  local r; r="$( { stty size </dev/tty; } 2>/dev/null | cut -d' ' -f1)"
+  [ "${r:-0}" -gt 3 ] 2>/dev/null || r="$(tput lines 2>/dev/null || echo 24)"
+  [ "$r" -gt 3 ] 2>/dev/null || r=24; echo "$r"
+}
 tui_cursor() { [ "$TUI" = 1 ] || return 0; if [ "$1" = off ]; then printf '\033[?25l'; else printf '\033[?25h'; fi; }
 tui_restore() { [ "$TUI" = 1 ] || return 0; printf '\033[?2004l\033[?25h'; stty echo icanon 2>/dev/null || true; }
 
-ui_ok()    { printf '  %s✓%s %s\n' "$C_OK" "$C_0" "$*"; }
-ui_warn()  { printf '  %s!%s %s\n' "$C_WARN" "$C_0" "$*"; }
-ui_err()   { printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$*"; }
-ui_note()  { printf '    %s%s%s\n' "$C_DIM" "$*" "$C_0"; }
+# UI_ROWS counts the lines printed so far, so run_steps can wipe the lines of the questions it
+# goes back over (a count it cannot trust is pushed past the screen: nothing is wiped then).
+UI_ROWS=0
+_ui_count() { # _ui_count TEXT: add the screen rows TEXT takes
+  [ "$TUI" = 1 ] || return 0
+  local c w; c="$(tui_cols)"; w="$(_tui_width "$1")"; [ "$w" -gt 0 ] 2>/dev/null || w=1
+  UI_ROWS=$(( UI_ROWS + (w + c - 1) / c ))
+}
+ui_ok()    { printf '  %s✓%s %s\n' "$C_OK" "$C_0" "$*"; _ui_count "  x $*"; }
+ui_warn()  { printf '  %s!%s %s\n' "$C_WARN" "$C_0" "$*"; _ui_count "  x $*"; }
+ui_err()   { printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$*"; _ui_count "  x $*"; }
+ui_note()  { printf '    %s%s%s\n' "$C_DIM" "$*" "$C_0"; _ui_count "    $*"; }
 ui_die()   { ui_err "$1"; [ -z "${2:-}" ] || ui_note "$2"; tui_restore; exit 1; }
 ui_step()  { printf '\n%s●%s %s%s%s\n' "$C_ACC" "$C_0" "$C_B" "$*" "$C_0"; }
 
@@ -48,17 +66,22 @@ ui_box() {
   printf '%s╰%s╯%s\n' "$C_ACC" "$(printf '─%.0s' $(seq 1 $((w - 2))))" "$C_0"
 }
 
-# _tui_key -> KEY: up down enter esc digit(0-9) other. Reads one key press, arrow sequences included.
+# UI_CAN_BACK=1 (set by run_steps): Esc, the left arrow or Backspace in a menu, or Esc in a typed
+# answer, goes back one question: the function clears itself and returns 3.
+UI_CAN_BACK=0
+
+# _tui_key -> KEY: up down back enter esc quit(Ctrl-C) digit(0-9) other. Reads one key press, arrow sequences included.
 _tui_key() {
   local k rest
-  IFS= read -rsn1 k || { KEY=esc; return; }
+  IFS= read -rsn1 k || { KEY=quit; return; }
   case "$k" in
     "") KEY=enter ;;
     $'\033') IFS= read -rsn2 -t 1 rest || rest=""
-             case "$rest" in "[A"|"OA") KEY=up ;; "[B"|"OB") KEY=down ;; "") KEY=esc ;; *) KEY=other ;; esac ;;
+             case "$rest" in "[A"|"OA") KEY=up ;; "[B"|"OB") KEY=down ;; "[D"|"OD") KEY=back ;; "") KEY=esc ;; *) KEY=other ;; esac ;;
+    $'\177'|$'\b') KEY=back ;;
     k) KEY=up ;; j) KEY=down ;;
     [0-9]) KEY="$k" ;;
-    $'\003') KEY=esc ;;
+    $'\003') KEY=quit ;;
     *) KEY=other ;;
   esac
 }
@@ -75,7 +98,7 @@ ui_select() {
     printf '  %s %s%s%s\n' "$q" "$C_DIM" "$lab" "$C_0"
     eval "$__var=$sel"; return 0
   fi
-  tui_cursor off
+  tui_cursor off; stty -echo 2>/dev/null || true    # keys pressed early must not echo into the menu
   printf '  %s%s%s\n' "$C_B" "$q" "$C_0"
   while :; do
     i=1
@@ -88,14 +111,19 @@ ui_select() {
       fi
       i=$((i + 1))
     done
-    if [ "$wide" = 1 ]; then printf '\r\033[K  %s↑/↓ to move · Enter to choose · or press a number%s' "$C_DIM" "$C_0"
-    else printf '\r\033[K  %s↑/↓ · Enter · number%s' "$C_DIM" "$C_0"; fi
+    if [ "$wide" = 1 ]; then printf '\r\033[K  %s↑/↓ to move · Enter to choose · or press a number%s%s' "$C_DIM" \
+      "$([ "$UI_CAN_BACK" = 1 ] && echo ' · Esc to go back')" "$C_0"
+    else printf '\r\033[K  %s↑/↓ · Enter · number%s%s' "$C_DIM" "$([ "$UI_CAN_BACK" = 1 ] && echo ' · Esc back')" "$C_0"; fi
     _tui_key
     case "$KEY" in
       up) sel=$(( sel > 1 ? sel - 1 : n )) ;;
       down) sel=$(( sel < n ? sel + 1 : 1 )) ;;
       enter) break ;;
-      esc) printf '\n'; tui_cursor on; ui_die "setup cancelled" "run ./setup.sh again any time" ;;
+      esc|back|quit)
+        if [ "$UI_CAN_BACK" = 1 ] && [ "$KEY" != quit ]; then          # clear the menu and its question, go back
+          printf '\r\033[%dA\033[J\033[1A\r\033[K' "$n"; tui_cursor on; stty echo 2>/dev/null || true; return 3
+        fi
+        if [ "$KEY" = quit ]; then printf '\n'; tui_cursor on; stty echo 2>/dev/null || true; ui_die "setup cancelled" "run ./setup.sh again any time"; fi ;;
       [1-9]) if [ "$KEY" -le "$n" ]; then sel="$KEY"; break; fi ;;
     esac
     printf '\r\033[%dA' "$n"
@@ -103,38 +131,159 @@ ui_select() {
   # collapse: back to the question line, clear, print the answer
   printf '\r\033[%dA\033[J' "$n"
   printf '\033[1A\r\033[K  %s✓%s %s %s%s%s\n' "$C_OK" "$C_0" "$q" "$C_ACC" "${opts[$((sel - 1))]%%|*}" "$C_0"
-  tui_cursor on
+  _ui_count "  x $q ${opts[$((sel - 1))]%%|*}"
+  tui_cursor on; stty echo 2>/dev/null || true
   eval "$__var=$sel"
 }
 
 # ui_confirm "Question" y|n -> 0 for yes
 ui_confirm() {
   local a d=1; [ "$2" = y ] || d=2
-  ui_select a "$1" "$d" "Yes" "No"
+  ui_select a "$1" "$d" "Yes" "No" || return 3
   [ "$a" = 1 ]
 }
 
-# ui_input VAR "Label" [default]: one visible line, default shown dimmed
+# ui_input VAR "Label" [default]: one visible line, default shown dimmed. Backspace and Ctrl-U edit,
+# a paste arrives whole; with UI_CAN_BACK=1, Esc goes back (returns 3).
 ui_input() {
-  local __var="$1" label="$2" def="${3:-}" v=""
+  local __var="$1" label="$2" def="${3:-}" v="" ch seq pasting=0 d w
   if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=\$def"; return 0; fi
-  printf '  %s%s%s %s%s%s\n  %s›%s ' "$C_B" "$label" "$C_0" "$C_DIM" "${def:+(Enter for $def)}" "$C_0" "$C_ACC" "$C_0"
-  IFS= read -r v || v=""
-  v="$(printf '%s' "$v" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  printf '  %s%s%s %s%s%s%s\n' "$C_B" "$label" "$C_0" "$C_DIM" "${def:+(Enter for $def)}" \
+    "$([ "$UI_CAN_BACK" = 1 ] && echo '  Esc to go back')" "$C_0"
+  stty -echo 2>/dev/null || true; printf '\033[?2004h'
+  w=$(( $(tui_cols) - 6 )); [ "$w" -ge 20 ] || w=20
+  while :; do
+    if [ "$pasting" = 0 ]; then
+      d="$v"; [ "${#d}" -le "$w" ] || d="…${d: -$((w - 1))}"
+      printf '\r\033[K  %s›%s %s' "$C_ACC" "$C_0" "$d"
+    fi
+    IFS= read -rsn1 ch || break
+    case "$ch" in
+      $'\033')
+        IFS= read -rsn1 -t 1 seq || seq=""
+        if [ "$seq" = "[" ]; then                  # CSI: read up to the final byte
+          seq=""
+          while IFS= read -rsn1 -t 1 ch; do seq="$seq$ch"; case "$ch" in [0-9]|";"|"<"|"="|">"|"?") ;; *) break ;; esac; done
+          case "$seq" in "200~") pasting=1 ;; "201~") pasting=0 ;; esac
+        elif [ "$seq" = "O" ]; then
+          IFS= read -rsn1 -t 1 ch || true            # SS3 arrow: ignored
+        elif [ -z "$seq" ] && [ "$UI_CAN_BACK" = 1 ]; then
+          printf '\033[?2004l\r\033[K\033[1A\r\033[K'; stty echo 2>/dev/null || true; return 3
+        fi ;;
+      "") [ "$pasting" = 1 ] && continue; break ;;
+      $'\177'|$'\b') v="${v%?}" ;;
+      $'\025') v="" ;;                             # Ctrl-U
+      $'\r'|$'\t') : ;;
+      *) v="$v$ch" ;;
+    esac
+  done
+  printf '\033[?2004l\n'; stty echo 2>/dev/null || true
+  _ui_count "  $label ${def:+(Enter for $def)}  Esc to go back"; UI_ROWS=$((UI_ROWS + 1))
+  v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
   [ -n "$v" ] || v="$def"
   eval "$__var=\$v"
 }
 
-# ui_path VAR "Label": one line with Tab completion of files and folders (readline), ~ expanded
+# run_steps STEP...: run question functions in order. A step returns 3 to go back one step (it was
+# asked to by the person), 4 when it does not apply (skipped in the direction we are going).
+run_steps() {
+  local -a steps=("$@") start=() answered=()
+  local i=0 j n=$# rc k rows
+  while [ "$i" -lt "$n" ]; do
+    UI_CAN_BACK=0; j=$((i - 1))
+    while [ "$j" -ge 0 ]; do [ "${answered[$j]:-0}" = 1 ] && { UI_CAN_BACK=1; break; }; j=$((j - 1)); done
+    start[$i]=$UI_ROWS
+    rc=0; "${steps[$i]}" || rc=$?
+    case "$rc" in
+      0) answered[$i]=1; i=$((i + 1)) ;;
+      4) answered[$i]=0; i=$((i + 1)) ;;
+      3) j=$((i - 1))                                 # back to the last question answered
+         while [ "$j" -ge 0 ] && [ "${answered[$j]:-0}" != 1 ]; do j=$((j - 1)); done
+         [ "$j" -ge 0 ] || j=$i
+         k=$(( UI_ROWS - ${start[$j]} )); rows="$(tui_rows)"
+         if [ "$TUI" = 1 ] && [ "$k" -gt 0 ] && [ "$k" -lt $((rows - 2)) ]; then
+           printf '\033[%dA\r\033[J' "$k"           # wipe what those questions printed
+         fi
+         UI_ROWS=${start[$j]}; answered[$j]=0; i=$j ;;
+      *) UI_CAN_BACK=0; return "$rc" ;;
+    esac
+  done
+  UI_CAN_BACK=0
+}
+
+# ui_path VAR "Label": one line for a file or folder path. Tab completes it (a second Tab lists the
+# choices), ~ is expanded, a paste arrives whole; with UI_CAN_BACK=1, Esc goes back (returns 3).
 ui_path() {
-  local __var="$1" label="$2" v=""
+  local __var="$1" label="$2" v="" ch seq pasting=0 d w
   if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=''"; return 0; fi
-  printf '  %s%s%s %s(Tab completes)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" "$C_0"
-  IFS= read -e -r -p "  › " v || v=""
+  printf '  %s%s%s %s(Tab completes%s)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" \
+    "$([ "$UI_CAN_BACK" = 1 ] && echo ' · Esc to go back')" "$C_0"
+  stty -echo 2>/dev/null || true; printf '\033[?2004h'
+  w=$(( $(tui_cols) - 6 )); [ "$w" -ge 20 ] || w=20
+  while :; do
+    if [ "$pasting" = 0 ]; then
+      d="$v"; [ "${#d}" -le "$w" ] || d="…${d: -$((w - 1))}"
+      printf '\r\033[K  %s›%s %s' "$C_ACC" "$C_0" "$d"
+    fi
+    IFS= read -rsn1 ch || break
+    case "$ch" in
+      $'\033')
+        IFS= read -rsn1 -t 1 seq || seq=""
+        if [ "$seq" = "[" ]; then
+          seq=""
+          while IFS= read -rsn1 -t 1 ch; do seq="$seq$ch"; case "$ch" in [0-9]|";"|"<"|"="|">"|"?") ;; *) break ;; esac; done
+          case "$seq" in "200~") pasting=1 ;; "201~") pasting=0 ;; esac
+        elif [ "$seq" = "O" ]; then
+          IFS= read -rsn1 -t 1 ch || true
+        elif [ -z "$seq" ] && [ "$UI_CAN_BACK" = 1 ]; then
+          printf '\033[?2004l\r\033[K\033[1A\r\033[K'; stty echo 2>/dev/null || true; return 3
+        fi ;;
+      "") [ "$pasting" = 1 ] && continue; break ;;
+      $'\t') [ "$pasting" = 1 ] || _ui_complete ;;
+      $'\177'|$'\b') v="${v%?}" ;;
+      $'\025') v="" ;;
+      $'\r'|$'\n') : ;;
+      *) v="$v$ch" ;;
+    esac
+  done
+  printf '\033[?2004l\n'; stty echo 2>/dev/null || true
+  _ui_count "  $label (Tab completes)"; UI_ROWS=$((UI_ROWS + 1))
   v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
   case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#??}" ;; esac
-  v="${v%/}"
+  [ "$v" = / ] || v="${v%/}"
   eval "$__var=\$v"
+}
+
+# _ui_complete: Tab in ui_path (uses its v). One match is filled in (a folder gets a /), several
+# are filled in up to their common start and listed under the line.
+_ui_complete() {
+  local x="$v" m p i home=0 line=""
+  local -a ms=()
+  case "$x" in "~") x="$HOME/"; home=1 ;; "~/"*) x="$HOME/${x#??}"; home=1 ;; esac
+  while IFS= read -r m; do ms+=("$m"); done < <(compgen -f -- "$x" 2>/dev/null | LC_ALL=C sort | head -n 200)
+  [ "${#ms[@]}" -gt 0 ] || { printf '\a'; return 0; }
+  if [ "${#ms[@]}" = 1 ]; then
+    p="${ms[0]}"; [ -d "$p" ] && p="$p/"
+  else
+    p="${ms[0]}"
+    for m in "${ms[@]}"; do
+      i=0; while [ "$i" -lt "${#p}" ] && [ "${p:$i:1}" = "${m:$i:1}" ]; do i=$((i + 1)); done
+      p="${p:0:$i}"
+    done
+    if [ "${#p}" -le "${#x}" ]; then              # nothing more to fill in: list them
+      printf '\r\033[K'
+      for m in "${ms[@]:0:24}"; do
+        m="${m%/}"; m="${m##*/}"; [ -d "${ms[0]%/*}/$m" ] && m="$m/"
+        if [ $(( ${#line} + ${#m} + 2 )) -gt "$w" ]; then printf '    %s%s%s\n' "$C_DIM" "$line" "$C_0"; line=""; fi
+        line="$line$m  "
+      done
+      [ -z "$line" ] || printf '    %s%s%s\n' "$C_DIM" "$line" "$C_0"
+      [ "${#ms[@]}" -le 24 ] || printf '    %s… and %d more%s\n' "$C_DIM" $(( ${#ms[@]} - 24 )) "$C_0"
+      return 0
+    fi
+  fi
+  [ "$home" = 1 ] && case "$p" in "$HOME"/*) p="~/${p#"$HOME"/}" ;; esac
+  v="$p"
 }
 
 # ui_secret VAR "Label" [prefix]: masked input. Takes a paste (bracketed paste, newlines inside the
@@ -207,17 +356,23 @@ ui_bg() {
   UI_BG_PID=$!; UI_BG_T0=$(date +%s)
 }
 
-# _ui_spin "Message" PID T0: spinner until PID exits; returns its exit status.
+# _ui_spin "Message" PID T0 [LOG]: spinner until PID exits, with the last line of LOG under it
+# (what is happening right now); returns its exit status.
 _ui_spin() {
-  local msg="$1" pid="$2" t0="$3" rc el i=0
+  local msg="$1" pid="$2" t0="$3" log="${4:-}" rc el i=0 now="" w
   local -a frames=('✻' '✶' '✳' '✢' '·' '✢' '✳' '✶')
   if [ "$TUI" = 1 ]; then
-    tui_cursor off
+    tui_cursor off; w=$(( $(tui_cols) - 8 ))
     while kill -0 "$pid" 2>/dev/null; do
       el=$(( $(date +%s) - t0 ))
+      [ $((i % 4)) != 0 ] || [ -z "$log" ] || now="$(_ui_now "$log" "$w")"
       printf '\r\033[K  %s%s%s %s %s(%ds)%s' "$C_ACC" "${frames[$((i % 8))]}" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
+      if [ -n "$log" ]; then                         # second line: what it is doing right now
+        printf '\n\r\033[K    %s└ %s%s\033[1A' "$C_DIM" "${now:-starting}" "$C_0"
+      fi
       i=$((i + 1)); sleep 0.15
     done
+    if [ -n "$log" ]; then printf '\n\r\033[K\033[1A'; fi
     printf '\r\033[K'; tui_cursor on
   else
     printf '  … %s\n' "$msg"
@@ -226,12 +381,22 @@ _ui_spin() {
   return "$rc"
 }
 
+# _ui_now LOG WIDTH: the last thing LOG says, as one short plain line (no colours, no \r progress)
+_ui_now() {
+  [ -s "$1" ] || return 0
+  tail -c 3000 "$1" 2>/dev/null | tr '\r' '\n' | sed $'s/\033\\[[0-9;?]*[A-Za-z]//g' \
+    | tr '\t' ' ' | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//; s/^… //' \
+    | awk -v w="$2" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
+}
+
 # _ui_result "Message" LOG RC T0: the ✓ / ✗ line (with the end of LOG on failure)
 _ui_result() {
   local msg="$1" log="$2" rc="$3" el=$(( $(date +%s) - $4 ))
   if [ "$rc" = 0 ]; then
     printf '  %s✓%s %s %s(%ds)%s\n' "$C_OK" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
+    _ui_count "  x $msg (${el}s)"
   else
+    UI_ROWS=$((UI_ROWS + 9999))                     # a log tail: too many lines to wipe safely
     printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$msg"
     tail -n 15 "$log" | sed "s/^/    ${C_DIM}│${C_0} /"
     ui_note "full log: $log"
@@ -242,7 +407,7 @@ _ui_result() {
 ui_wait() {
   local msg="$1" log="$2" rc=0
   [ -n "${UI_BG_PID:-}" ] || return 0
-  _ui_spin "$msg" "$UI_BG_PID" "$UI_BG_T0" && rc=0 || rc=$?
+  _ui_spin "$msg" "$UI_BG_PID" "$UI_BG_T0" "$log" && rc=0 || rc=$?
   UI_BG_PID=""
   _ui_result "$msg" "$log" "$rc" "$UI_BG_T0"
   return "$rc"
@@ -255,7 +420,7 @@ ui_run() {
   t0=$(date +%s)
   "$@" >"$log" 2>&1 </dev/null &
   UI_PID=$!
-  _ui_spin "$msg" "$UI_PID" "$t0" && rc=0 || rc=$?
+  _ui_spin "$msg" "$UI_PID" "$t0" "$log" && rc=0 || rc=$?
   UI_PID=""
   _ui_result "$msg" "$log" "$rc" "$t0"
   return "$rc"
