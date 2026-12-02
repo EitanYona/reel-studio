@@ -1,5 +1,7 @@
 # Agent workers: jobs that run an agent with tools (claude -p) or a channel's own scripts in a
-# per-job workspace (channels with `planner: serial`). Add this file to the stack:
+# per-job workspace (channels with `planner: serial`), and the renders of channels whose videos
+# their own Claude Code skill makes (channel create --skill). ./studio.sh up adds this file by
+# itself when a channel uses a skill; otherwise add it to the stack:
 #
 #   docker build -t reel-studio:local . && docker build -f Dockerfile.agent -t reel-studio-agent:local .
 #   docker compose -f compose.yaml -f compose.agent.yaml up -d
@@ -9,7 +11,7 @@
 # own override file (see docs/stories.md).
 services:
   worker-agent:
-    image: reel-studio-agent:local
+    image: ${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}
     init: true
     restart: unless-stopped
     command: ["worker", "--role", "agent"]

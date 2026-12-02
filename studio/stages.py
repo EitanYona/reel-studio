@@ -112,6 +112,7 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     values = {"topic": ctx.story["topic"], "max_seconds": ctx.channel["video"].get("max_seconds", 60),
               "notes": "", "script_json": "", "min_lines": lo, "max_lines": hi,
               "niche": ctx.channel.get("niche") or "", "audience": ctx.channel.get("audience") or "",
+              "idea": ctx.channel.get("idea") or "not given",
               "format": ctx.channel.get("format") or ""}
     outline = ctx.load_artifact("outline") if any(
         e.get("handler", e["stage"]) == "outline" for e in ctx.channel["pipeline"]) else None
@@ -238,19 +239,176 @@ def render(ctx: StageContext) -> None:
         raise RuntimeError("render: needs script and voice artifacts")
     data = found[1]
     _, vfiles = voiced
+    if ctx.stage.get("skill"):
+        video, cover, meta = render_with_skill(ctx, data, vfiles)
+        _finish_render(ctx, data, video, cover, meta)
+        return
     words = json.loads(vfiles["words.json"].read_text())
     out_dir = ctx.workdir / "out"
     out_dir.mkdir(exist_ok=True)
     result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words,
                         out_dir=out_dir, video=ctx.channel["video"])
+    _finish_render(ctx, data, result.video, result.cover)
+
+
+def _finish_render(ctx: StageContext, data: dict, video: Path, cover: Path,
+                   meta: dict[str, Any] | None = None) -> None:
     tags = " ".join("#" + h.lstrip("#") for h in data.get("hashtags", []))
     post = ctx.workdir / "post.txt"
     post.write_text(f"{data.get('caption', '').strip()}\n\n{tags}".strip() + "\n")
-    ctx.save_artifact(kind_of(ctx.stage), {"final.mp4": result.video, "cover.jpg": result.cover,
-                                           "post.txt": post}, {"title": data.get("title")})
+    ctx.save_artifact(kind_of(ctx.stage), {"final.mp4": video, "cover.jpg": cover,
+                                           "post.txt": post}, {"title": data.get("title"), **(meta or {})})
     if ctx.notify:
         ctx.notify("produced", f"🎬 {ctx.channel['name']}: \"{data.get('title')}\" is ready"
-                               f" (story #{ctx.story['id']})", video=result.video)
+                               f" (story #{ctx.story['id']})", video=video)
+
+
+# ---------- render with the channel's own Claude Code skill (render stage with skill:) ----------
+
+SKILL_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill"]
+SKILL_PROMPT = """Make ONE finished video for the channel "{name}" with the Claude Code skill `{skill}`.
+The skill is installed in this folder as a project skill: .claude/skills/{skill}/ (use the Skill tool,
+or read .claude/skills/{skill}/SKILL.md and follow it). This job runs unattended: nobody will answer
+questions, so decide for yourself and finish.
+
+In this folder:
+- brief.json: the channel (name, niche, audience, language), the video's title and the target
+  width, height, fps and length.
+- script.json: the approved script: title, hook, and lines (`say` is narrated, `screen` is what the
+  viewer should see while it is said).
+- voice.mp3: the finished narration, {seconds:.2f} seconds. It IS the video's audio track: use it
+  as it is (no new voice, no cuts, no speed change). Music or sound effects under it are fine.
+- words.json: when each word is spoken: [{{"word", "start", "end"}}] in seconds, for timing
+  pictures and captions to the voice.
+
+The result:
+- out/final.mp4: {width}x{height}, {fps} fps, H.264 video with AAC audio, exactly as long as
+  voice.mp3 ({seconds:.2f} s, within half a second), with voice.mp3 as its audio.
+- out/cover.jpg: a {width}x{height} still for the thumbnail.
+
+Work only inside this folder. Skip any step of the skill this job cannot or must not do here
+(asking the user, making a voice, uploading or posting, paid services that need keys you don't
+have): the voice is done and publishing happens elsewhere. Before you finish, check the file with
+ffprobe. Then reply with one short paragraph: what you made and the two file paths."""
+
+
+def probe(path: Path) -> dict[str, Any]:
+    """ffprobe: {"duration", "width", "height", "audio"}."""
+    import subprocess
+    proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                           "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
+                          capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        raise ValueError(f"ffprobe cannot read {path.name}: {proc.stderr.strip()[-200:]}")
+    info = json.loads(proc.stdout or "{}")
+    streams = info.get("streams") or []
+    vid = next((st for st in streams if st.get("codec_type") == "video"), {})
+    return {"duration": float((info.get("format") or {}).get("duration") or 0),
+            "width": vid.get("width"), "height": vid.get("height"),
+            "audio": any(st.get("codec_type") == "audio" for st in streams)}
+
+
+def check_skill_video(out_dir: Path, video: dict[str, Any], seconds: float,
+                      tolerance: float = 0.5, probe_fn=None) -> list[str]:
+    """What is wrong with out/final.mp4 (empty list: it passes)."""
+    final = out_dir / "final.mp4"
+    if not final.is_file() or final.stat().st_size == 0:
+        return [f"{final.relative_to(out_dir.parent)} was not written"]
+    try:
+        got = (probe_fn or probe)(final)
+    except (ValueError, OSError) as e:
+        return [str(e)]
+    problems = []
+    w, h = int(video.get("width") or 0), int(video.get("height") or 0)
+    if w and h and (got.get("width"), got.get("height")) != (w, h):
+        problems.append(f"out/final.mp4 is {got.get('width')}x{got.get('height')}, it must be {w}x{h}")
+    if not got.get("audio"):
+        problems.append("out/final.mp4 has no audio track: voice.mp3 must be its audio")
+    if abs(float(got.get("duration") or 0) - seconds) > tolerance:
+        problems.append(f"out/final.mp4 is {float(got.get('duration') or 0):.2f} s long, it must match"
+                        f" voice.mp3: {seconds:.2f} s (within {tolerance} s)")
+    return problems
+
+
+def _cover_from_video(final: Path, cover: Path, seconds: float) -> None:
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{min(1.0, seconds / 2):.2f}", "-i", str(final),
+                    "-frames:v", "1", "-q:v", "3", str(cover)], capture_output=True, timeout=120)
+
+
+def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], probe_fn=None):
+    """The render stage of a channel whose videos its own Claude Code skill makes (`skill:` on the
+    stage, role agent). One agent (`claude -p`) gets a work folder with the script, voice and word
+    times and the skill as a project skill; its video is checked with ffprobe, sent back to the
+    same agent once with what is wrong, then the job fails. Returns (final.mp4, cover.jpg, meta)."""
+    import shutil
+
+    from studio import skills
+    agent = (ctx.extra or {}).get("agent")
+    if agent is None:
+        raise ProviderError("this render uses the channel's skill: it runs on agent workers"
+                            " (./studio.sh up starts them; or add compose.agent.yaml)", retryable=False)
+    st, ch = ctx.stage, ctx.channel
+    src = Path(ch["dir"]) / st["skill"]
+    if not (src / "SKILL.md").is_file():
+        raise ProviderError(f"no SKILL.md in {src}: add the skill again with ./studio.sh channel create"
+                            f" {ch['slug']} ... --skill <folder-or-url> --update", retryable=False)
+    name = skills.skill_name(src)
+    work = ctx.workdir / "skill-job"
+    out_dir = work / "out"
+    out_dir.mkdir(parents=True)
+    shutil.copytree(src, work / ".claude" / "skills" / name, ignore=shutil.ignore_patterns(".git"))
+    shutil.copy(vfiles["voice.mp3"], work / "voice.mp3")
+    shutil.copy(vfiles["words.json"], work / "words.json")
+    (work / "script.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    video = ch["video"]
+    try:
+        seconds = (probe_fn or probe)(work / "voice.mp3")["duration"]
+    except (ValueError, OSError):
+        seconds = 0.0
+    if not seconds:
+        words = json.loads(vfiles["words.json"].read_text() or "[]")
+        seconds = float(words[-1]["end"]) if words else 0.0
+    brief = {"channel": {"name": ch.get("name"), "niche": ch.get("niche"), "audience": ch.get("audience"),
+                         "language": ch.get("language", "en")},
+             "title": data.get("title"), "hook": data.get("hook"),
+             "video": {"width": video.get("width"), "height": video.get("height"), "fps": video.get("fps", 30),
+                       "seconds": round(seconds, 3), "max_seconds": video.get("max_seconds"),
+                       "palette": video.get("palette"), "accent": video.get("accent")},
+             "files": {"script": "script.json", "voice": "voice.mp3", "words": "words.json",
+                       "out": ["out/final.mp4", "out/cover.jpg"]}}
+    (work / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=1))
+    model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
+    timeout = float(st.get("timeout_minutes", 60)) * 60
+    tolerance = float(st.get("tolerance_seconds", 0.5))
+    prompt = SKILL_PROMPT.format(name=ch.get("name"), skill=name, seconds=seconds,
+                                 width=video.get("width"), height=video.get("height"), fps=video.get("fps", 30))
+    run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
+               env=(ctx.extra or {}).get("agent_env"))
+    res = agent.run(prompt=prompt, **run)
+    ctx.add_cost(res)
+    log.info("story %s: skill %s: %s", ctx.story["id"], name, res.text[-500:])
+    problems = check_skill_video(out_dir, video, seconds, tolerance, probe_fn)
+    tries = 1
+    if problems:
+        tries = 2
+        log.warning("story %s: skill %s video failed the check, sending it back: %s",
+                    ctx.story["id"], name, "; ".join(problems))
+        res = agent.run(prompt="The check of your video failed:\n- " + "\n- ".join(problems)
+                        + "\nFix it (out/final.mp4 and out/cover.jpg, same rules as before), check it with"
+                          " ffprobe and reply when it is done.", resume=res.session_id, **run)
+        ctx.add_cost(res)
+        problems = check_skill_video(out_dir, video, seconds, tolerance, probe_fn)
+    if problems:
+        raise ProviderError(f"the skill {name!r} did not make a usable video after {tries} tries: "
+                            + "; ".join(problems), retryable=False)
+    final, cover = out_dir / "final.mp4", out_dir / "cover.jpg"
+    if not cover.is_file() or cover.stat().st_size == 0:
+        _cover_from_video(final, cover, seconds)
+        if not cover.is_file():
+            raise ProviderError(f"the skill {name!r} wrote no out/cover.jpg and none could be cut from"
+                                " the video", retryable=False)
+    return final, cover, {"skill": name, "skill_tries": tries}
 
 
 def _now() -> datetime:

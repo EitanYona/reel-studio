@@ -1,6 +1,7 @@
 """`studio channel ...`, `looks ...`, `topics ...`, `preview` and `export`."""
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import shutil
@@ -12,7 +13,9 @@ from studio.cli_common import CliError, Out, rel
 
 FORMATS = ("shorts", "long")
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "threads", "pinterest")
-DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "long": ["youtube"]}
+DEFAULT_PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram", "facebook"], "long": ["youtube"],
+                     "series": ["youtube", "tiktok", "instagram", "facebook"]}
+EPISODES = (2, 12)                 # --episodes for --format series (channelgen.EPISODES)
 
 
 def _settings(args) -> dict[str, Any]:
@@ -56,10 +59,24 @@ def _platforms(raw: str | None, default: list[str], flag: str) -> list[str]:
 
 
 def build_formats(args) -> dict[str, dict[str, Any]]:
-    kinds = list(FORMATS) if args.format == "both" else [args.format]
+    """The formats answer for channelgen; --format series gives {"series": {...}} (a serial channel)."""
     for n, flag in ((args.per_day, "--per-day"), (args.per_week, "--per-week")):
         if n is not None and not 1 <= n <= 50:
             raise CliError(f"{flag} must be between 1 and 50")
+    episodes = getattr(args, "episodes", None)
+    if args.format == "series":
+        for value, flag in ((args.per_week, "--per-week"), (args.long_platforms, "--long-platforms")):
+            if value is not None:
+                raise CliError(f"{flag} is not used with --format series",
+                               "--per-day sets the episodes posted per day")
+        if episodes is not None and not EPISODES[0] <= episodes <= EPISODES[1]:
+            raise CliError(f"--episodes must be between {EPISODES[0]} and {EPISODES[1]}")
+        return {"series": {"episodes": episodes if episodes is not None else 4,
+                           "per_day": args.per_day if args.per_day is not None else 1,
+                           "platforms": _platforms(args.platforms, DEFAULT_PLATFORMS["series"], "--platforms")}}
+    if episodes is not None:
+        raise CliError("--episodes is only for --format series")
+    kinds = list(FORMATS) if args.format == "both" else [args.format]
     out: dict[str, dict[str, Any]] = {}
     for kind in kinds:
         block: dict[str, Any] = {}
@@ -100,13 +117,31 @@ def cmd_channel_create(args, out: Out) -> int:
     from studio import channelgen
     settings = _settings(args)
     existed = (Path(settings["channels_dir"]) / args.slug / "channel.yaml").is_file()
-    dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
-                                     audience=args.audience.strip(), formats=formats, look=args.look,
-                                     name=args.name, language=args.language, timezone=args.timezone,
-                                     update=args.update)
-    out.set(channel=args.slug, path=rel(dest), formats=formats, existed=existed, enabled=False)
+    from studio import skills
+    skill = (args.skill or "").strip() or None
+    if skill and args.no_skill:
+        raise CliError("--skill and --no-skill together", "pick one")
+    if args.skill_from and not skill:
+        raise CliError("--skill-from needs --skill")
+    try:
+        dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
+                                         audience=args.audience.strip(), formats=formats, look=args.look,
+                                         name=args.name, language=args.language, timezone=args.timezone,
+                                         update=args.update, skill_source=skill, skill_from=args.skill_from,
+                                         no_skill=args.no_skill, idea=args.idea)
+    except skills.SkillError as e:
+        raise CliError(str(e), e.hint) from None
+    look = config.load_channel(dest / "channel.yaml").get("look")
+    uses = isinstance(look, dict) and look.get("skill")
+    out.set(channel=args.slug, path=rel(dest), formats=formats, existed=existed, enabled=False,
+            skill=({"path": rel(dest / look["skill"]), "source": look.get("source"),
+                    "name": skills.skill_name(dest / look["skill"])} if uses else None))
     verb = "updated" if existed and args.update else ("already set up" if existed else "created")
     out.say(f"{verb} {rel(dest)} (off): {', '.join(f'{k} {v}' for k, v in formats.items())}")
+    if uses:
+        out.say(f"videos are made by the skill {skills.skill_name(dest / look['skill'])!r}"
+                f" ({rel(dest / look['skill'])}, from {look.get('source')}) on agent workers;"
+                " ./studio.sh up starts them")
     nxt = [f"./studio.sh topics generate {args.slug} --count 20",
            f"./studio.sh preview {args.slug}", f"./studio.sh channel on {args.slug}"]
     out.set(next=nxt)
@@ -127,6 +162,7 @@ def _summary(ch: dict[str, Any]) -> dict[str, Any]:
     return {"slug": ch["slug"], "name": ch.get("name"), "niche": ch.get("niche"),
             "audience": ch.get("audience"), "look": ch.get("look"), "language": ch.get("language"),
             "enabled_in_yaml": bool(ch.get("enabled")), "planner": ch.get("planner") or "pipeline",
+            "series_episodes": (ch.get("series") or {}).get("episodes"),
             "formats": ({f: block(_view(ch, f), fmts[f] or {}) for f in fmts} if fmts
                         else {"default": block(ch, {})})}
 
@@ -153,11 +189,28 @@ def cmd_channel_show(args, out: Out) -> int:
             if fn:
                 counts[f or "default"] = fn(conn, ch, f)
         row = conn.execute("select enabled from channels where slug = %s", (ch["slug"],)).fetchone()
-        out.set(database=True, produced_counts=counts, enabled=bool(row and row["enabled"]),
+        from studio import refill
+        auto = refill.db_topics(conn, ch["slug"])
+        summary["topics"]["auto"] = len(auto)
+        try:
+            summary["topics"]["bank_size"] = refill.bank_size(settings, ch)
+        except ValueError:
+            summary["topics"]["bank_size"] = None
+        out.set(channel=summary, database=True, produced_counts=counts, enabled=bool(row and row["enabled"]),
                 unused_topics={f or "default": len(unused_topics(conn, ch, f))
                                for f in (list(_formats_of(ch)) or [None])})
-    out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {summary['look'] or '-'}")
-    out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}")
+    lk = summary["look"]
+    shown = (f"skill {lk.get('skill')}/ from {lk.get('source')} (colors {lk.get('colors') or '-'})"
+             if isinstance(lk, dict) else (lk or "-"))
+    out.say(f"{summary['slug']}: {summary['name']}  niche: {summary['niche'] or '-'}  look: {shown}")
+    auto = summary["topics"].get("auto")
+    out.say(f"  audience: {summary['audience'] or '-'}  topics: {len(bank)} in {summary['topics']['file']}"
+            + (f" + {auto} added by the stack (refill to {summary['topics']['bank_size']} unused)"
+               if auto is not None else ""))
+    if "unused_topics" in out.data:
+        out.say("  unused topics: " + ", ".join(f"{f} {n}" for f, n in out.data["unused_topics"].items()))
+    if summary["series_episodes"]:
+        out.say(f"  series: {summary['series_episodes']} episodes per premise, posted in order")
     for f, b in summary["formats"].items():
         out.say(f"  {f:<8} {b['video']} max {b['max_seconds']}s  per day {b['per_day'] or '-'}"
                 f"  per week {b['per_week'] or '-'}  slots {', '.join(b['slots'] or [])}"
@@ -234,12 +287,27 @@ def cmd_looks(args, out: Out) -> int:
 # ---------- topics ----------
 
 def unused_topics(conn, ch: dict[str, Any], fmt: str | None) -> list[str]:
-    """Topics of the bank with no story yet for (channel, format); preview stories don't count
-    (the same predicate the orchestrator uses to pick the next topic)."""
-    from studio import pipeline, topics
-    used = {r["topic"] for r in conn.execute(f"select topic from stories where {pipeline.COUNTED}",
-                                             (ch["slug"], fmt))}
-    return [t for t in topics.read(ch) if t not in used]
+    """Topics of the bank (topics.txt, then the ones the stack added) with no story yet for
+    (channel, format); preview stories don't count (the orchestrator picks the same way)."""
+    from studio import refill
+    return refill.unused(conn, ch, fmt)
+
+
+def _auto_topics(settings: dict[str, Any], ch: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Topics the stack's refill added to the database, or None without a database."""
+    try:
+        conn = _connect(settings)
+    except Exception:  # noqa: BLE001 - no database here (plain transport): the file only
+        return None
+    try:
+        return [{"topic": r["topic"], "why": r["why"], "source": r["source"],
+                 "added": r["created_at"].isoformat()}
+                for r in conn.execute("select topic, why, source, created_at from channel_topics"
+                                      " where channel = %s order by id", (ch["slug"],))]
+    except Exception:  # noqa: BLE001 - database not migrated yet
+        return None
+    finally:
+        conn.close()
 
 
 def cmd_topics(args, out: Out) -> int:
@@ -251,6 +319,44 @@ def cmd_topics(args, out: Out) -> int:
         out.set(channel=ch["slug"], file=rel(topics.path(ch)), topics=items, count=len(items))
         for t in items:
             out.say(t)
+        auto = _auto_topics(settings, ch)
+        if auto is not None:
+            out.set(auto=auto)
+            if auto:
+                out.say(f"# added by the stack (topic refill, not in {rel(topics.path(ch))}):")
+            for t in auto:
+                out.say(t["topic"])
+        return 0
+    if args.topics_cmd == "research":
+        r = topics.research(settings, ch)
+        out.set(channel=ch["slug"], file=rel(topics.research_path(ch)), web=r["web"], sources=r["sources"],
+                brief=r["brief"], trending=r["trending"])
+        out.say(f"wrote {rel(topics.research_path(ch))} ({'web research' if r['web'] else 'no web access'}, "
+                f"{len(r['sources'])} source(s))")
+        for t in r["trending"]:                 # setup.sh shows the first lines of this shape
+            out.say(f"trend: {t['what']} ({t['when']})")
+        out.say(r["brief"])
+        return 0
+    if args.topics_cmd == "propose":
+        if args.fresh:
+            topics.research(settings, ch)
+        ideas = topics.propose(settings, ch, args.count, args.avoid or [])
+        added = topics.add(ch, [i["topic"] for i in ideas]) if args.add else []
+        out.set(channel=ch["slug"], ideas=ideas, research=rel(topics.research_path(ch)), added=added)
+        for n, i in enumerate(ideas, 1):            # setup.sh reads these two line shapes
+            out.say(f"{n}. {i['topic']}")
+            out.say(f"   why: {i['why']}")
+        return 0
+    if args.topics_cmd == "sample":
+        topic = " ".join(args.topic).strip()
+        if not topic:
+            raise CliError("give the topic to write the sample for")
+        result = topics.sample(settings, ch, topic)
+        text = topics.sample_text(topic, result)
+        path = topics.path(ch).parent / topics.SAMPLE_FILE
+        path.write_text(text)
+        out.set(channel=ch["slug"], file=rel(path), **result)
+        out.say(text.rstrip())
         return 0
     if args.topics_cmd == "add":
         new = topics.add(ch, args.topics)
@@ -356,23 +462,36 @@ def add_parsers(sub, leaf) -> None:
                              metavar="{create,show,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
-             "(an existing topics.txt is kept). The channel starts off. Same spec again: no change.")
+             "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
+             "--format series makes a serial channel: each topic is a premise that the outline stage "
+             "plans as --episodes episodes, posted in order.")
     p.add_argument("slug", help="folder name: lowercase letters, digits and '-'")
     p.add_argument("--niche", required=True, help='what the channel is about, e.g. "surprising space facts"')
     p.add_argument("--audience", required=True, help='who it is for, e.g. "curious teens and adults"')
+    p.add_argument("--idea", help="in the creator's words: what the channel should be, what a viewer gets, "
+                                   "videos they like (writers and topic ideas follow it)")
     p.add_argument("--name", help="display name (default: from the slug)")
-    p.add_argument("--format", choices=["shorts", "long", "both"], default="shorts",
-                   help="shorts (1080x1920, under a minute), long (1920x1080, minutes) or both")
-    p.add_argument("--per-day", type=int, help="shorts per day (default 3)")
+    p.add_argument("--format", choices=["shorts", "long", "both", "series"], default="shorts",
+                   help="shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series "
+                        "(1080x1920 episodes of a serial story, posted in order)")
+    p.add_argument("--episodes", type=int, help="series only: episodes planned per premise, 2 to 12 (default 4)")
+    p.add_argument("--per-day", type=int, help="shorts per day (default 3); series: episodes per day (default 1)")
     p.add_argument("--per-week", type=int, help="long videos per week (default 2)")
-    p.add_argument("--platforms", help="comma list for shorts (default youtube,tiktok,instagram,facebook)")
+    p.add_argument("--platforms", help="comma list for shorts or series (default youtube,tiktok,instagram,facebook)")
     p.add_argument("--long-platforms", help="comma list for long videos (default youtube)")
     p.add_argument("--look", default="midnight", help="built-in look (./studio.sh looks list)")
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")
     p.add_argument("--language", default="en", help="language code of the narration")
     p.add_argument("--update", action="store_true", help="rewrite channel.yaml of an existing channel")
+    p.add_argument("--skill", metavar="FOLDER_OR_URL",
+                   help="make the videos with your own Claude Code skill instead of a built-in look: a folder"
+                        " with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to"
+                        " channels/<slug>/skill/ (replaced with --update); renders run on agent workers")
+    p.add_argument("--no-skill", action="store_true", help="with --update: drop the channel's skill, back to the built-in look")
+    p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
     p = leaf(csub, "show", cmd_channel_show, "A channel's config summary (+ produced counts when the DB is reachable)",
-             "Formats, limits, slots, platforms, look and topic count.")
+             "Formats, limits, slots, platforms, look and topic count. With the database: also the topics "
+             "the stack's refill added and the unused topics per format.")
     p.add_argument("slug", help="channel")
     leaf(csub, "list", cmd_channel, "Channels and whether they are on", "Needs the database.")
     p = leaf(csub, "on", cmd_channel, "Switch a channel on (it starts making videos)", "Needs the database.")
@@ -395,17 +514,47 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--out", default="previews/looks", help="output folder")
     p.add_argument("--landscape", action="store_true", help="1920x1080 instead of 1080x1920")
 
-    tp = sub.add_parser("topics", help="A channel's topic bank")
-    tsub = tp.add_subparsers(dest="topics_cmd", required=True, metavar="{generate,list,add}")
+    tp = sub.add_parser("topics", help="A channel's topic bank (the stack refills it to 10 unused ideas)",
+                        description="A channel's topic bank: topics.txt, then the ideas the stack adds by itself. "
+                        "The orchestrator keeps every enabled channel at topics.bank_size unused topics (default 10; "
+                        "channel.yaml topic_bank:), researching the niche again when its research is over three "
+                        "days old. Those ideas live in the database, not in topics.txt.")
+    tsub = tp.add_subparsers(dest="topics_cmd", required=True,
+                             metavar="{generate,list,add,research,propose,sample}")
     p = leaf(tsub, "generate", cmd_topics, "Ask the LLM for new topics and append them (deduped)",
-             "Uses the channel's niche, audience, formats and existing topics.")
+             "Uses the channel's niche, audience, formats and existing topics. You rarely need it: the "
+             "stack keeps every enabled channel at topics.bank_size unused topics by itself (default 10, "
+             "channel.yaml topic_bank:), from research at most three days old, and keeps those ideas in "
+             "the database (topics list shows them).")
     p.add_argument("channel", help="channel")
     p.add_argument("--count", type=int, default=10, help="how many topics to ask for (1-100)")
-    p = leaf(tsub, "list", cmd_topics, "Print a channel's topics", "One per line.")
+    p = leaf(tsub, "list", cmd_topics, "Print a channel's topics",
+             "One per line: topics.txt, then (when the database is reachable) the ones the stack's "
+             "automatic refill added, under a '#' line. --json has them under `auto`.")
     p.add_argument("channel", help="channel")
     p = leaf(tsub, "add", cmd_topics, "Append topics (case-insensitive dedupe)", "Each argument is one topic.")
     p.add_argument("channel", help="channel")
     p.add_argument("topics", nargs="+", metavar="TOPIC", help="topic text")
+    p = leaf(tsub, "research", cmd_topics, "Find what is trending in the channel's niche now; write research.md",
+             "Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, "
+             "Reddit, coming anniversaries; each with its date and link), plus what works in the niche and "
+             "what is overdone. Run it again any time for what is trending then. "
+             "Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); "
+             "without web access it writes the brief from Claude's own knowledge. Topic ideas and "
+             "`topics generate` read it.")
+    p.add_argument("channel", help="channel")
+    p = leaf(tsub, "propose", cmd_topics, "Suggest a few topics, each with a reason, from the research",
+             "Researches first when the channel has no research.md. Prints the ideas; --add appends them.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("--count", type=int, default=3, help="how many ideas (1-20)")
+    p.add_argument("--avoid", action="append", metavar="TOPIC", help="an idea already shown (repeatable)")
+    p.add_argument("--fresh", action="store_true", help="research again first")
+    p.add_argument("--add", action="store_true", help="append the ideas to the topic bank")
+    p = leaf(tsub, "sample", cmd_topics, "Write a sample script for a topic, as the channel's writer would",
+             "Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and "
+             "writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.")
+    p.add_argument("channel", help="channel")
+    p.add_argument("topic", nargs="+", help="topic text")
 
     p = leaf(sub, "preview", cmd_preview, "Make one video now without posting it",
              "Runs a story in-process with publishing off (it can't post) and prints the story id, status "

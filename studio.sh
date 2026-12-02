@@ -3,6 +3,7 @@
 #   ./studio.sh init                 write .env (generated passwords), build the image, start
 #   ./studio.sh auth claude          paste your Claude token (hidden)
 #   ./studio.sh channel create space --niche "surprising space facts" --audience "curious teens"
+#   ./studio.sh channel create space ... --skill ~/my-video-skill   (or a git URL: your own skill makes the videos)
 #   ./studio.sh preview space        make one video without posting it -> previews/space-<id>.mp4
 #   ./studio.sh status | doctor | help        (every command takes --json; see docs/cli.md)
 #
@@ -12,13 +13,17 @@
 #   stack        docker compose run --rm orchestrator (the stack's environment and database)
 # up, down and detect run here on the host. STUDIO_IMAGE overrides the image tag (plain and compose;
 # compose.yaml reads it too). Default reel-studio:local.
+# When a channel's videos are made by a skill (channel create --skill), up and down add
+# compose.agent.yaml (agent workers) and build STUDIO_AGENT_IMAGE (reel-studio-agent:local) (rebuilt from cache on every up, so it follows the base image).
 set -euo pipefail
+ORIG_PWD="$PWD"     # relative --skill folders are relative to where you ran this
 cd "$(dirname "$0")"
 
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
+AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show topics:add topics:list publish:connect"
-STACK_WRITE="topics:generate export"
+STACK_WRITE="topics:generate topics:research topics:propose topics:sample export"
 HOST="up down detect"
 
 JSON=0
@@ -98,7 +103,7 @@ run_stack_write() {
   local t; t="$(compose_tty)"
   mkdir -p "${OUT_DIR:-previews}"
   docker compose run --rm --no-deps ${t:+"$t"} --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD/channels:/app/channels" -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
+    -v "$PWD/channels:/rw/channels" -e STUDIO_CHANNELS_DIR=/rw/channels -v "$(cd "${OUT_DIR:-previews}" && pwd):/out" orchestrator "$@"
 }
 
 cmd_export() { # export ID [--out DIR]: DIR (default previews) is mounted at /out
@@ -116,6 +121,86 @@ run_stack() {
   need_env
   local t; t="$(compose_tty)"
   docker compose run --rm ${t:+"$t"} orchestrator "$@"
+}
+
+# ---------- channels made by a skill: agent workers ----------
+
+uses_skill() { # does any channels/*/channel.yaml make its videos with a skill (an indented `skill:` key)?
+  local f
+  for f in channels/*/channel.yaml; do
+    [ -f "$f" ] || continue
+    if grep -qE '^[[:space:]]+(-[[:space:]]+)?skill:[[:space:]]*[^[:space:]#]' "$f"; then return 0; fi
+  done
+  return 1
+}
+
+agent_running() {
+  [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$(project_name)" \
+    --filter label=com.docker.compose.service=worker-agent 2>/dev/null)" ]
+}
+
+with_agent_compose() { # export COMPOSE_FILE = the usual files + compose.agent.yaml
+  local files="${COMPOSE_FILE:-}" f
+  if [ -z "$files" ]; then
+    files=compose.yaml
+    for f in compose.override.yaml compose.override.yml; do [ -f "$f" ] && files="$files:$f"; done
+  fi
+  case ":$files:" in *":compose.agent.yaml:"*) ;; *) files="$files:compose.agent.yaml" ;; esac
+  export COMPOSE_FILE="$files"
+}
+
+ensure_agent_image() { # always rebuild (cached, quick when nothing changed) so it never lags the base
+  local first=0
+  docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1 || first=1
+  docker build -q -t "$IMAGE" . >/dev/null 2>&1 || docker build -t "$IMAGE" . 1>&2 \
+    || fail "docker build failed" "see the build output above"
+  [ "$first" = 0 ] || say "building $AGENT_IMAGE for the channels made by a skill (the first time takes a few minutes)"
+  docker build -q -f Dockerfile.agent --build-arg BASE="$IMAGE" -t "$AGENT_IMAGE" . >/dev/null 2>&1 \
+    || docker build -f Dockerfile.agent --build-arg BASE="$IMAGE" -t "$AGENT_IMAGE" . 1>&2 \
+    || fail "building $AGENT_IMAGE failed" "see the build output above"
+}
+
+# ---------- channel create --skill: fetched here, where your files and git are ----------
+
+SKILL_STAGE=""
+cleanup_skill_stage() { [ -z "$SKILL_STAGE" ] || rm -rf "$SKILL_STAGE"; }
+
+fetch_skill() { # fetch_skill SOURCE DEST: copy a folder, or git clone --depth 1 a URL (URL#subdir, .../tree/REF/dir)
+  local src="$1" dest="$2" base ref="" p re='^(https://github\.com/[^/]+/[^/]+)/tree/([^/]+)(/.*)?$'
+  case "$src" in
+    http://*|https://*|git@*|ssh://*)
+      command -v git >/dev/null 2>&1 || fail "git is not installed, so the skill URL cannot be cloned" \
+        "install git, or download the skill and give its folder: --skill ./my-skill"
+      base="${src%%#*}"
+      if [[ "$base" =~ $re ]]; then base="${BASH_REMATCH[1]}"; ref="${BASH_REMATCH[2]}"; fi
+      say "cloning $base${ref:+ ($ref)}"
+      GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 ${ref:+--branch "$ref"} "$base" "$dest" 1>&2 \
+        || fail "git clone $base failed" "check the URL (a private repo needs git access on this computer)"
+      ;;
+    *)
+      case "$src" in /*) p="$src" ;; *) p="$ORIG_PWD/$src" ;; esac
+      if [ -f "$p" ] && [ "$(basename "$p")" = SKILL.md ]; then p="$(dirname "$p")"; fi
+      [ -d "$p" ] || fail "skill folder not found: $src" \
+        "give a folder with a SKILL.md in it, or a git URL (https://github.com/<owner>/<repo>)"
+      mkdir -p "$dest"
+      cp -R "$p/." "$dest/" || fail "could not copy $src"
+      ;;
+  esac
+}
+
+cmd_channel_create() {
+  local src="" prev="" a
+  for a in "$@"; do
+    [ "$prev" = "--skill" ] && src="$a"
+    case "$a" in --skill=*) src="${a#--skill=}" ;; esac
+    prev="$a"
+  done
+  if [ -z "$src" ] || has_flag --skill-from "$@"; then run_plain channel create "$@"; return $?; fi
+  ensure_image
+  SKILL_STAGE="$(mktemp -d "$PWD/.skill-fetch.XXXXXX")"
+  trap cleanup_skill_stage EXIT
+  fetch_skill "$src" "$SKILL_STAGE/src"
+  run_plain channel create "$@" --skill-from "$(basename "$SKILL_STAGE")/src"
 }
 
 # ---------- host verbs ----------
@@ -159,6 +244,11 @@ host_detect() {
 host_up() {
   need_env
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
+  if uses_skill; then
+    say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
+    with_agent_compose
+    ensure_agent_image
+  fi
   say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   docker compose up -d --build 1>&2 || fail "docker compose up failed" "see the output above"
   say "waiting for doctor (up to 5 minutes)..."
@@ -178,6 +268,7 @@ host_up() {
 
 host_down() {
   need_env
+  if uses_skill || agent_running; then with_agent_compose; fi
   docker compose down 1>&2
   if [ "$JSON" = 1 ]; then echo '{"ok": true}'; else echo "stopped (volumes kept)"; fi
 }
@@ -251,6 +342,7 @@ case "$(transport_of "$1" "${2:-}")" in
     case "$1" in
       init) shift; cmd_init "$@" ;;
       auth) shift; cmd_auth "$@" ;;
+      channel) if [ "${2:-}" = create ]; then shift 2; cmd_channel_create "$@"; else run_plain "$@"; fi ;;
       *) run_plain "$@" ;;
     esac ;;
   stack-write)

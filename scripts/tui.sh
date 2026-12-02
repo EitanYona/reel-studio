@@ -31,11 +31,13 @@ _tui_width() { # display width in characters, whatever the shell's locale
 # ui_box LINE...: rounded box, first line in the accent colour
 ui_box() {
   local w line pad first=1
-  w=$(( $(tui_cols) - 2 )); [ "$w" -gt 62 ] && w=62
+  w=$(( $(tui_cols) - 2 )); [ "$w" -gt 76 ] && w=76
   local inner=$(( w - 4 ))
   printf '%s╭%s╮%s\n' "$C_ACC" "$(printf '─%.0s' $(seq 1 $((w - 2))))" "$C_0"
   for line in "$@"; do
-    [ "$(_tui_width "$line")" -gt "$inner" ] && line="…${line: -$((inner - 1))}"
+    if [ "$(_tui_width "$line")" -gt "$inner" ]; then
+      case "$line" in cwd:*) line="…${line: -$((inner - 1))}" ;; *) line="${line:0:$((inner - 1))}…" ;; esac
+    fi
     pad=$(( inner - $(_tui_width "$line") ))
     if [ "$first" = 1 ]; then
       printf '%s│%s %s%s%s%*s %s│%s\n' "$C_ACC" "$C_0" "$C_B" "$line" "$C_0" "$pad" "" "$C_ACC" "$C_0"; first=0
@@ -123,6 +125,18 @@ ui_input() {
   eval "$__var=\$v"
 }
 
+# ui_path VAR "Label": one line with Tab completion of files and folders (readline), ~ expanded
+ui_path() {
+  local __var="$1" label="$2" v=""
+  if [ "$TUI" = 0 ] || [ "${YES:-0}" = 1 ]; then eval "$__var=''"; return 0; fi
+  printf '  %s%s%s %s(Tab completes)%s\n' "$C_B" "$label" "$C_0" "$C_DIM" "$C_0"
+  IFS= read -e -r -p "  › " v || v=""
+  v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#??}" ;; esac
+  v="${v%/}"
+  eval "$__var=\$v"
+}
+
 # ui_secret VAR "Label" [prefix]: masked input. Takes a paste (bracketed paste, newlines inside the
 # paste are dropped), Enter submits, Backspace and Ctrl-U edit, Esc/Ctrl-C cancels. Shows one dot per
 # character and the count, so you can see the paste arrived. With a prefix, a wrong one is flagged.
@@ -175,34 +189,46 @@ ui_secret() {
   eval "$__var=\$s"
 }
 
-UI_PID=""
-ui_stop_job() { # stop ui_run's background job and its children (on Ctrl-C or exit)
-  [ -n "${UI_PID:-}" ] || return 0
-  pkill -TERM -P "$UI_PID" 2>/dev/null || true; kill -TERM "$UI_PID" 2>/dev/null || true; UI_PID=""
+UI_PID=""; UI_BG_PID=""
+ui_stop_job() { # stop running background jobs and their children (on Ctrl-C or exit)
+  local p
+  for p in "${UI_PID:-}" "${UI_BG_PID:-}"; do
+    [ -n "$p" ] || continue
+    pkill -TERM -P "$p" 2>/dev/null || true; kill -TERM "$p" 2>/dev/null || true
+  done
+  UI_PID=""; UI_BG_PID=""
 }
 
-# ui_run "Message" LOG cmd args...: run with a spinner, output to LOG. On failure the last lines of
-# LOG are shown. Returns the command's exit status.
-ui_run() {
-  local msg="$1" log="$2"; shift 2
-  local -a frames=('✻' '✶' '✳' '✢' '·' '✢' '✳' '✶'); local i=0 rc t0 el
-  t0=$(date +%s)
-  if [ "$TUI" = 0 ]; then
-    printf '  … %s\n' "$msg"
-    "$@" >"$log" 2>&1 && rc=0 || rc=$?
-  else
+# ui_bg LOG cmd args...: start a command in the background (output to LOG) -> UI_BG_PID, UI_BG_T0.
+# Finish it later with ui_wait. Used to start the stack while the channel questions are asked.
+ui_bg() {
+  local log="$1"; shift
+  "$@" >"$log" 2>&1 </dev/null &
+  UI_BG_PID=$!; UI_BG_T0=$(date +%s)
+}
+
+# _ui_spin "Message" PID T0: spinner until PID exits; returns its exit status.
+_ui_spin() {
+  local msg="$1" pid="$2" t0="$3" rc el i=0
+  local -a frames=('✻' '✶' '✳' '✢' '·' '✢' '✳' '✶')
+  if [ "$TUI" = 1 ]; then
     tui_cursor off
-    "$@" >"$log" 2>&1 </dev/null &
-    local pid=$!; UI_PID=$pid
     while kill -0 "$pid" 2>/dev/null; do
       el=$(( $(date +%s) - t0 ))
       printf '\r\033[K  %s%s%s %s %s(%ds)%s' "$C_ACC" "${frames[$((i % 8))]}" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
       i=$((i + 1)); sleep 0.15
     done
-    wait "$pid" && rc=0 || rc=$?; UI_PID=""
     printf '\r\033[K'; tui_cursor on
+  else
+    printf '  … %s\n' "$msg"
   fi
-  el=$(( $(date +%s) - t0 ))
+  wait "$pid" && rc=0 || rc=$?
+  return "$rc"
+}
+
+# _ui_result "Message" LOG RC T0: the ✓ / ✗ line (with the end of LOG on failure)
+_ui_result() {
+  local msg="$1" log="$2" rc="$3" el=$(( $(date +%s) - $4 ))
   if [ "$rc" = 0 ]; then
     printf '  %s✓%s %s %s(%ds)%s\n' "$C_OK" "$C_0" "$msg" "$C_DIM" "$el" "$C_0"
   else
@@ -210,5 +236,27 @@ ui_run() {
     tail -n 15 "$log" | sed "s/^/    ${C_DIM}│${C_0} /"
     ui_note "full log: $log"
   fi
+}
+
+# ui_wait "Message" LOG: wait for the ui_bg job with a spinner. Returns its exit status.
+ui_wait() {
+  local msg="$1" log="$2" rc=0
+  [ -n "${UI_BG_PID:-}" ] || return 0
+  _ui_spin "$msg" "$UI_BG_PID" "$UI_BG_T0" && rc=0 || rc=$?
+  UI_BG_PID=""
+  _ui_result "$msg" "$log" "$rc" "$UI_BG_T0"
+  return "$rc"
+}
+
+# ui_run "Message" LOG cmd args...: run with a spinner, output to LOG. On failure the last lines of
+# LOG are shown. Returns the command's exit status.
+ui_run() {
+  local msg="$1" log="$2" rc=0 t0; shift 2
+  t0=$(date +%s)
+  "$@" >"$log" 2>&1 </dev/null &
+  UI_PID=$!
+  _ui_spin "$msg" "$UI_PID" "$t0" && rc=0 || rc=$?
+  UI_PID=""
+  _ui_result "$msg" "$log" "$rc" "$t0"
   return "$rc"
 }

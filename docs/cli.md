@@ -46,6 +46,9 @@ never appear in any output.
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
 | [`topics list`](#topics-list) | Print a channel's topics | plain |
 | [`topics add`](#topics-add) | Append topics (case-insensitive dedupe) | plain |
+| [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
+| [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
+| [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
 | [`preview`](#preview) | Make one video now without posting it | stack |
 | [`export`](#export) | Copy a story's final.mp4 (and cover) out of storage | stack-write |
 | [`status`](#status) | Stories, jobs, failures, next posts, costs, produced counts vs limits | stack |
@@ -225,7 +228,7 @@ Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH,
 
 Create (or --update) a channel from a niche and audience.
 
-Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change.
+Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt (an existing topics.txt is kept). The channel starts off. Same spec again: no change. --format series makes a serial channel: each topic is a premise that the outline stage plans as --episodes episodes, posted in order.
 
 ```sh
 ./studio.sh channel create <slug> --niche NICHE --audience AUDIENCE [options]
@@ -236,22 +239,26 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `slug` | yes |  |  | folder name: lowercase letters, digits and '-' |
 | `--niche` | yes |  |  | what the channel is about, e.g. "surprising space facts" |
 | `--audience` | yes |  |  | who it is for, e.g. "curious teens and adults" |
+| `--idea` |  |  |  | in the creator's words: what the channel should be, what a viewer gets, videos they like (writers and topic ideas follow it) |
 | `--name` |  |  |  | display name (default: from the slug) |
-| `--format` |  | `shorts` | shorts, long, both | shorts (1080x1920, under a minute), long (1920x1080, minutes) or both |
-| `--per-day` |  |  |  | shorts per day (default 3) |
+| `--format` |  | `shorts` | shorts, long, both, series | shorts (1080x1920, under a minute), long (1920x1080, minutes), both, or series (1080x1920 episodes of a serial story, posted in order) |
+| `--episodes` |  |  |  | series only: episodes planned per premise, 2 to 12 (default 4) |
+| `--per-day` |  |  |  | shorts per day (default 3); series: episodes per day (default 1) |
 | `--per-week` |  |  |  | long videos per week (default 2) |
-| `--platforms` |  |  |  | comma list for shorts (default youtube,tiktok,instagram,facebook) |
+| `--platforms` |  |  |  | comma list for shorts or series (default youtube,tiktok,instagram,facebook) |
 | `--long-platforms` |  |  |  | comma list for long videos (default youtube) |
 | `--look` |  | `midnight` |  | built-in look (./studio.sh looks list) |
 | `--timezone` |  | `UTC` |  | posting time zone, e.g. Europe/London |
 | `--language` |  | `en` |  | language code of the narration |
 | `--update` |  |  |  | rewrite channel.yaml of an existing channel |
+| `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
+| `--no-skill` |  |  |  | with --update: drop the channel's skill, back to the built-in look |
 
 ### channel show
 
 A channel's config summary (+ produced counts when the DB is reachable).
 
-Formats, limits, slots, platforms, look and topic count.
+Formats, limits, slots, platforms, look and topic count. With the database: also the topics the stack's refill added and the unused topics per format.
 
 ```sh
 ./studio.sh channel show <slug>
@@ -355,7 +362,7 @@ Writes <out>/<look>.png and prints the paths.
 
 Ask the LLM for new topics and append them (deduped).
 
-Uses the channel's niche, audience, formats and existing topics.
+Uses the channel's niche, audience, formats and existing topics. You rarely need it: the stack keeps every enabled channel at topics.bank_size unused topics by itself (default 10, channel.yaml topic_bank:), from research at most three days old, and keeps those ideas in the database (topics list shows them).
 
 ```sh
 ./studio.sh topics generate <channel> [options]
@@ -370,7 +377,7 @@ Uses the channel's niche, audience, formats and existing topics.
 
 Print a channel's topics.
 
-One per line.
+One per line: topics.txt, then (when the database is reachable) the ones the stack's automatic refill added, under a '#' line. --json has them under `auto`.
 
 ```sh
 ./studio.sh topics list <channel>
@@ -394,6 +401,53 @@ Each argument is one topic.
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `TOPIC` | yes |  |  | topic text |
+
+### topics research
+
+Find what is trending in the channel's niche now; write research.md.
+
+Searches the web for the last thirty days (news, Shorts/TikTok/Reels trends, rising searches, Reddit, coming anniversaries; each with its date and link), plus what works in the niche and what is overdone. Run it again any time for what is trending then. Uses WebSearch/WebFetch (Claude subscription) or Anthropic's web search tool (API key); without web access it writes the brief from Claude's own knowledge. Topic ideas and `topics generate` read it.
+
+```sh
+./studio.sh topics research <channel>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+
+### topics propose
+
+Suggest a few topics, each with a reason, from the research.
+
+Researches first when the channel has no research.md. Prints the ideas; --add appends them.
+
+```sh
+./studio.sh topics propose <channel> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `--count` |  | `3` |  | how many ideas (1-20) |
+| `--avoid` |  |  |  | an idea already shown (repeatable) |
+| `--fresh` |  |  |  | research again first |
+| `--add` |  |  |  | append the ideas to the topic bank |
+
+### topics sample
+
+Write a sample script for a topic, as the channel's writer would.
+
+Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.
+
+```sh
+./studio.sh topics sample <channel> <topic>...
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
+| `topic` | yes |  |  | topic text |
 
 ### preview
 

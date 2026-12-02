@@ -107,3 +107,21 @@ def test_run_once_keeps_its_line(repo, capsys):
     assert rc == 0 and out.startswith("story ") and ": done" in out.splitlines()[0]
     rc, data, _ = run(capsys, "run-once", "space", "Other", "--json")
     assert rc == 0 and data["status"] == "done" and json.dumps(data)
+
+
+def test_doctor_wants_an_agent_worker_for_a_skill_channel(repo, capsys):
+    import psycopg
+    skill = repo / "my-skill"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("---\nname: mine\n---\nMake videos.\n")
+    rc, data, _ = run(capsys, "channel", "create", "space", "--niche", "space facts", "--audience", "teens",
+                      "--skill", str(skill), "--json")
+    assert rc == 0 and data["skill"]["name"] == "mine", data
+    rc, data, _ = run(capsys, "doctor", "--json")
+    check = next(c for c in data["checks"] if c["name"] == "agent workers")
+    assert not check["ok"] and "channel space uses a skill but no agent worker is running" in check["detail"]
+    assert "compose.agent.yaml" in check["fix"]
+    with psycopg.connect(URL, autocommit=True) as worker:       # what an agent worker's listener looks like
+        worker.execute("select set_config('application_name', 'studio-worker-agent', false)")
+        rc, data, _ = run(capsys, "doctor", "--json")
+        assert next(c for c in data["checks"] if c["name"] == "agent workers")["ok"]

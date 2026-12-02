@@ -39,7 +39,9 @@ def load_settings(path: str | Path = "studio.yaml") -> dict[str, Any]:
         raise ValueError(f"settings file not found: {path}")
     data = _expand(yaml.safe_load(path.read_text()) or {})
     _require(data, ["database_url", "storage", "llm", "tts"], str(path))
-    channels_dir = Path(data.get("channels_dir") or "channels")
+    # STUDIO_CHANNELS_DIR: ./studio.sh mounts a writable channels/ there for commands that write to
+    # it, because the stack's own /app/channels is read-only.
+    channels_dir = Path(os.environ.get("STUDIO_CHANNELS_DIR") or data.get("channels_dir") or "channels")
     if not channels_dir.is_absolute():
         channels_dir = path.resolve().parent / channels_dir
     data["channels_dir"] = str(channels_dir)
@@ -96,6 +98,26 @@ def _limit(value: Any, where: str) -> int | None:
     return value
 
 
+def _check_skill_entry(entry: dict[str, Any], handler: str, at: str, folder: Path) -> None:
+    """`{stage: render, role: agent, skill: skill}`: the folder holds a SKILL.md, the job runs on
+    agent workers; optional model (default sonnet) and timeout_minutes (default 60)."""
+    skill = entry["skill"]
+    if handler != "render":
+        raise ValueError(f"{at}: skill: is only for the render stage")
+    if entry["role"] != "agent":
+        raise ValueError(f"{at}: a render stage with skill: needs role: agent (it runs on agent workers)")
+    if not isinstance(skill, str) or not skill or Path(skill).is_absolute() or ".." in Path(skill).parts:
+        raise ValueError(f"{at}: skill must be a folder inside the channel folder, e.g. skill")
+    if not (folder / skill / "SKILL.md").is_file():
+        raise ValueError(f"{at}: no SKILL.md in {folder / skill}; add the skill again with"
+                         f" ./studio.sh channel create {folder.name} ... --skill <folder-or-url> --update")
+    minutes = entry.get("timeout_minutes", 60)
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes <= 0:
+        raise ValueError(f"{at}: timeout_minutes must be a positive number")
+    if entry.get("model") is not None and not isinstance(entry["model"], str):
+        raise ValueError(f"{at}: model must be text, e.g. sonnet or opus")
+
+
 def _check_pipeline(ch: dict[str, Any], where: str, folder: Path) -> None:
     """Validate and fill defaults of a pipeline channel (or one format view of it)."""
     _require(ch, ["name", "topics_file", "pipeline", "voice", "video"], where)
@@ -105,9 +127,12 @@ def _check_pipeline(ch: dict[str, Any], where: str, folder: Path) -> None:
     for i, entry in enumerate(ch["pipeline"]):
         at = f"{where}: pipeline[{i}]"
         _require(entry, ["stage", "role"], at)
-        if entry["role"] not in ROLES:
-            raise ValueError(f"{at} role must be one of {', '.join(ROLES)}")
         handler = entry.get("handler") or entry["stage"]
+        if entry.get("skill") is not None:     # a render made by the channel's own Claude Code skill
+            _check_skill_entry(entry, handler, at, folder)
+        elif entry["role"] not in ROLES:
+            raise ValueError(f"{at} role must be one of {', '.join(ROLES)}"
+                             + (" (role agent is for a render stage with skill:)" if entry["role"] == "agent" else ""))
         if handler not in HANDLERS:
             raise ValueError(f"{at}: unknown handler {handler!r} (stage name or `handler:`);"
                              f" valid: {', '.join(HANDLERS)}")
@@ -211,7 +236,7 @@ def load_channel(file: Path) -> dict[str, Any]:
         ch["slug"] = file.parent.name
         ch["dir"] = file.parent
         return ch
-    for key in ("niche", "audience"):
+    for key in ("niche", "audience", "idea"):
         if ch.get(key) is not None and not isinstance(ch[key], str):
             raise ValueError(f"{where}: {key} must be text")
     raw_formats = ch.get("formats") or {}

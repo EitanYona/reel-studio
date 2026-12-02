@@ -113,6 +113,7 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `workers.job_timeout_minutes` | `30` | A `running` job older than this is reclaimed by the orchestrator. |
 | `orchestrator.tick_seconds` | `60` | How often the reconcile loop runs. |
 | `limits.daily_budget_usd` | `5` | No new LLM jobs start once today's LLM cost, across all channels, reaches this. Channels can add their own limit (`budget.daily_usd`). |
+| `topics.bank_size` | `10` *(not in the file)* | The orchestrator keeps every enabled channel at this many unused topics (the fewest across its formats; a series counts premises). When a channel has fewer, a background refill researches the niche (research younger than three days is reused) and adds just enough ideas. They are stored in the database (`./channels` is read-only in the stack), not in `topics.txt`. A failed refill is retried after an hour; a channel with no unused topic left after a failure sends one `problem` notice a day. `0` turns the refill off. Channels can override it with `topic_bank`. |
 | `limits.max_videos_per_day` | none *(not in the file)* | At most this many stories start per day (since local midnight of the server) across all channels and formats. Previews do not count. None = no limit. |
 
 ## `channels/<slug>/channel.yaml`
@@ -125,9 +126,10 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `language` | `en` (same when absent) | Language of the script and narration. |
 | `niche` | none *(not in the file)* | Optional text: what the channel is about. Prompts get it as `{niche}`. |
 | `audience` | none *(not in the file)* | Optional text: who the channel is for. Prompts get it as `{audience}`. |
-| `look` | none *(not in the file)* | Optional built-in colour set: `midnight`, `ocean`, `ember`, `forest` or `paper`. Fills `video.palette`, `video.accent` and `video.text` where they are not set. See [Looks](#looks). |
+| `look` | none *(not in the file)* | Optional built-in colour set: `midnight`, `ocean`, `ember`, `forest` or `paper`. Fills `video.palette`, `video.accent` and `video.text` where they are not set. See [Looks](#looks). A channel made by its own skill has `look: {colors, skill, source}` instead: see [Videos made by your own skill](#videos-made-by-your-own-skill). |
 | `enabled` | `false` (same when absent) | Starting on/off state, used only when the channel is first seen. Later changes go through `studio channel on/off`. |
-| `topics_file` | `topics.txt` | One topic per line, relative to the channel folder. The orchestrator starts the next unused one. |
+| `topics_file` | `topics.txt` | One topic per line, relative to the channel folder. The orchestrator starts the next unused one, and once the file runs out, the ideas its refill added (see `topic_bank`). |
+| `topic_bank` | `topics.bank_size` (10) *(not in the file)* | Unused topics the stack keeps for this channel. The bank is `topics_file` first, then the ideas the stack's refill added (in the database; `studio topics list` and `studio channel show` show them). `0` = no automatic refill for this channel. A whole number of at least 0. |
 | `stories_in_flight` | `1` (same when absent) | How many active stories the channel works on at once (per format with `formats:`). Previews do not count. |
 | `max_per_day` | none *(not in the file)* | Channels without `formats:`: at most this many stories start per day, counted from midnight in `publish.timezone`. A whole number of at least 1. None = no limit. |
 | `max_per_week` | none *(not in the file)* | Channels without `formats:`: at most this many stories start in any 7 days (rolling). |
@@ -173,9 +175,11 @@ pipeline:
 |---|---|
 | `stage` | Stage name, unique in the pipeline. Also the artifact kind (`render` saves `video`). |
 | `handler` | What the stage does: `outline`, `script`, `review`, `voice`, `render` or `publish`. Default: the stage name. Lets one handler run twice, e.g. a second gate `{stage: hook_check, handler: review, ...}`. |
-| `role` | Which worker pool runs it: `llm`, `tts`, `render` or `publish`. |
+| `role` | Which worker pool runs it: `llm`, `tts`, `render` or `publish`; `agent` for a `render` stage with `skill:`. |
+| `skill` | `render` only, with `role: agent`: the folder (in the channel folder, holding a `SKILL.md`) of the Claude Code skill that makes the video. See [Videos made by your own skill](#videos-made-by-your-own-skill). |
+| `timeout_minutes` | With `skill:`: how long the agent may work on one video. Default 60. |
 | `prompt` | Prompt file, relative to the channel folder. Required for `outline`, `script` and `review`. |
-| `model` | Key into `llm.models` (`write`, `check`) or a literal model id. Default `write`. |
+| `model` | Key into `llm.models` (`write`, `check`) or a literal model id. Default `write`; `sonnet` for a `render` with `skill:` (any `claude --model` value, e.g. `opus`). |
 | `effort` | Optional effort for this stage; default `llm.effort.<model key>`. |
 | `on_fail` | Makes the stage a gate: when its result has `passed: false`, the story goes back to this earlier stage, whose prompt gets the gate's notes in `{notes}`. |
 | `max_rounds` | For a gate: rewrites before the story is parked. Default `review.max_rounds`. |
@@ -260,6 +264,57 @@ your prompts and `topics.txt`.
 | `forest` | dark greens with a lime accent |
 | `paper` | light paper tones with dark text and a rust accent |
 
+### Videos made by your own skill
+
+Instead of a built-in look, a channel's videos can be made by any [Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills)
+you bring: your own folder with a `SKILL.md`, or one from GitHub. reel-studio ships and downloads none
+by itself; it only uses the one you give.
+
+```bash
+./studio.sh channel create space --niche "space facts" --audience "curious teens" --skill ~/skills/my-look
+./studio.sh channel create space ... --skill https://github.com/<owner>/<repo>            # a repo of one skill
+./studio.sh channel create space ... --skill 'https://github.com/<owner>/<repo>#skills/neon' --update
+./studio.sh channel create space ... --skill https://github.com/<owner>/<repo>/tree/main/skills/neon
+./studio.sh channel create space ... --no-skill --update                                    # back to the built-in look
+```
+
+`./studio.sh` fetches the skill on your computer (it copies the folder, or runs `git clone --depth 1`),
+then copies the skill's folder to `channels/<slug>/skill/` (replaced with `--update`; `--update` without
+`--skill` keeps it). A folder with `SKILL.md` at its root is used as is; a repo or plugin whose `SKILL.md`
+files are in subfolders works when it has exactly one; with several, the error lists them and you pick
+one with `URL#subdir` or the path to that subfolder. Anything without a `SKILL.md` is refused.
+
+The channel.yaml then has:
+
+```yaml
+look:
+  colors: midnight          # the built-in colours still fill video.palette/accent/text (captions, covers)
+  skill: skill              # channels/<slug>/skill/
+  source: https://github.com/<owner>/<repo>#skills/neon    # what you gave
+formats:
+  shorts:
+    pipeline:
+      - ...
+      - {stage: render, role: agent, skill: skill}           # optional: model: opus, timeout_minutes: 90
+      - {stage: publish, role: publish}
+```
+
+The render job runs on an agent worker (`compose.agent.yaml`, the `reel-studio-agent:local` image with
+Node, Chromium, ffmpeg and git). `./studio.sh up` and `down` add that file by themselves when a channel
+uses a skill, and build the agent image if it is missing; `doctor` fails with "channel X uses a skill
+but no agent worker is running" until one is up.
+
+One `claude -p` agent gets a fresh work folder with `script.json`, `voice.mp3`, `words.json` (word
+times), `brief.json` (channel name, niche, audience, title, width, height, fps, length) and the skill in
+`.claude/skills/<name>/`, and is told to make one video exactly as long as the voice, with `voice.mp3`
+as its audio, written to `out/final.mp4` and `out/cover.jpg`, asking nothing. ffprobe then checks the
+file (it exists, the size, an audio track, length within 0.5 s of the voice). A failed check goes back
+to the same agent once with what is wrong; a second failure fails the job with that message. The job
+saves `final.mp4`, `cover.jpg` and `post.txt` and sends the same "ready" message as a built-in render.
+Its tokens count in costs and against `budget.daily_usd` like other agent jobs. A skill that needs
+programs or packages the agent image lacks can install them in its own steps, or you extend
+`Dockerfile.agent`.
+
 ### Serial channels
 
 ```yaml
@@ -270,6 +325,8 @@ pipeline:
   - {stage: script,  role: llm, prompt: prompts/writer.md,  model: write, lines: [5, 8]}
   ...
 ```
+
+`studio channel create <slug> --niche "..." --audience "..." --format series --episodes 4` writes such a channel (prompts from `templates/niche/prompts/series/`, `--per-day` episodes a day); `topics generate` then asks for series premises.
 
 Each topic is a series premise. The `outline` stage of the first story asks for `{series_title, logline, episodes: [{title, summary}]}`, then queues one story per later episode (they skip the LLM call and reuse the plan). Episode *n* is posted only after episode *n-1* has its slot; if an earlier episode failed or was parked, later ones fail with a note saying so.
 

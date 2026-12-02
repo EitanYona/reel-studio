@@ -4,6 +4,11 @@ A channel with `planner: serial` tells one story as several episodes, and does t
 
 Code: `studio/serial.py` (planner), `studio/serial_run.py` (runs a job), `studio/workspace.py` (the job's folder).
 
+Agent workers also run one stage of ordinary pipeline channels: the `render` of a channel whose videos
+the user's own Claude Code skill makes (`channel create --skill`; [configuration](configuration.md#videos-made-by-your-own-skill)).
+That job is one `claude -p` run in a fresh folder with the skill copied to `.claude/skills/<name>/`, checked
+with ffprobe and resumed once on a failed check (`studio/stages.py` `render_with_skill`).
+
 ## A story is a folder of files
 
 | Key | Default | Meaning |
@@ -170,6 +175,8 @@ Jobs with `role: agent` go to `studio worker --role agent`. Agents run with perm
 ## Running it
 
 `compose.agent.yaml` adds a `worker-agent` service; `Dockerfile.agent` is the base image plus Node 22, headless Chromium, git, fontconfig and numpy, for channels whose tools render in a browser.
+
+`./studio.sh up` adds it by itself only when a channel uses a skill (see above); for serial channels add it yourself:
 
 ```bash
 docker build -t reel-studio:local . && docker build -f Dockerfile.agent -t reel-studio-agent:local .

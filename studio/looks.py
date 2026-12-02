@@ -28,8 +28,20 @@ SAMPLE_TITLE = "Why octopuses have three hearts"
 SIZES = {"portrait": (1080, 1920), "landscape": (1920, 1080)}
 
 
-def resolve(video: dict[str, Any], look: str | None) -> dict[str, Any]:
+def colors_of(look: Any) -> str | None:
+    """The built-in look name: `look: midnight`, or `look: {colors: midnight, skill: ...}` for a
+    channel whose videos a skill makes (the colours still go to captions, covers and samples)."""
+    if isinstance(look, dict):
+        unknown = sorted(set(look) - {"colors", "skill", "source"})
+        if unknown:
+            raise ValueError(f"look: unknown key(s) {', '.join(unknown)}; allowed: colors, skill, source")
+        return look.get("colors")
+    return look
+
+
+def resolve(video: dict[str, Any], look: Any) -> dict[str, Any]:
     """video with the look's colours filled in where the channel set none. No look: unchanged."""
+    look = colors_of(look)
     if not look:
         return video
     if look not in LOOKS:

@@ -50,3 +50,14 @@ def test_fake_llm_topics_continue_numbering(tmp_path):
     second = topics.add(ch, topics.generate(SETTINGS, ch, 2, llm=FakeLLM()))
     assert len(first) == 3 and len(second) == 2 and not set(first) & set(second)
     assert first[0] == "space facts: idea 1" and second[0] == "space facts: idea 4"
+
+
+def test_generate_for_a_series_channel_asks_for_premises(tmp_path):
+    ch = channel(tmp_path, "", series={"episodes": 5},
+                 pipeline=[{"stage": "outline", "role": "llm", "prompt": "prompts/series/outline.md"}])
+    assert topics.is_series(ch) and not topics.is_series(channel(tmp_path, formats={"shorts": {}}))
+    llm = Recorder(["A lighthouse keeper finds a door that was not there yesterday"])
+    assert topics.generate(SETTINGS, ch, 1, llm=llm) == ["A lighthouse keeper finds a door that was not there yesterday"]
+    call = llm.calls[0]
+    assert call["system"] == topics.SERIES_SYSTEM and "mini-series of 5" in call["prompt"]
+    assert "under a minute" not in call["prompt"]

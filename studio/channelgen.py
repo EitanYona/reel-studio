@@ -1,7 +1,9 @@
 """Make a channel from a few answers (niche, audience, formats, look) instead of editing YAML.
 
 The channel.yaml is generated; the prompts come from templates/niche/prompts/<format>/. Running it
-again with the same answers changes nothing, so a setup script can call it every time."""
+again with the same answers changes nothing, so a setup script can call it every time.
+The pseudo-format `series` makes a 9:16 serial channel instead (no formats: block; each topic is a
+premise that the outline stage plans as series.episodes episodes, posted in order)."""
 from __future__ import annotations
 
 import shutil
@@ -12,12 +14,19 @@ import yaml
 
 from studio.config import FORMATS, SLUG, load_channel
 from studio.looks import LOOKS
+from studio.skills import SKILL_DIR
 
 TEMPLATE = "niche"
 PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram"], "long": ["youtube"]}
 LINES = {"shorts": [4, 7], "long": [35, 60]}
 LONG_SLOT = "16:30"
 VOICE = {"name": "af_heart", "speed": 1.0}
+SERIES = "series"                      # a serial channel, not a key of formats:
+EPISODES = (2, 12)                     # allowed series.episodes
+SERIES_EPISODES = 4
+SERIES_PLATFORMS = PLATFORMS["shorts"]
+SERIES_LINES = [5, 8]
+SERIES_VIDEO = {"width": 1080, "height": 1920, "fps": 30, "max_seconds": 55}
 
 
 def _hhmm(minutes: int) -> str:
@@ -89,10 +98,55 @@ def _format_block(fmt: str, spec: dict[str, Any], taken: set[str]) -> dict[str, 
     return block
 
 
+def _series_data(spec: dict[str, Any]) -> dict[str, Any]:
+    """The keys a serial channel has instead of formats: (series, video, slots, platforms, pipeline)."""
+    where = SERIES
+    if not isinstance(spec, dict):
+        raise ValueError(f"{where} must be a mapping")
+    unknown = sorted(set(spec) - {"episodes", "per_day", "platforms", "slots"})
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}")
+    episodes = spec.get("episodes", SERIES_EPISODES)
+    if isinstance(episodes, bool) or not isinstance(episodes, int) or not EPISODES[0] <= episodes <= EPISODES[1]:
+        raise ValueError(f"{where}.episodes must be a whole number from {EPISODES[0]} to {EPISODES[1]}")
+    per_day = _count(spec, "per_day", where) or 1
+    slots = [str(s) for s in spec["slots"]] if spec.get("slots") else derive_slots(per_day)
+    platforms = spec.get("platforms") or SERIES_PLATFORMS
+    if not isinstance(platforms, list) or not all(isinstance(p, str) and p for p in platforms):
+        raise ValueError(f"{where}.platforms must be a list of platform names")
+    return {
+        "series": {"episodes": episodes},
+        "max_per_day": per_day,        # stories started per day, episodes included
+        "video": dict(SERIES_VIDEO),
+        "slots": slots,
+        "platforms": [{"platform": p} for p in platforms],
+        "pipeline": [
+            {"stage": "outline", "handler": "outline", "role": "llm", "prompt": f"prompts/{SERIES}/outline.md",
+             "model": "write"},
+            {"stage": "script", "role": "llm", "prompt": f"prompts/{SERIES}/writer.md", "model": "write",
+             "lines": list(SERIES_LINES)},
+            {"stage": "review", "role": "llm", "prompt": f"prompts/{SERIES}/reviewer.md", "model": "check",
+             "on_fail": "script"},
+            {"stage": "voice", "role": "tts"},
+            {"stage": "render", "role": "render"},
+            {"stage": "publish", "role": "publish"},
+        ],
+    }
+
+
+def skill_render(skill_source: str | None) -> dict[str, Any]:
+    """The render stage: the built-in renderer, or the channel's own skill on agent workers."""
+    if not skill_source:
+        return {"stage": "render", "role": "render"}
+    return {"stage": "render", "role": "agent", "skill": SKILL_DIR}
+
+
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
-                voice: str | None = None) -> str:
-    """The channel.yaml text for these answers (deterministic, so re-runs can be compared)."""
+                voice: str | None = None, skill_source: str | None = None, idea: str | None = None) -> str:
+    """The channel.yaml text for these answers (deterministic, so re-runs can be compared).
+    skill_source: the channel's videos are made by the Claude Code skill in channels/<slug>/skill/
+    (look: {colors, skill, source}; the colours stay for captions and covers)."""
     if not isinstance(niche, str) or not niche.strip():
         raise ValueError("niche is required: what the channel is about")
     if not isinstance(audience, str) or not audience.strip():
@@ -100,30 +154,40 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
     if look not in LOOKS:
         raise ValueError(f"unknown look {look!r}; available: {', '.join(LOOKS)}")
     if not formats or not isinstance(formats, dict):
-        raise ValueError(f"pick at least one format: {', '.join(FORMATS)}")
-    unknown = sorted(set(formats) - set(FORMATS))
+        raise ValueError(f"pick at least one format: {', '.join((*FORMATS, SERIES))}")
+    unknown = sorted(set(formats) - {*FORMATS, SERIES})
     if unknown:
-        raise ValueError(f"unknown format(s) {', '.join(unknown)}; use {', '.join(FORMATS)}")
-    taken: set[str] = set()
-    for fmt in formats:                    # explicit slots first, so derived ones avoid them
-        taken.update(str(s) for s in (formats[fmt] or {}).get("slots") or [])
-    blocks = {fmt: _format_block(fmt, formats[fmt] or {}, taken)
-              for fmt in FORMATS if fmt in formats}
-    data = {
+        raise ValueError(f"unknown format(s) {', '.join(unknown)}; use {', '.join((*FORMATS, SERIES))}")
+    if SERIES in formats and len(formats) > 1:
+        raise ValueError(f"{SERIES} is a channel of its own; it cannot be combined with {', '.join(FORMATS)}")
+    series = _series_data(formats[SERIES] or {}) if SERIES in formats else None
+    data: dict[str, Any] = {
         "name": name or slug.replace("-", " ").title(),
         "language": language,
         "enabled": False,
         "niche": niche.strip(),
         "audience": audience.strip(),
-        "look": look,
+        **({"idea": " ".join(idea.split())} if idea and idea.strip() else {}),
+        "look": ({"colors": look, "skill": SKILL_DIR, "source": skill_source} if skill_source else look),
         "topics_file": "topics.txt",
-        "stories_in_flight": 1,
-        "voice": {**VOICE, "name": voice} if voice else dict(VOICE),
-        "budget": {"daily_usd": 4},
-        "publish": {"timezone": timezone, "days_ahead": 7},
-        "review": {"max_rounds": 2},
-        "formats": blocks,
+        "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
     }
+    publish: dict[str, Any] = {"timezone": timezone, "days_ahead": 7}
+    if series:
+        data.update(series=series["series"], max_per_day=series["max_per_day"], video=series["video"])
+        publish.update(slots=series["slots"], platforms=series["platforms"])
+    data.update(voice={**VOICE, "name": voice} if voice else dict(VOICE), budget={"daily_usd": 4},
+                publish=publish, review={"max_rounds": 2})
+    if series:
+        data["pipeline"] = series["pipeline"]
+    else:
+        taken: set[str] = set()
+        for fmt in formats:                # explicit slots first, so derived ones avoid them
+            taken.update(str(s) for s in (formats[fmt] or {}).get("slots") or [])
+        data["formats"] = {fmt: _format_block(fmt, formats[fmt] or {}, taken)
+                           for fmt in FORMATS if fmt in formats}
+    for pipe in ([data["pipeline"]] if series else [b["pipeline"] for b in data["formats"].values()]):
+        pipe[:] = [skill_render(skill_source) if e["stage"] == "render" else e for e in pipe]
     head = (f"# Made by `studio channel create {slug}`. Edit freely; running the command again with\n"
             "# other answers needs --update (it rewrites this file). See docs/configuration.md.\n")
     return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
@@ -132,31 +196,50 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
 def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience: str,
                    formats: dict[str, Any], look: str = "midnight", name: str | None = None,
                    language: str = "en", timezone: str = "UTC", voice: str | None = None,
-                   dest_root: str | Path | None = None, update: bool = False) -> Path:
+                   dest_root: str | Path | None = None, update: bool = False,
+                   skill_source: str | None = None, skill_from: str | Path | None = None,
+                   no_skill: bool = False, idea: str | None = None) -> Path:
     """Write channels/<slug>/ (channel.yaml, prompts, empty topics.txt). Returns the folder.
 
     Same answers as the existing channel.yaml: no-op. Different answers: ValueError unless
     update=True, which rewrites channel.yaml (and adds prompt files a new format needs; existing
-    prompts and topics are kept). The result is loaded to validate it. Raises ValueError."""
+    prompts and topics are kept). The result is loaded to validate it. Raises ValueError.
+
+    skill_source (a folder or git URL, see studio/skills.py) puts that skill in channels/<slug>/skill/
+    (replaced on update; skill_from: where ./studio.sh already fetched it) and renders with it. On
+    update without skill_source the channel keeps its skill unless no_skill."""
     if not SLUG.match(slug):
         raise ValueError(f"bad channel slug {slug!r}: lowercase letters, digits and '-', at most 40")
-    text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
-                       language=language, timezone=timezone, voice=voice)
-    src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
-    if not src.is_dir():
-        raise ValueError(f"template prompts not found: {src}")
     dest = Path(dest_root or settings["channels_dir"]) / slug
     file = dest / "channel.yaml"
     old = file.read_text() if file.exists() else None
-    if old == text:
+    fresh_skill = bool(skill_source)
+    if not skill_source and not no_skill and old is not None:
+        prev = (yaml.safe_load(old) or {}).get("look")
+        if isinstance(prev, dict) and prev.get("skill") and prev.get("source"):
+            skill_source = str(prev["source"])           # keep the skill the channel has
+    text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
+                       language=language, timezone=timezone, voice=voice, skill_source=skill_source,
+                       idea=idea)
+    src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
+    if not src.is_dir():
+        raise ValueError(f"template prompts not found: {src}")
+    skill_dir = dest / SKILL_DIR
+    if old == text and not (fresh_skill and update) and (not skill_source or (skill_dir / "SKILL.md").is_file()):
         return dest
-    if old is not None and not update:
+    if old is not None and old != text and not update:
         raise ValueError(f"{file} exists with other settings; use --update to rewrite it")
     if dest.exists() and old is None and any(dest.iterdir()):
         raise ValueError(f"{dest} exists but has no channel.yaml; move it away first")
     created = not dest.exists()
     added: list[Path] = []
+    backup, installed = None, False
     try:
+        if fresh_skill or (skill_source and not (skill_dir / "SKILL.md").is_file()):
+            from studio import skills
+            backup = skills.install(skill_source, skill_dir,
+                                    Path(skill_from) if skill_from and fresh_skill else None)["backup"]
+            installed = True
         for fmt in formats:
             for prompt in sorted((src / fmt).glob("*.md")):
                 target = dest / "prompts" / fmt / prompt.name
@@ -180,5 +263,12 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
                 file.write_text(old)
             for p in added:
                 p.unlink(missing_ok=True)
+            if installed:
+                from studio import skills
+                skills.restore(skill_dir, backup)
         raise
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
+    if no_skill and skill_dir.exists():
+        shutil.rmtree(skill_dir, ignore_errors=True)
     return dest

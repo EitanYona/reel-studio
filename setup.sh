@@ -133,12 +133,15 @@ llm_secret() { # make sure the chosen LLM has its secret
     fi
     if [ "$choice" = 1 ]; then
       claude_login
+      # claude setup-token prints the token: wipe the screen and the scrollback so it isn't left there
+      printf '\033[H\033[2J\033[3J'; welcome; ui_step "Connect Claude"
+      ui_note "the screen was cleared so your token is not left on it"
       if [ -n "$TOKEN" ]; then
         ui_ok "signed in; token received from Claude Code"
         SECRET="$TOKEN"; TOKEN=""
       else
         ui_warn "could not read a token from claude setup-token"
-        ui_note "if it printed one, copy it and paste it below"
+        ui_note "run  claude setup-token  in another terminal, copy the token and paste it below"
         paste_secret "Your Claude token (sk-ant-oat…)" "$prefix"
       fi
     else
@@ -216,10 +219,260 @@ optional_services() {
   fi
 }
 
+# ---------- first channel ----------
+
+user_channels() { # slugs of the channels you made (not the bundled demo), one per line
+  local f
+  for f in channels/*/channel.yaml; do [ -f "$f" ] && basename "$(dirname "$f")"; done | grep -vx demo || true
+}
+slugify() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-30 | sed -E 's/-+$//'
+}
+host_tz() {
+  local t; t="$(readlink /etc/localtime 2>/dev/null | sed 's#.*zoneinfo/##' || true)"
+  [ -n "$t" ] || t="$(cat /etc/timezone 2>/dev/null || true)"
+  printf '%s' "${t:-UTC}"
+}
+
+CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
+
+# choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
+choose_skill() {
+  local src="" pick d n=0
+  local -a names=() paths=() opts=()
+  ui_note "Any Claude Code skill that makes videos or animation can be the look of your channel."
+  ui_note "Claude uses it to make every video: slower, and it uses much more of your Claude plan."
+  ui_note "Ideas: Lemo-Opuscar, about 100 film styles: https://github.com/lemomo-ai/lemo-opuscar"
+  ui_note "Check a skill's license before you use it on a channel that earns money."
+  for d in "$HOME"/.claude/skills/*/; do
+    [ -f "$d/SKILL.md" ] || continue
+    [ "$n" -lt 7 ] || break
+    names+=("$(basename "$d")"); paths+=("${d%/}"); n=$((n + 1))
+    opts+=("$(basename "$d")|on this computer")
+  done
+  opts+=("Another folder|type its path, Tab completes it" "A GitHub link|https://github.com/...")
+  ui_select pick "Which skill?" 1 "${opts[@]}"
+  if [ "$pick" -le "$n" ]; then
+    src="${paths[$((pick - 1))]}"
+  elif [ "$pick" = $((n + 1)) ]; then
+    while :; do
+      ui_path src "Skill folder"
+      if [ -n "$src" ] && [ -d "$src" ]; then src="$(cd "$src" && pwd)"; break; fi
+      ui_note "there is no folder ${src:-with that name}; try again"
+    done
+  else
+    while :; do
+      ui_input src "GitHub link to the skill (or its repo)" ""
+      case "$src" in https://*|git@*) break ;; *) ui_note "paste a link that starts with https://github.com/" ;; esac
+    done
+  fi
+  CH_SKILL="$src"; CH_LOOK="skill: $(basename "${src%.git}")"
+}
+# channel_questions: what the first channel makes, how often and how it looks -> CH_SLUG, CH_ARGS
+channel_questions() {
+  local niche="" idea audience kind fmt pace weekly eps style lk look slug existing
+  local -a looks=() opts=()
+  existing="$(user_channels | tr '\n' ' ' | sed 's/ *$//')"
+  if [ -n "$existing" ]; then
+    ui_step "A new channel"
+    ui_select kind "You have: $existing. Add another channel?" 2 "Add a new channel" "No, keep what I have"
+    [ "$kind" = 1 ] || return 0
+  else
+    ui_step "Your first channel"
+  fi
+  ui_note "Tell reel-studio what to make. You can change all of it later."
+  while [ -z "$niche" ]; do
+    ui_input niche "In a few words, what is the channel about?" ""
+    [ -n "$niche" ] || ui_note "for example: surprising space facts, true crime from the 1920s, money tips for students"
+  done
+  ui_note "Now describe the channel you have in mind, in your own words: how the videos should feel,"
+  ui_note "what a viewer should get from them, channels or videos you like. Claude writes from this."
+  ui_input idea "Your idea (Enter to skip)" ""
+  ui_input audience "Who is it for?" "curious adults"
+
+  ui_note "A series tells one story over several episodes, posted in order."
+  ui_note "Reels are standalone videos: each one makes sense on its own."
+  ui_select kind "A series, or standalone Reels?" 1 \
+    "Standalone Reels|each video stands on its own" \
+    "A series|one story told over episodes, in order"
+  if [ "$kind" = 2 ]; then
+    ui_select eps "How many episodes in each story?" 2 "3 episodes" "4 episodes|recommended" "6 episodes" "8 episodes"
+    eps=$(echo "3 4 6 8" | cut -d' ' -f"$eps")
+    ui_select pace "How many episodes a day?" 1 "1 a day|recommended" "2 a day" "3 a day"
+    CH_ARGS=(--format series --episodes "$eps" --per-day "$pace"); CH_SUMMARY="series of $eps episodes, $pace a day"
+  else
+    ui_select fmt "Which videos?" 1 \
+      "Reels / Shorts|vertical, under a minute" \
+      "Reels and long videos|long: horizontal, 6-10 minutes, uses much more Claude" \
+      "Long videos only|horizontal, 6-10 minutes, YouTube"
+    case "$fmt" in
+      1|2)
+        ui_select pace "How many Reels a day?" 3 "1 a day" "2 a day" "3 a day|recommended" "5 a day"
+        pace=$(echo "1 2 3 5" | cut -d' ' -f"$pace") ;;
+    esac
+    case "$fmt" in
+      2|3) ui_select weekly "How many long videos a week?" 2 "1 a week" "2 a week|recommended" "3 a week" ;;
+    esac
+    case "$fmt" in
+      1) CH_ARGS=(--format shorts --per-day "$pace"); CH_SUMMARY="$pace Reel$([ "$pace" = 1 ] || echo s) a day" ;;
+      2) CH_ARGS=(--format both --per-day "$pace" --per-week "$weekly"); CH_SUMMARY="$pace Reels a day + $weekly long a week" ;;
+      3) CH_ARGS=(--format long --per-week "$weekly"); CH_SUMMARY="$weekly long videos a week" ;;
+    esac
+  fi
+
+  ui_select style "How should the videos look?" 1 \
+    "A built-in look|5 colour styles, fast and cheapest" \
+    "A skill you choose|any Claude skill: a folder or a GitHub link"
+  if [ "$style" = 2 ]; then
+    choose_skill
+    look=midnight
+  else
+    ui_run "Drawing a sample of each look" "$LOGDIR/looks.log" ./studio.sh looks preview || true
+    if ls previews/looks/*.png >/dev/null 2>&1; then
+      if command -v open >/dev/null 2>&1; then
+        open previews/looks/*.png >/dev/null 2>&1 || true; ui_note "the samples are open in another window"
+      else
+        ui_note "the samples are in previews/looks/"
+      fi
+    fi
+    while IFS= read -r line; do
+      looks+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)".*/\1/')")
+      opts+=("$(printf '%s' "$line" | sed 's/^"name": "\([^"]*\)", "description": "\([^";]*\).*/\1|\2/')")
+    done < <(./studio.sh looks list --json </dev/null 2>/dev/null | tr -d '\r' | grep -o '"name": "[^"]*", "description": "[^"]*"')
+    if [ "${#looks[@]}" -gt 0 ]; then
+      ui_select lk "Which look?" 1 "${opts[@]}"; look="${looks[$((lk - 1))]}"
+    else
+      look=midnight
+    fi
+    CH_LOOK="$look look"
+  fi
+
+  # the channel's ID (its folder, and the name in commands) comes from the topic; shown at the end
+  slug="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$slug" ] || slug=my-channel
+  while [ -e "channels/$slug" ]; do slug="$slug-2"; done
+  CH_SLUG="$slug"; CH_NICHE="$niche"
+  CH_ARGS+=(--niche "$niche" --audience "$audience" --look "$look" --timezone "$(host_tz)")
+  [ -z "$idea" ] || CH_ARGS+=(--idea "$idea")
+  [ -z "$CH_SKILL" ] || CH_ARGS+=(--skill "$CH_SKILL")
+}
+
+# propose_ideas COUNT [SHOWN...] -> NEW_T / NEW_W: topic ideas from the research, each with its reason
+# (setup reads the two line shapes `topics propose` prints: "N. topic" and "   why: reason")
+NEW_T=(); NEW_W=()
+propose_ideas() {
+  local count="$1" log="$LOGDIR/propose.log" t line; shift
+  local -a avoid=()
+  for t in "$@"; do avoid+=(--avoid "$t"); done
+  NEW_T=(); NEW_W=()
+  ui_run "Picking $count topic$([ "$count" = 1 ] || echo s) from the research" "$log" \
+    ./studio.sh topics propose "$CH_SLUG" --count "$count" ${avoid[@]+"${avoid[@]}"} || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "   why: "*) if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=("${line#   why: }"); fi ;;
+      [0-9]". "*|[0-9][0-9]". "*)
+        if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=(""); fi
+        NEW_T+=("${line#*. }") ;;
+    esac
+  done < <(tr -d '\r' <"$log")
+  if [ "${#NEW_T[@]}" -gt "${#NEW_W[@]}" ]; then NEW_W+=(""); fi
+  [ "${#NEW_T[@]}" -gt 0 ]
+}
+fit() { # fit TEXT: one menu line (a wrapped line would break the menu's redraw)
+  local w=$(( $(tui_cols) - 12 )); [ "$w" -ge 30 ] || w=30
+  printf '%s' "$1" | tr '|' '/' | awk -v w="$w" '{ if (length($0) > w) print substr($0, 1, w - 1) "…"; else print }'
+}
+
+# channel_go: create the channel, research it, agree on 3 first topics, show a sample script, switch it on
+channel_go() {
+  [ -n "$CH_SLUG" ] || return 0
+  local act which k pick
+  local -a ideas=() whys=() shown=() labels=()
+  ui_run "Creating the channel $CH_SLUG" "$LOGDIR/channel.log" ./studio.sh channel create "$CH_SLUG" "${CH_ARGS[@]}" \
+    || { ui_warn "the channel was not created; fix the error above and run ./setup.sh again"; CH_SLUG=""; return 0; }
+
+  ui_step "Topics"
+  ui_note "Claude first searches the web for what is trending in this niche now (news, Shorts and"
+  ui_note "TikTok trends, searches, Reddit) and what works in it, then picks topics from that."
+  if ui_run "Researching what is trending in $CH_NICHE (a few minutes)" "$LOGDIR/research.log" \
+       ./studio.sh topics research "$CH_SLUG"; then
+    if grep -q '^trend: ' "$LOGDIR/research.log"; then
+      ui_note "trending now:"
+      tr -d '\r' <"$LOGDIR/research.log" | grep '^trend: ' | head -n 3 | sed 's/^trend: /      · /'
+    else
+      ui_warn "no web access this time, so nothing trending; the topics come from Claude's own knowledge"
+    fi
+  else
+    ui_warn "no research this time; the topics come from Claude's own knowledge"
+  fi
+  if propose_ideas 3; then
+    ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown=("${NEW_T[@]}")
+    while :; do
+      printf '\n'
+      for k in "${!ideas[@]}"; do
+        printf '  %s%d. %s%s\n' "$C_B" $((k + 1)) "${ideas[$k]}" "$C_0"
+        [ -z "${whys[$k]}" ] || ui_note "   why: ${whys[$k]}"
+      done
+      printf '\n'
+      ui_select act "Your first ${#ideas[@]} topics. What now?" 1 \
+        "Keep these|7 more are added, to start with 10" "Swap one" "Show me ${#ideas[@]} others"
+      case "$act" in
+        1) break ;;
+        2)
+          labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+          ui_select which "Which one should go?" 1 "${labels[@]}"
+          if propose_ideas 1 "${shown[@]}"; then
+            ideas[$((which - 1))]="${NEW_T[0]}"; whys[$((which - 1))]="${NEW_W[0]}"; shown+=("${NEW_T[0]}")
+          else
+            ui_warn "no new idea this time; try again"
+          fi ;;
+        3)
+          if propose_ideas "${#ideas[@]}" "${shown[@]}"; then
+            ideas=("${NEW_T[@]}"); whys=("${NEW_W[@]}"); shown+=("${NEW_T[@]}")
+          else
+            ui_warn "no new ideas this time; try again"
+          fi ;;
+      esac
+    done
+    ui_run "Saving the topics" "$LOGDIR/topics.log" ./studio.sh topics add "$CH_SLUG" "${ideas[@]}" || true
+    # the bank always holds 10 ideas: 7 more from the same research (the stack keeps it at 10 later)
+    local -a avoid=()
+    for k in "${shown[@]}"; do avoid+=(--avoid "$k"); done
+    if ui_run "Filling the topic bank to 10 ideas" "$LOGDIR/topics-fill.log" \
+         ./studio.sh topics propose "$CH_SLUG" --count 7 --add "${avoid[@]}"; then
+      ui_note "10 topics ready; when the bank runs low, Claude looks up what is trending and adds more"
+    else
+      ui_warn "the other topics come later: the stack keeps the bank at 10 by itself"
+    fi
+
+    ui_step "A sample script"
+    ui_note "Before anything is made, here is how a video on one of them would sound."
+    labels=(); for k in "${!ideas[@]}"; do labels+=("$(fit "${ideas[$k]}")"); done
+    ui_select pick "Which topic should Claude write it for?" 1 "${labels[@]}"
+    if ui_run "Writing the sample script" "$LOGDIR/sample.log" ./studio.sh topics sample "$CH_SLUG" "${ideas[$((pick - 1))]}" \
+       && [ -f "channels/$CH_SLUG/sample-script.md" ]; then
+      printf '\n'
+      sed 's/^# //; s/^/    /' "channels/$CH_SLUG/sample-script.md"
+      printf '\n'
+      ui_note "Every video is written this way: a hook, a picture, the turn, a payoff that loops back."
+      ui_note "Not your style? Change channels/$CH_SLUG/prompts/ (and the research in channels/$CH_SLUG/research.md)."
+    else
+      ui_warn "no sample this time: ./studio.sh topics sample $CH_SLUG \"<topic>\" writes one"
+    fi
+  else
+    ui_warn "no topic ideas yet: add some with ./studio.sh topics add $CH_SLUG \"...\""
+  fi
+  if ui_confirm "Start making videos now?" y; then
+    ui_run "Switching $CH_SLUG on" "$LOGDIR/channel-on.log" ./studio.sh channel on "$CH_SLUG" && CH_ON=1 || true
+  fi
+}
+
 # ---------- main ----------
 
-printf '\n'
-ui_box "✻ Welcome to reel-studio" "" "Topics in, narrated short videos out." "" "cwd: $PWD"
+welcome() {
+  printf '\n'
+  ui_box "✻ Welcome to reel-studio" "" "Topics in, narrated short videos out." "" "cwd: $PWD"
+}
+welcome
 
 ui_step "Checking this machine"
 command -v docker >/dev/null || ui_die "Docker is not installed" "get it at https://docs.docker.com/get-docker/ and run ./setup.sh again"
@@ -284,8 +537,13 @@ fi
 
 # ---------- start ----------
 if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start reel-studio now?" y; }; then
-  ui_step "Starting"
-  if ui_run "Starting the stack and checking it (first time: a few minutes)" "$LOGDIR/up.log" ./studio.sh up; then
+  ui_bg "$LOGDIR/up.log" ./studio.sh up
+  if [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
+    ui_note "reel-studio is starting in the background while you set up your channel"
+    channel_questions
+  fi
+  ui_step "Starting reel-studio"
+  if ui_wait "Starting the stack and checking it (first time: a few minutes)" "$LOGDIR/up.log"; then
     started=1
   else
     started=0; ui_warn "it started, but some checks fail: ./studio.sh doctor shows what to fix"
@@ -294,13 +552,34 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
     ui_run "Starting Postiz (http://localhost:4007)" "$LOGDIR/postiz-up.log" \
       docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d || true
   fi
-  printf '\n'
   if [ "$started" = 1 ]; then
+    channel_go
+  elif [ -n "$CH_SLUG" ]; then
+    ui_warn "the channel was not created because the stack is not healthy; run ./setup.sh again after ./studio.sh doctor"
+    CH_SLUG=""
+  fi
+  posting="saved here; to post them: ./setup.sh --services"
+  ./studio.sh auth status --json 2>/dev/null | grep -q '"publish": "postiz"' && posting="posted at the channel's times" || true
+  printf '\n'
+  if [ "$CH_ON" = 1 ]; then
+    ui_box "✓ reel-studio is making videos" "" \
+      "Channel:  $CH_NICHE" \
+      "Makes:    $CH_SUMMARY, $CH_LOOK" \
+      "ID:       $CH_SLUG (used in the commands below)" \
+      "Videos:   $posting" \
+      "The first video is being made now." "" \
+      "Follow it:     ./studio.sh status" \
+      "Get a video:   ./studio.sh export <story id>" \
+      "Pause:         ./studio.sh channel off $CH_SLUG"
+  elif [ -n "$CH_SLUG" ]; then
     ui_box "✓ reel-studio is running" "" \
-      "Make a channel:  ./studio.sh channel create my-channel" \
-      "                   --niche \"...\" --audience \"...\"" \
-      "Try one video:   ./studio.sh preview my-channel" \
-      "Watch it:        ./studio.sh status"
+      "Channel $CH_NICHE (ID: $CH_SLUG) is ready but off." \
+      "Try one video:   ./studio.sh preview $CH_SLUG" \
+      "Start it:        ./studio.sh channel on $CH_SLUG"
+  elif [ "$started" = 1 ]; then
+    ui_box "✓ reel-studio is running" "" \
+      "Add a channel:  ./setup.sh  (or /onboard in Claude Code)" \
+      "Watch it:       ./studio.sh status"
   fi
 else
   printf '\n'
