@@ -1,4 +1,4 @@
 # Findings gitleaks may skip. Each line is one finding: commit:file:rule:line.
 # PostHog project key (Storybox, US Cloud): a public write-only key that can only send
 # anonymous usage events, meant to ship in the code (docs/telemetry.md). Owner 2026-12-03.
-0433f8f78d2271ffaf5ea276918af6e6370bd07ery.py:generic-api-key:30
+0433f8f78d2271ffaf5ea276918af6e6370bd07e:studio/telemetry.py:generic-api-key:30
