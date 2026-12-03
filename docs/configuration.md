@@ -372,10 +372,23 @@ renderer's own fixed command on it, one render at a time, and sends back the vid
 never runs on your computer: the only thing from the agent that runs here is the film, inside the
 browser, which keeps its own sandbox. `./studio.sh down` stops the helper.
 
-Where it works: a Mac (Apple Silicon or Intel) with Docker Desktop, tested on an Apple M6. Windows
-with Docker Desktop should work the same way; it has not been tried. On Linux the containers can't
-reach a helper that listens only on 127.0.0.1, so it falls back to the CPU unless you run it yourself
-on the Docker bridge address. A machine without a graphics chip (most cloud servers) stays on the CPU.
+Where it works:
+
+| Computer | Docker | How the helper is reached | GPU backend the probe tries |
+|---|---|---|---|
+| Mac (Apple Silicon or Intel) | Docker Desktop | `host.docker.internal` -> the Mac's 127.0.0.1 | Metal (tested on an Apple M6) |
+| Windows, with reel-studio in WSL2 | Docker Desktop | `host.docker.internal` -> Windows' 127.0.0.1 -> WSL2's localhost forwarding | the browser's default, Vulkan, then desktop GL: in WSL2 these run on Mesa's D3D12 driver, i.e. the Windows GPU |
+| Linux desktop | Docker Engine | `host.docker.internal` (`host-gateway`) -> the default bridge's gateway, where the helper listens (only this computer and its containers have that address) | the browser's default, Vulkan, desktop GL, then GLES |
+| Linux | Docker Desktop | as on the Mac | as on Linux |
+| A server without a graphics chip | any | | none: the probe reports SwiftShader or llvmpipe, so the CPU |
+
+Only the Mac row has been tried. On the others every step is checked as it happens: the probe
+must report a hardware GPU for some backend, and the agent workers must reach the helper, or
+skill videos render on the CPU and `up` says why. If a firewall blocks the containers (on Linux,
+`ufw` drops traffic from Docker networks to the host by default), allow the port from them, for
+example `sudo ufw allow from 172.16.0.0/12 to any port 4031 proto tcp`. In WSL2 without localhost
+forwarding, turn on `networkingMode=mirrored` in `.wslconfig`. `STUDIO_GPU_BIND` overrides the
+address the helper listens on.
 `STUDIO_GPU_HELPER=0 ./studio.sh up` turns it off; `STUDIO_GPU_PORT` moves it. Its log is
 `.gpu-render/server.log`.
 

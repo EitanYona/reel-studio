@@ -147,3 +147,31 @@ def test_render_with_skill_asks_the_helper(tmp_path, monkeypatch):
     data = stages._media_script(ctx)[1]
     stages.render_with_skill(ctx, data, ctx.load_artifact("voice")[1], probe_fn=_fake_probe([2.1]))
     assert asked and "gpu-render " in agent.calls[0]["prompt"]
+
+
+def test_probe_tries_each_backend_of_the_os_until_one_is_hardware(tmp_path):
+    answers = {None: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))", "vulkan": "",
+               "gl": "ANGLE (Mesa, D3D12 (NVIDIA GeForce RTX 3060), OpenGL 4.6)"}
+    asked = []
+
+    def once(root, name, backend, timeout):
+        asked.append(backend)
+        gpu = answers.get(backend, "")
+        return {"gpu": gpu, "hardware": renderers.hardware(gpu)}
+
+    r = renderers.probe(tmp_path, "lemo-opuscar", platform="linux", run_once=once)
+    assert asked == [None, "vulkan", "gl"] and r["backend"] == "gl" and r["hardware"]
+    asked.clear()
+    r = renderers.probe(tmp_path, "lemo-opuscar", platform="darwin", run_once=once)
+    assert asked == [None] and not r["hardware"] and r["backend"] is None and len(r["tried"]) == 1
+    asked.clear()
+    r = renderers.probe(tmp_path, "lemo-opuscar", platform="win32", run_once=once)
+    assert asked == [None, "d3d11"] and not r["hardware"]
+
+
+def test_env_sets_only_the_chosen_backend(monkeypatch):
+    monkeypatch.setenv("LEMO_ANGLE", "swiftshader")
+    monkeypatch.setenv("PLAYWRIGHT_CHROME", "/usr/bin/chromium")
+    e = renderers.env("lemo-opuscar", "vulkan")
+    assert e["LEMO_ANGLE"] == "vulkan" and "PLAYWRIGHT_CHROME" not in e
+    assert "LEMO_ANGLE" not in renderers.env("lemo-opuscar", None)

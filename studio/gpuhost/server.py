@@ -147,7 +147,8 @@ class Helper:
             renderers.install(self.root, name, params["commit"])   # the agent's version of the toolkit
         cmd = renderers.render_command(name, film, out, params["fps"], params["size"], params["workers"])
         p = subprocess.run(cmd, cwd=str(renderers.home(self.root, name)), stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=RENDER_TIMEOUT, env=renderers.env())
+                           capture_output=True, text=True, timeout=RENDER_TIMEOUT,
+                           env=renderers.env(name, (self.health().get("renderers", {}).get(name) or {}).get("backend")))
         log = "\n".join(l for l in (p.stdout + "\n" + p.stderr).splitlines() if l.strip())
         log = "\n".join(log.splitlines()[-LOG_LINES:])
         if p.returncode != 0:
