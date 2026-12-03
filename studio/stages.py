@@ -590,6 +590,14 @@ CPU_RENDER_RULE = """- This computer has no graphics card: a browser here draws 
 GPU_RENDER_RULE = """- If the skill renders frames in a browser, run at most {browsers} at a time (the renderer's
   workers / concurrency option).
 """
+HELPER_RULE = """- This computer's graphics chip is outside this container, behind the `gpu-render` command. When
+  the frames are ready to render with {skill}'s renderer, don't run it here: run
+  `gpu-render {skill} <film folder> --fps {fps} --size {w}x{h} --workers 2 --out <video file> --repo <your
+  {skill} checkout>` (the same options; it sends the folder to the host, draws the frames on the
+  graphics chip in a minute or two and writes the same silent video), then go on with the skill's
+  next step (adding the audio). The film folder must hold everything the page loads, apart from the
+  {skill} toolkit itself. If gpu-render fails, render here instead, like this:
+"""
 WAIT_RULE = """- A long command (a render can take {minutes} minutes or more here) goes in the background with a
   log and an exit file, e.g. `(timeout {limit}m <command> > render.log 2>&1; echo $? > render.exit) &`,
   then wait with `until [ -f render.exit ]; do sleep 15; done` in calls shorter than the Bash tool's
@@ -625,22 +633,34 @@ def render_size(width: int, height: int, long_side: int) -> tuple[int, int]:
     return max(2, round(width * f / 2) * 2), max(2, round(height * f / 2) * 2)
 
 
-def render_rule(video: dict[str, Any], rs: dict[str, Any], timeout_minutes: float) -> str:
-    """How to render on this machine (CPU or GPU) and how to wait for a long render."""
+def gpu_helper_for(skill: str) -> bool:
+    """Is the host's GPU render helper reachable with a hardware GPU for this skill's renderer?"""
+    from studio.gpuhost import client
+    try:
+        return client.available(skill)
+    except Exception:  # noqa: BLE001 - no helper: render on the CPU
+        return False
+
+
+def render_rule(video: dict[str, Any], rs: dict[str, Any], timeout_minutes: float,
+                helper: str | None = None) -> str:
+    """How to render on this machine (CPU or GPU) and how to wait for a long render. helper: the
+    skill's name when the host's GPU render helper can draw its frames (studio/gpuhost)."""
     w, h = int(video.get("width") or 1080), int(video.get("height") or 1920)
     limit = max(5, int(timeout_minutes) - 8)
     wait = WAIT_RULE.format(minutes=5 if rs["gpu"] else 20, limit=limit)
     if rs["gpu"]:
         return GPU_RENDER_RULE.format(browsers=rs["browsers"]) + wait
+    first = HELPER_RULE.format(skill=helper, fps=video.get("fps", 30), w=w, h=h) if helper else ""
     rw, rh = render_size(w, h, rs["long_side"])
     up = "" if (rw, rh) == (w, h) else (f", then scale the finished video up to {w}x{h} with ffmpeg"
                                         f" (-vf scale={w}:{h}:flags=lanczos), keeping voice.mp3 as its audio")
-    return CPU_RENDER_RULE.format(browsers=rs["browsers"], rw=rw, rh=rh, scale_up=up) + wait
+    return first + CPU_RENDER_RULE.format(browsers=rs["browsers"], rw=rw, rh=rh, scale_up=up) + wait
 
 
 def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool,
                  style: str | None = None, render: dict[str, Any] | None = None,
-                 timeout_minutes: float = 60) -> str:
+                 timeout_minutes: float = 60, gpu_helper: bool = False) -> str:
     """The prompt for the skill's agent. With captions on (the default) it tells the skill to leave
     the captions and their part of the frame to reel-studio; with captions off it says nothing about them.
     `render` (render_settings) says how to render on this machine and how to wait for a long render."""
@@ -652,7 +672,8 @@ def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], w
     return SKILL_PROMPT.format(name=name, skill=skill, seconds=seconds, width=w, height=h,
                                fps=video.get("fps", 30), words_use=words_use, captions_rule=rule,
                                style_rule=STYLE_RULE.format(style=style) if style else "",
-                               render_rule=render_rule(video, render or render_settings(None), timeout_minutes))
+                               render_rule=render_rule(video, render or render_settings(None), timeout_minutes,
+                                                       helper=skill if gpu_helper else None))
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -765,8 +786,10 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
     timeout = float(st.get("timeout_minutes", 60)) * 60
     tolerance = float(st.get("tolerance_seconds", 0.5))
     look = ch.get("look") if isinstance(ch.get("look"), dict) else {}
+    rs = render_settings(ctx.settings)
     prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions, style=look.get("style"),
-                          render=render_settings(ctx.settings), timeout_minutes=timeout / 60)
+                          render=rs, timeout_minutes=timeout / 60,
+                          gpu_helper=not rs["gpu"] and gpu_helper_for(name))
     run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
                env=(ctx.extra or {}).get("agent_env"))
     res = agent.run(prompt=prompt, **run)

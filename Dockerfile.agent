@@ -21,7 +21,10 @@ RUN git clone -q https://github.com/coreyhaines31/marketingskills /opt/claude-pl
  && git -C /opt/claude-plugins/marketing-skills checkout -q "$MARKETING_SKILLS_REF" \
  && rm -rf /opt/claude-plugins/marketing-skills/.git
 COPY docker/chrome-wrap.sh /usr/local/bin/chrome-wrap
-RUN chmod 755 /usr/local/bin/chrome-wrap
+# gpu-render: send a film folder to the GPU render helper on the host (studio/gpuhost/client.py)
+RUN chmod 755 /usr/local/bin/chrome-wrap \
+ && printf '#!/bin/sh\nexec /opt/venv/bin/python -m studio.gpuhost.client "$@"\n' >/usr/local/bin/gpu-render \
+ && chmod 755 /usr/local/bin/gpu-render
 # Every browser a channel's renderer starts is this Chromium (Playwright, Puppeteer, plain $CHROME),
 # so no job downloads a browser into its tmpfs home (that one can't run there: noexec).
 ENV CHROME=/usr/local/bin/chrome-wrap \
