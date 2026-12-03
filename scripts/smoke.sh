@@ -8,6 +8,7 @@
 # It refuses to run when a .env already exists, so it can't touch a live install.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export STUDIO_TELEMETRY=0     # a smoke run is not a real install: send no usage counts (docs/telemetry.md)
 
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; exit 1; }

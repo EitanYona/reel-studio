@@ -13,7 +13,8 @@ STUDIO_TELEMETRY=0
 DO_NOT_TRACK=1
 ```
 
-The setup chat reads the same settings from the environment (`STUDIO_TELEMETRY=0 ./setup.sh`).
+The setup chat and `init` read the same settings from the environment (`STUDIO_TELEMETRY=0 ./setup.sh`).
+`scripts/smoke.sh` (the CI smoke test) and the tests always run with counts off.
 
 ## What is sent
 
