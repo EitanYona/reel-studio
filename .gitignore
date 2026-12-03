@@ -10,3 +10,4 @@ out/
 postiz.env
 previews/
 .setup-logs/
+.gpu-render/

@@ -25,6 +25,11 @@ services:
       STORAGE_PATH: ${STORAGE_PATH:-/data}
       STUDIO_CONFIG: ${STUDIO_CONFIG:-studio.yaml}
       HOME: /home/agent
+      # the GPU render helper on this computer (studio/gpuhost; ./studio.sh up sets these when it has a GPU)
+      GPU_RENDER_URL: ${GPU_RENDER_URL:-}
+      GPU_RENDER_TOKEN: ${GPU_RENDER_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     tmpfs:
       - /home/agent:uid=10001,gid=10001,mode=0755
     volumes:

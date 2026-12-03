@@ -344,6 +344,41 @@ Every browser in the image is the system Chromium (`$CHROME`, `$PLAYWRIGHT_CHROM
 the background with a log and an exit file and wait for that file, never for the command's name with
 `pgrep` (which finds the waiting command itself and never ends).
 
+#### The GPU render helper
+
+A skill whose renderer reel-studio knows (today: `lemo-opuscar`, list in
+`studio/gpuhost/renderers.py`) draws its frames on the computer's graphics chip instead: the same 50 s
+video takes under a minute on an M-series Mac. `./studio.sh up` does it by itself when a channel uses
+such a skill:
+
+1. It checks for `python3` and `curl`, and for what the renderer needs (`git`, `node`, `npm`, `npx`,
+   `ffmpeg`), then clones the renderer into `.gpu-render/renderers/<name>` (sparse, shallow) and
+   installs its packages and browser.
+2. It launches that renderer's browser the way it renders and reads which GPU WebGL got. SwiftShader,
+   llvmpipe or any other software renderer means no: skill videos stay on the CPU.
+3. It starts the helper (`python3 -m studio.gpuhost serve`, standard library only, listening on
+   127.0.0.1:4031 with a token in `.gpu-render/token`) and gives the agent workers its address
+   (`GPU_RENDER_URL`, `GPU_RENDER_TOKEN`). Docker Desktop forwards `host.docker.internal` to it.
+4. After the stack is up it checks that the agent workers reach it (`gpu-render check`). If they
+   don't, the workers are recreated without it.
+
+Each line it prints says which way it went (`GPU helper: on ...` or `GPU helper: not used (...)`).
+When it is on, the agent is told to write the film as usual and render it with
+`gpu-render <skill> <film folder> --fps --size --workers 2 --out <file> --repo <its checkout>` (and to
+render on the CPU if that fails). `gpu-render` sends the film folder (web pages, without `out/`,
+`node_modules/` and `.git/`) to the helper, which unpacks it into a fresh folder (files and folders
+only, nothing outside it), switches its checkout to the agent's commit of the renderer, runs the
+renderer's own fixed command on it, one render at a time, and sends back the video. Claude itself
+never runs on your computer: the only thing from the agent that runs here is the film, inside the
+browser, which keeps its own sandbox. `./studio.sh down` stops the helper.
+
+Where it works: a Mac (Apple Silicon or Intel) with Docker Desktop, tested on an Apple M6. Windows
+with Docker Desktop should work the same way; it has not been tried. On Linux the containers can't
+reach a helper that listens only on 127.0.0.1, so it falls back to the CPU unless you run it yourself
+on the Docker bridge address. A machine without a graphics chip (most cloud servers) stays on the CPU.
+`STUDIO_GPU_HELPER=0 ./studio.sh up` turns it off; `STUDIO_GPU_PORT` moves it. Its log is
+`.gpu-render/server.log`.
+
 ### Captions
 
 Every video has word-by-word captions unless the channel switches them off (owner decision

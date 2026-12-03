@@ -162,6 +162,84 @@ ensure_agent_image() { # always rebuild (cached, quick when nothing changed) so 
     || fail "building $AGENT_IMAGE failed" "see the build output above"
 }
 
+# ---------- GPU render helper (studio/gpuhost): a skill's frames on this computer's graphics chip ----------
+# Docker on a Mac can't reach the graphics chip, so the agent workers draw WebGL in software. When a
+# channel's skill has a known renderer (studio/gpuhost/renderers.py), up starts a small helper here
+# (python3, stdlib only; 127.0.0.1 only; a token on every request) that runs that renderer on the
+# film folders the agent sends. It is used only when its own browser reports a hardware GPU and the
+# agent workers can reach it; otherwise nothing changes and skill videos render on the CPU.
+# STUDIO_GPU_HELPER=0 turns it off; STUDIO_GPU_PORT (default 4031) moves it.
+GPU_DIR=".gpu-render"
+GPU_PORT="${STUDIO_GPU_PORT:-4031}"
+
+gpu_pid() { # the running helper's pid, if any
+  local p
+  p="$(cat "$GPU_DIR/server.pid" 2>/dev/null || true)"
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null && printf '%s' "$p"
+}
+
+gpu_stop() {
+  local p
+  p="$(gpu_pid || true)"
+  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  rm -f "$GPU_DIR/server.pid"
+}
+
+gpu_health() { # the helper's /health JSON (exit non-zero when it doesn't answer)
+  curl -fsS --max-time 5 -H "X-GPU-Token: $(cat "$GPU_DIR/token" 2>/dev/null)" "http://127.0.0.1:$GPU_PORT/health" 2>/dev/null
+}
+
+gpu_why() { # one line from `prepare` JSON on stdin: why no renderer has a hardware GPU
+  python3 -c 'import json,sys
+try: d=json.loads(sys.stdin.read() or "{}")
+except ValueError: d={}
+r=d.get("renderers") or {}
+print("; ".join(n+": "+(v.get("error") or ("software graphics ("+(v.get("gpu") or "none")+")")) for n,v in r.items()) or "no channel skill has a GPU renderer")' 2>/dev/null || echo "python3 failed"
+}
+
+gpu_helper_up() { # start the helper; export GPU_RENDER_URL/TOKEN for the agent workers when it has a GPU
+  export GPU_RENDER_URL="" GPU_RENDER_TOKEN=""
+  if [ "${STUDIO_GPU_HELPER:-1}" = 0 ]; then say "GPU helper: off (STUDIO_GPU_HELPER=0): skill videos render on the CPU"; return 0; fi
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    say "GPU helper: needs python3 and curl on this computer: skill videos render on the CPU"; return 0
+  fi
+  mkdir -p "$GPU_DIR" && chmod 700 "$GPU_DIR"
+  if [ ! -s "$GPU_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$GPU_DIR/token"); fi
+  say "GPU helper: getting the skill's renderer ready on this computer (the first time downloads it: a few minutes)"
+  local prep i
+  prep="$(python3 -m studio.gpuhost prepare --root "$GPU_DIR" --channels channels 2>>"$GPU_DIR/prepare.log" | tail -n 1 || true)"
+  gpu_stop
+  if ! printf '%s' "$prep" | grep -q '"hardware": true'; then
+    say "GPU helper: not used ($(printf '%s' "$prep" | gpu_why)): skill videos render on the CPU"
+    return 0
+  fi
+  nohup python3 -m studio.gpuhost serve --port "$GPU_PORT" --root "$GPU_DIR" --token-file "$GPU_DIR/token" \
+    >"$GPU_DIR/server.log" 2>&1 </dev/null &
+  echo $! >"$GPU_DIR/server.pid"
+  disown 2>/dev/null || true
+  for i in $(seq 1 45); do
+    if gpu_health | grep -q '"hardware": true'; then
+      export GPU_RENDER_URL="http://host.docker.internal:$GPU_PORT" GPU_RENDER_TOKEN
+      GPU_RENDER_TOKEN="$(cat "$GPU_DIR/token")"
+      say "GPU helper: on, port $GPU_PORT (skill videos draw on this computer's graphics chip)"
+      return 0
+    fi
+    gpu_pid >/dev/null || break
+    sleep 2
+  done
+  say "GPU helper: did not start (see $GPU_DIR/server.log): skill videos render on the CPU"
+  gpu_stop
+}
+
+gpu_reach_check() { # after up: can the agent workers reach the helper? If not, run them without it.
+  [ -n "${GPU_RENDER_URL:-}" ] || return 0
+  if docker compose exec -T worker-agent gpu-render check >/dev/null 2>&1; then return 0; fi
+  say "GPU helper: the agent workers can't reach it: skill videos render on the CPU"
+  export GPU_RENDER_URL="" GPU_RENDER_TOKEN=""
+  gpu_stop
+  docker compose up -d worker-agent 1>&2 || true
+}
+
 # ---------- channel create --skill: fetched here, where your files and git are ----------
 
 SKILL_STAGE=""
@@ -264,9 +342,13 @@ host_up() {
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
     with_agent_compose
     ensure_agent_image
+    gpu_helper_up
+  else
+    gpu_stop
   fi
   say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   docker compose up -d --build 1>&2 || fail "docker compose up failed" "see the output above"
+  if uses_skill; then gpu_reach_check; fi
   say "waiting for doctor (up to 5 minutes)..."
   local tmp i rc=1 flag=""
   tmp="$(mktemp)"
@@ -286,6 +368,7 @@ host_down() {
   need_env
   if uses_skill || agent_running; then with_agent_compose; fi
   docker compose down 1>&2
+  gpu_stop
   if [ "$JSON" = 1 ]; then echo '{"ok": true}'; else echo "stopped (volumes kept)"; fi
 }
 
