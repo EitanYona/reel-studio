@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,6 +33,12 @@ RENDERERS: Dict[str, Dict[str, Any]] = {
                    "--size", "{size}", "--out", "{out}"],
         "probe": LEMO_PROBE,
         "needs": ["git", "node", "npm", "npx", "ffmpeg"],
+        # The browser's GPU backend (lemo-opuscar: LEMO_ANGLE -> --use-angle=...). None = the renderer's
+        # own choice (Metal on macOS). Headless Chrome on Linux often lands on software GL by default,
+        # so the probe also tries Vulkan and desktop GL there (WSL2: Mesa's D3D12 driver behind them);
+        # on Windows, Direct3D 11. The first one that reports a hardware GPU is used for every render.
+        "gpu_env": "LEMO_ANGLE",
+        "backends": {"darwin": [None], "win32": [None, "d3d11"], "linux": [None, "vulkan", "gl", "gles"]},
     },
 }
 
@@ -107,13 +114,35 @@ def install(root: Path, name: str, at: str = "") -> str:
     return commit(root, name)
 
 
-def probe(root: Path, name: str, timeout: float = 90) -> Dict[str, Any]:
-    """Launch the renderer's own browser the way it renders and read the WebGL renderer string."""
+def backends(name: str, platform: Optional[str] = None) -> List[Optional[str]]:
+    """The GPU backends to try for this renderer on this OS, best first."""
+    plat = platform or sys.platform
+    table = RENDERERS[name].get("backends") or {}
+    key = "linux" if plat.startswith("linux") else plat
+    return list(table.get(key) or [None])
+
+
+def probe(root: Path, name: str, timeout: float = 90, platform: Optional[str] = None,
+          run_once=None) -> Dict[str, Any]:
+    """Launch the renderer's own browser the way it renders, once per GPU backend this OS may use,
+    and read the WebGL renderer string. Returns the first hardware one (with its `backend`), else the
+    last answer with `tried`."""
+    once = run_once or _probe_once
+    tried, last = [], {"gpu": "", "hardware": False}
+    for b in backends(name, platform):
+        last = once(root, name, b, timeout)
+        tried.append(f"{b or 'default'}: {last.get('gpu') or last.get('error') or 'no WebGL'}"[:160])
+        if last.get("hardware"):
+            return dict(last, backend=b)
+    return dict(last, backend=None, tried=tried)
+
+
+def _probe_once(root: Path, name: str, backend: Optional[str], timeout: float) -> Dict[str, Any]:
     d = home(root, name)
     f = d / ".reel-studio-probe.mjs"
     f.write_text(RENDERERS[name]["probe"])
     try:
-        out = _run(["node", f.name], cwd=d, timeout=timeout, environ=env())
+        out = _run(["node", f.name], cwd=d, timeout=timeout, environ=env(name, backend))
         data = json.loads(out.splitlines()[-1])
     except (RuntimeError, OSError, ValueError, IndexError, subprocess.TimeoutExpired) as exc:
         return {"gpu": "", "hardware": False, "error": str(exc)[-300:]}
@@ -138,10 +167,14 @@ def skills_in(channels: Path) -> List[str]:
     return found
 
 
-def env() -> Dict[str, str]:
-    """The renderer's environment: the user's, minus anything that would force software GL."""
+def env(name: str = "", backend: Optional[str] = None) -> Dict[str, str]:
+    """The renderer's environment: the user's, with the GPU backend the probe picked (and nothing of
+    the user's that would pick another or a different browser)."""
     e = dict(os.environ)
-    if str(e.get("LEMO_ANGLE", "")).lower() in ("swiftshader", "gl"):
-        e.pop("LEMO_ANGLE")
     e.pop("PLAYWRIGHT_CHROME", None)
+    var = RENDERERS.get(name, {}).get("gpu_env") if name else None
+    for v in {r.get("gpu_env") for r in RENDERERS.values()} - {None}:
+        e.pop(v, None)
+    if var and backend:
+        e[var] = backend
     return e

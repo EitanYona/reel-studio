@@ -168,9 +168,23 @@ ensure_agent_image() { # always rebuild (cached, quick when nothing changed) so 
 # (python3, stdlib only; 127.0.0.1 only; a token on every request) that runs that renderer on the
 # film folders the agent sends. It is used only when its own browser reports a hardware GPU and the
 # agent workers can reach it; otherwise nothing changes and skill videos render on the CPU.
-# STUDIO_GPU_HELPER=0 turns it off; STUDIO_GPU_PORT (default 4031) moves it.
+# STUDIO_GPU_HELPER=0 turns it off; STUDIO_GPU_PORT (default 4031) moves it; STUDIO_GPU_BIND sets
+# the address it listens on (see gpu_bind).
 GPU_DIR=".gpu-render"
 GPU_PORT="${STUDIO_GPU_PORT:-4031}"
+GPU_BIND=""
+
+gpu_bind() { # where the helper listens so the containers' host.docker.internal reaches it:
+  # Docker Desktop (Mac, Windows/WSL2, Linux) forwards it to this computer's 127.0.0.1; Docker Engine
+  # on Linux maps it (extra_hosts host-gateway) to the default bridge's gateway, an address only this
+  # computer and its containers have.
+  if [ -n "${STUDIO_GPU_BIND:-}" ]; then printf '%s' "$STUDIO_GPU_BIND"; return 0; fi
+  if docker info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'docker desktop'; then printf '127.0.0.1'; return 0; fi
+  case "$(uname -s)" in Linux) ;; *) printf '127.0.0.1'; return 0 ;; esac
+  local gw
+  gw="$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null | tr -d ' \r\n')"
+  printf '%s' "${gw:-127.0.0.1}"
+}
 
 gpu_pid() { # the running helper's pid, if any
   local p
@@ -186,7 +200,7 @@ gpu_stop() {
 }
 
 gpu_health() { # the helper's /health JSON (exit non-zero when it doesn't answer)
-  curl -fsS --max-time 5 -H "X-GPU-Token: $(cat "$GPU_DIR/token" 2>/dev/null)" "http://127.0.0.1:$GPU_PORT/health" 2>/dev/null
+  curl -fsS --max-time 5 -H "X-GPU-Token: $(cat "$GPU_DIR/token" 2>/dev/null)" "http://${GPU_BIND:-127.0.0.1}:$GPU_PORT/health" 2>/dev/null
 }
 
 gpu_why() { # one line from `prepare` JSON on stdin: why no renderer has a hardware GPU
@@ -213,7 +227,8 @@ gpu_helper_up() { # start the helper; export GPU_RENDER_URL/TOKEN for the agent 
     say "GPU helper: not used ($(printf '%s' "$prep" | gpu_why)): skill videos render on the CPU"
     return 0
   fi
-  nohup python3 -m studio.gpuhost serve --port "$GPU_PORT" --root "$GPU_DIR" --token-file "$GPU_DIR/token" \
+  GPU_BIND="$(gpu_bind)"
+  nohup python3 -m studio.gpuhost serve --port "$GPU_PORT" --bind "$GPU_BIND" --root "$GPU_DIR" --token-file "$GPU_DIR/token" \
     >"$GPU_DIR/server.log" 2>&1 </dev/null &
   echo $! >"$GPU_DIR/server.pid"
   disown 2>/dev/null || true
@@ -221,7 +236,7 @@ gpu_helper_up() { # start the helper; export GPU_RENDER_URL/TOKEN for the agent 
     if gpu_health | grep -q '"hardware": true'; then
       export GPU_RENDER_URL="http://host.docker.internal:$GPU_PORT" GPU_RENDER_TOKEN
       GPU_RENDER_TOKEN="$(cat "$GPU_DIR/token")"
-      say "GPU helper: on, port $GPU_PORT (skill videos draw on this computer's graphics chip)"
+      say "GPU helper: on, $GPU_BIND:$GPU_PORT (skill videos draw on this computer's graphics chip)"
       return 0
     fi
     gpu_pid >/dev/null || break
@@ -234,7 +249,7 @@ gpu_helper_up() { # start the helper; export GPU_RENDER_URL/TOKEN for the agent 
 gpu_reach_check() { # after up: can the agent workers reach the helper? If not, run them without it.
   [ -n "${GPU_RENDER_URL:-}" ] || return 0
   if docker compose exec -T worker-agent gpu-render check >/dev/null 2>&1; then return 0; fi
-  say "GPU helper: the agent workers can't reach it: skill videos render on the CPU"
+  say "GPU helper: the agent workers can't reach it at $GPU_BIND:$GPU_PORT (a firewall? WSL2 without localhost forwarding?): skill videos render on the CPU"
   export GPU_RENDER_URL="" GPU_RENDER_TOKEN=""
   gpu_stop
   docker compose up -d worker-agent 1>&2 || true
