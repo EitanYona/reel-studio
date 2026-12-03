@@ -69,6 +69,12 @@ notify:                    # docs/providers/notifications.md
     to: ${NOTIFY_EMAIL_TO:-}
     tls: ${SMTP_TLS:-starttls}           # starttls | ssl | none
 
+agent:
+  render:                  # how a channel's own skill renders on the agent workers (docs/configuration.md)
+    gpu: false             # the agent container has no GPU: browsers draw WebGL on the CPU (slow, works anywhere)
+    browsers: 1            # browsers drawing frames at once (on the CPU more of them only fight for it)
+    long_side: 1920        # draw frames at most this big, then scale up to the channel's size (smaller is not faster on the CPU)
+
 workers:
   poll_seconds: 5          # fallback poll; LISTEN/NOTIFY wakes workers sooner
   job_timeout_minutes: 30  # a running job older than this is put back in the queue

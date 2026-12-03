@@ -109,6 +109,9 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `notify.events` | `[produced, uploaded, problem]` | Which events are sent: video produced (with the video), post scheduled, story failed or parked. |
 | `notify.telegram.bot_token` / `chat_id` | `${TELEGRAM_BOT_TOKEN:-}` / `${TELEGRAM_CHAT_ID:-}` | Telegram bot and chat. |
 | `notify.email.host` / `port` / `user` / `password` / `from` / `to` / `tls` | `${SMTP_HOST:-}`, `${SMTP_PORT:-587}`, `${SMTP_USER:-}`, `${SMTP_PASSWORD:-}`, `${SMTP_FROM:-}`, `${NOTIFY_EMAIL_TO:-}`, `${SMTP_TLS:-starttls}` | SMTP settings. |
+| `agent.render.gpu` | `false` | `true` only where the agent worker's Chromium has a GPU (not in Docker on a Mac). With `false` the skill is told the browser draws WebGL in software and to render small and scale up. See [Rendering speed](#rendering-speed). |
+| `agent.render.browsers` | `1` (`2` with `gpu: true`) | Browsers a skill's renderer may run at once. On the CPU more of them only fight for it: four at 1080x1920 timed out on the first frame. |
+| `agent.render.long_side` | `1920` | CPU only: frames are drawn with their long side at most this many pixels (`1280`: 1080x1920 becomes 720x1280), then scaled up to the channel's size with ffmpeg. Measured, smaller frames are not faster in software, so the default draws at full size. |
 | `workers.poll_seconds` | `5` | Fallback poll interval. `NOTIFY` usually wakes workers sooner. |
 | `workers.job_timeout_minutes` | `30` | A `running` job older than this is reclaimed by the orchestrator. |
 | `orchestrator.tick_seconds` | `60` | How often the reconcile loop runs. |
@@ -324,6 +327,22 @@ saves `final.mp4`, `cover.jpg` and `post.txt` and sends the same "ready" message
 Its tokens count in costs and against `budget.daily_usd` like other agent jobs. A skill that needs
 programs or packages the agent image lacks can install them in its own steps, or you extend
 `Dockerfile.agent`.
+
+#### Rendering speed
+
+The agent container has no GPU (Docker on a Mac can't pass one through), so a skill that draws in a
+browser with WebGL/3D draws on the CPU, in software (SwiftShader). That works on every computer but
+is slow, and too much at once fails: several browsers at full size each wait over 30 s for a frame and
+the renderer gives up. So the agent is told how to render here (`agent.render` in `studio.yaml`):
+at most `browsers` browsers (default one), frames at most `long_side` px. On an Apple M-series Mac
+one browser draws about 1.85 frames a second at 1080x1920, the same as at 720x1280; a second browser
+adds about 15%, and three or four at 1080x1920 time out on the first frame. A 50 s video at 30 fps
+takes about 14 minutes. A skill that draws in 2D is not affected.
+
+Every browser in the image is the system Chromium (`$CHROME`, `$PLAYWRIGHT_CHROME`,
+`$PUPPETEER_EXECUTABLE_PATH`), so no job downloads one. The agent is also told to run a long render in
+the background with a log and an exit file and wait for that file, never for the command's name with
+`pgrep` (which finds the waiting command itself and never ends).
 
 ### Captions
 

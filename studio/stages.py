@@ -561,7 +561,7 @@ The result:
 - out/final.mp4: {width}x{height}, {fps} fps, H.264 video with AAC audio, exactly as long as
   voice.mp3 ({seconds:.2f} s, within half a second), with voice.mp3 as its audio.
 - out/cover.jpg: a {width}x{height} still for the thumbnail.
-{captions_rule}{style_rule}
+{captions_rule}{style_rule}{render_rule}
 Work only inside this folder. Skip any step of the skill this job cannot or must not do here
 (asking the user, making a voice, uploading or posting, paid services that need keys you don't
 have): the voice is done and publishing happens elsewhere. Before you finish, check the file with
@@ -581,10 +581,69 @@ STYLE_RULE = """- Use the skill's style "{style}" for every picture (the channel
 """
 
 
+CPU_RENDER_RULE = """- This computer has no graphics card: a browser here draws WebGL/3D in software, on the CPU, and
+  that is slow. If the skill renders frames in a browser: run at most {browsers} at a time (the
+  renderer's workers / concurrency option) and draw the frames at {rw}x{rh}{scale_up}. Use the
+  Chromium in $CHROME (Playwright reads $PLAYWRIGHT_CHROME, Puppeteer $PUPPETEER_EXECUTABLE_PATH);
+  don't download another browser.
+"""
+GPU_RENDER_RULE = """- If the skill renders frames in a browser, run at most {browsers} at a time (the renderer's
+  workers / concurrency option).
+"""
+WAIT_RULE = """- A long command (a render can take {minutes} minutes or more here) goes in the background with a
+  log and an exit file, e.g. `(timeout {limit}m <command> > render.log 2>&1; echo $? > render.exit) &`,
+  then wait with `until [ -f render.exit ]; do sleep 15; done` in calls shorter than the Bash tool's
+  time limit, and read the end of render.log. Never wait by looking for the command's name with
+  pgrep or ps: that also finds your own waiting command, so the wait never ends.
+"""
+
+
+def render_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """studio.yaml `agent.render`: {gpu, browsers, long_side} with the defaults that work on any
+    computer (no GPU in the agent container: software WebGL, one browser, frames at full size; on an
+    M-series Mac one browser draws ~1.85 frames/s at 1080x1920, the same as at 720x1280, two add ~15%
+    and three or four at 1080x1920 time out on the first frame)."""
+    conf = ((settings or {}).get("agent") or {}).get("render") or {}
+    gpu = conf.get("gpu") is True or str(conf.get("gpu")).lower() in ("true", "1", "yes")
+    try:
+        browsers = max(1, int(conf.get("browsers") or (2 if gpu else 1)))
+    except (TypeError, ValueError):
+        browsers = 1
+    try:
+        long_side = max(240, int(conf.get("long_side") or 1920))
+    except (TypeError, ValueError):
+        long_side = 1920
+    return {"gpu": gpu, "browsers": browsers, "long_side": long_side}
+
+
+def render_size(width: int, height: int, long_side: int) -> tuple[int, int]:
+    """The channel's size scaled so its long side is at most long_side (even numbers, for H.264)."""
+    big = max(width, height)
+    if big <= long_side:
+        return width, height
+    f = long_side / big
+    return max(2, round(width * f / 2) * 2), max(2, round(height * f / 2) * 2)
+
+
+def render_rule(video: dict[str, Any], rs: dict[str, Any], timeout_minutes: float) -> str:
+    """How to render on this machine (CPU or GPU) and how to wait for a long render."""
+    w, h = int(video.get("width") or 1080), int(video.get("height") or 1920)
+    limit = max(5, int(timeout_minutes) - 8)
+    wait = WAIT_RULE.format(minutes=5 if rs["gpu"] else 20, limit=limit)
+    if rs["gpu"]:
+        return GPU_RENDER_RULE.format(browsers=rs["browsers"]) + wait
+    rw, rh = render_size(w, h, rs["long_side"])
+    up = "" if (rw, rh) == (w, h) else (f", then scale the finished video up to {w}x{h} with ffmpeg"
+                                        f" (-vf scale={w}:{h}:flags=lanczos), keeping voice.mp3 as its audio")
+    return CPU_RENDER_RULE.format(browsers=rs["browsers"], rw=rw, rh=rh, scale_up=up) + wait
+
+
 def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool,
-                 style: str | None = None) -> str:
+                 style: str | None = None, render: dict[str, Any] | None = None,
+                 timeout_minutes: float = 60) -> str:
     """The prompt for the skill's agent. With captions on (the default) it tells the skill to leave
-    the captions and their part of the frame to reel-studio; with captions off it says nothing about them."""
+    the captions and their part of the frame to reel-studio; with captions off it says nothing about them.
+    `render` (render_settings) says how to render on this machine and how to wait for a long render."""
     w, h = video.get("width"), video.get("height")
     if with_captions:
         words_use, rule = "pictures", CAPTIONS_RULE.format(top=captions.keep_clear_from(video))
@@ -592,7 +651,8 @@ def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], w
         words_use, rule = "pictures and captions", ""
     return SKILL_PROMPT.format(name=name, skill=skill, seconds=seconds, width=w, height=h,
                                fps=video.get("fps", 30), words_use=words_use, captions_rule=rule,
-                               style_rule=STYLE_RULE.format(style=style) if style else "")
+                               style_rule=STYLE_RULE.format(style=style) if style else "",
+                               render_rule=render_rule(video, render or render_settings(None), timeout_minutes))
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -705,7 +765,8 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
     timeout = float(st.get("timeout_minutes", 60)) * 60
     tolerance = float(st.get("tolerance_seconds", 0.5))
     look = ch.get("look") if isinstance(ch.get("look"), dict) else {}
-    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions, style=look.get("style"))
+    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions, style=look.get("style"),
+                          render=render_settings(ctx.settings), timeout_minutes=timeout / 60)
     run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
                env=(ctx.extra or {}).get("agent_env"))
     res = agent.run(prompt=prompt, **run)

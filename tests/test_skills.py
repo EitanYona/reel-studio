@@ -300,6 +300,40 @@ def test_skill_prompt_names_the_style():
     assert "style" not in stages.skill_prompt("Dino", "lemo-opuscar", 30, video, True).split("No captions")[0]
 
 
+def test_render_settings_defaults_work_without_a_gpu():
+    assert stages.render_settings(None) == {"gpu": False, "browsers": 1, "long_side": 1920}
+    assert stages.render_settings({"agent": {"render": {"gpu": True}}})["browsers"] == 2
+    assert stages.render_settings({"agent": {"render": {"browsers": "x", "long_side": 10}}}) == \
+        {"gpu": False, "browsers": 1, "long_side": 240}
+    assert stages.render_size(1080, 1920, 1280) == (720, 1280)
+    assert stages.render_size(1920, 1080, 1280) == (1280, 720)
+    assert stages.render_size(720, 1280, 1280) == (720, 1280)
+
+
+def test_skill_prompt_says_how_to_render_and_wait():
+    video = {"width": 1080, "height": 1920, "fps": 30}
+    cpu = stages.skill_prompt("Dino", "lemo-opuscar", 30, video, True)
+    assert "no graphics card" in cpu and "at most 1 at a time" in cpu and "at 1080x1920." in cpu
+    assert "scale=" not in cpu and "$PLAYWRIGHT_CHROME" in cpu
+    small = stages.skill_prompt("Dino", "x", 30, video, True, render=stages.render_settings(
+        {"agent": {"render": {"long_side": 1280}}}))
+    assert "720x1280" in small and "scale=1080:1920" in small
+    assert "render.exit" in cpu and "pgrep" in cpu and "timeout 52m" in cpu
+    gpu = stages.skill_prompt("Dino", "lemo-opuscar", 30, video, True, timeout_minutes=90,
+                              render=stages.render_settings({"agent": {"render": {"gpu": True}}}))
+    assert "no graphics card" not in gpu and "at most 2 at a time" in gpu and "timeout 82m" in gpu
+
+
+def test_render_with_skill_uses_the_studio_render_settings(tmp_path):
+    agent = FakeAgent(_writes_video)
+    ctx, *_ = _ctx(tmp_path, agent)
+    ctx.settings["agent"] = {"render": {"browsers": 3, "long_side": 240}}
+    data = stages._media_script(ctx)[1]
+    stages.render_with_skill(ctx, data, ctx.load_artifact("voice")[1], probe_fn=_fake_probe([2.1]))
+    prompt = agent.calls[0]["prompt"]
+    assert "at most 3 at a time" in prompt and "draw the frames at 64x112" in prompt
+
+
 def test_render_with_skill_tells_the_style(tmp_path):
     agent = FakeAgent(_writes_video)
     ctx, *_ = _ctx(tmp_path, agent)

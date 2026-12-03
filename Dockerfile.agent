@@ -22,5 +22,11 @@ RUN git clone -q https://github.com/coreyhaines31/marketingskills /opt/claude-pl
  && rm -rf /opt/claude-plugins/marketing-skills/.git
 COPY docker/chrome-wrap.sh /usr/local/bin/chrome-wrap
 RUN chmod 755 /usr/local/bin/chrome-wrap
-ENV CHROME=/usr/local/bin/chrome-wrap
+# Every browser a channel's renderer starts is this Chromium (Playwright, Puppeteer, plain $CHROME),
+# so no job downloads a browser into its tmpfs home (that one can't run there: noexec).
+ENV CHROME=/usr/local/bin/chrome-wrap \
+    PLAYWRIGHT_CHROME=/usr/local/bin/chrome-wrap \
+    PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chrome-wrap \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    PUPPETEER_SKIP_DOWNLOAD=1
 USER studio
