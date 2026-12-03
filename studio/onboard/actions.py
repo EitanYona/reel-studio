@@ -210,12 +210,19 @@ def local_skills(_root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any
 
 
 def skill_source(v: str) -> str:
+    """A skill the chat accepts: a folder with a SKILL.md, a GitHub/GitLab link, or a GitHub Pages
+    address (https://<owner>.github.io/<repo>/..., sent on as it is: channel create finds the repo)."""
+    from studio.skills import resolve_pages
+    v = v.strip()
+    if resolve_pages(v)[1] is not None or resolve_pages(v)[0] != v:
+        return v
     if re.match(r"^https://(github\.com|gitlab\.com)/[\w.-]+/[\w.-]+(/[\w./#-]*)?$", v):
         return v
     p = Path(os.path.expanduser(v))
     if p.is_dir() and (p / "SKILL.md").is_file():
         return str(p.resolve())
-    raise ValueError("that is not a folder with a SKILL.md, or a GitHub link")
+    raise ValueError("I can't use that: give the folder of a skill (the one with SKILL.md in it), or a"
+                     " GitHub link to the skill (github.com/... or a ...github.io page)")
 
 
 # ---- keys: typed in the Terminal, never in the browser -----------------------------------------

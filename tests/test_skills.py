@@ -268,3 +268,51 @@ def test_check_with_real_ffprobe(tmp_path):
     assert any("must be 1080x1920" in p for p in problems) and any("5.00 s" in p for p in problems)
     stages._cover_from_video(out / "final.mp4", out / "cover.jpg", 2.0)
     assert (out / "cover.jpg").stat().st_size > 0
+
+
+# ---------- a GitHub Pages link to a skill or one of its styles ----------
+
+def test_resolve_pages():
+    r = skills.resolve_pages
+    assert r("https://lemomo-ai.github.io/lemo-opuscar/styles/scifi-toon/") == \
+        ("https://github.com/lemomo-ai/lemo-opuscar", "scifi-toon")
+    assert r("https://lemomo-ai.github.io/lemo-opuscar/") == ("https://github.com/lemomo-ai/lemo-opuscar", None)
+    assert r("https://o.github.io/r/a/b/index.html?x=1") == ("https://github.com/o/r", "b")
+    assert r("https://o.github.io/") == ("https://github.com/o/o.github.io", None)
+    assert r("https://o.github.io/index.html") == ("https://github.com/o/o.github.io", None)
+    for same in ("https://github.com/o/r", "~/my-skill", "https://example.com/o/r"):
+        assert r(same) == (same, None)
+
+
+def test_skill_style_is_saved_and_kept(tmp_path):
+    src = skill_dir(tmp_path / "mine")
+    dest = create(tmp_path, str(src), skill_style="scifi-toon")
+    look = yaml.safe_load((dest / "channel.yaml").read_text())["look"]
+    assert look == {"colors": "midnight", "skill": "skill", "source": str(src), "style": "scifi-toon"}
+    config.load_channel(dest / "channel.yaml")                     # the style key is allowed
+    dest = create(tmp_path, None, update=True)                     # an update keeps skill and style
+    assert yaml.safe_load((dest / "channel.yaml").read_text())["look"]["style"] == "scifi-toon"
+
+
+def test_skill_prompt_names_the_style():
+    video = {"width": 1080, "height": 1920}
+    assert '"scifi-toon"' in stages.skill_prompt("Dino", "lemo-opuscar", 30, video, True, style="scifi-toon")
+    assert "style" not in stages.skill_prompt("Dino", "lemo-opuscar", 30, video, True).split("No captions")[0]
+
+
+def test_render_with_skill_tells_the_style(tmp_path):
+    agent = FakeAgent(_writes_video)
+    ctx, *_ = _ctx(tmp_path, agent)
+    ctx.channel["look"] = {"colors": "midnight", "skill": "skill", "style": "scifi-toon"}
+    data = stages._media_script(ctx)[1]
+    stages.render_with_skill(ctx, data, ctx.load_artifact("voice")[1], probe_fn=_fake_probe([2.1]))
+    assert 'style "scifi-toon"' in agent.calls[0]["prompt"]
+
+
+def test_a_repo_with_helper_skills_picks_the_one_named_after_it(tmp_path):
+    skill_dir(tmp_path / "repo" / "plugin" / "skills" / "lemo-opuscar", name="lemo-opuscar")
+    skill_dir(tmp_path / "repo" / "tools" / "directory", name="directory")
+    got = skills.pick(tmp_path / "repo", source="https://github.com/lemomo-ai/lemo-opuscar")
+    assert got == tmp_path / "repo" / "plugin" / "skills" / "lemo-opuscar"
+    with pytest.raises(skills.SkillError, match="2 skills"):        # a folder: still asks
+        skills.pick(tmp_path / "repo", source=str(tmp_path / "repo"))

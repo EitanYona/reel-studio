@@ -561,7 +561,7 @@ The result:
 - out/final.mp4: {width}x{height}, {fps} fps, H.264 video with AAC audio, exactly as long as
   voice.mp3 ({seconds:.2f} s, within half a second), with voice.mp3 as its audio.
 - out/cover.jpg: a {width}x{height} still for the thumbnail.
-{captions_rule}
+{captions_rule}{style_rule}
 Work only inside this folder. Skip any step of the skill this job cannot or must not do here
 (asking the user, making a voice, uploading or posting, paid services that need keys you don't
 have): the voice is done and publishing happens elsewhere. Before you finish, check the file with
@@ -576,7 +576,13 @@ CAPTIONS_RULE = """- No captions of your own: reel-studio burns word-by-word cap
 """
 
 
-def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool) -> str:
+STYLE_RULE = """- Use the skill's style "{style}" for every picture (the channel chose it): pick it as the skill
+  describes picking a style, and do not ask or switch to another.
+"""
+
+
+def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], with_captions: bool,
+                 style: str | None = None) -> str:
     """The prompt for the skill's agent. With captions on (the default) it tells the skill to leave
     the captions and their part of the frame to reel-studio; with captions off it says nothing about them."""
     w, h = video.get("width"), video.get("height")
@@ -585,7 +591,8 @@ def skill_prompt(name: str, skill: str, seconds: float, video: dict[str, Any], w
     else:
         words_use, rule = "pictures and captions", ""
     return SKILL_PROMPT.format(name=name, skill=skill, seconds=seconds, width=w, height=h,
-                               fps=video.get("fps", 30), words_use=words_use, captions_rule=rule)
+                               fps=video.get("fps", 30), words_use=words_use, captions_rule=rule,
+                               style_rule=STYLE_RULE.format(style=style) if style else "")
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -697,7 +704,8 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
     model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
     timeout = float(st.get("timeout_minutes", 60)) * 60
     tolerance = float(st.get("tolerance_seconds", 0.5))
-    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions)
+    look = ch.get("look") if isinstance(ch.get("look"), dict) else {}
+    prompt = skill_prompt(ch.get("name"), name, seconds, video, with_captions, style=look.get("style"))
     run = dict(cwd=work, model=model, effort=st.get("effort", ""), tools=SKILL_TOOLS, timeout=timeout,
                env=(ctx.extra or {}).get("agent_env"))
     res = agent.run(prompt=prompt, **run)

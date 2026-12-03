@@ -278,14 +278,21 @@ by itself; it only uses the one you give.
 ./studio.sh channel create space ... --skill https://github.com/<owner>/<repo>            # a repo of one skill
 ./studio.sh channel create space ... --skill 'https://github.com/<owner>/<repo>#skills/neon' --update
 ./studio.sh channel create space ... --skill https://github.com/<owner>/<repo>/tree/main/skills/neon
+./studio.sh channel create space ... --skill https://<owner>.github.io/<repo>/styles/neon/  # a GitHub Pages page
+./studio.sh channel create space ... --skill-style neon --update                            # use one style of the skill
 ./studio.sh channel create space ... --no-skill --update                                    # back to the built-in look
 ```
+
+A GitHub Pages address (`https://<owner>.github.io/<repo>/...`) means its repo,
+`https://github.com/<owner>/<repo>`; the page's last folder (`neon` above) becomes the channel's
+`look.style`, which every render tells the skill to use (`--skill-style` sets or changes it).
 
 `./studio.sh` fetches the skill on your computer (it copies the folder, or runs `git clone --depth 1`),
 then copies the skill's folder to `channels/<slug>/skill/` (replaced with `--update`; `--update` without
 `--skill` keeps it). A folder with `SKILL.md` at its root is used as is; a repo or plugin whose `SKILL.md`
 files are in subfolders works when it has exactly one; with several, the error lists them and you pick
-one with `URL#subdir` or the path to that subfolder. Anything without a `SKILL.md` is refused.
+one with `URL#subdir` or the path to that subfolder (from a git URL, the one skill named after the
+repo is picked without asking). Anything without a `SKILL.md` is refused.
 
 The channel.yaml then has:
 

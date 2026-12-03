@@ -22,6 +22,7 @@ SKIP = {".git", "node_modules", "__pycache__", ".venv"}
 EXAMPLES = ("a folder of your own with a SKILL.md",
             "https://github.com/<owner>/<repo> (a repo of one skill)",
             "https://github.com/<owner>/<repo>#skills/<name> (one skill of a collection)")
+_PAGES = re.compile(r"^https?://([A-Za-z0-9-]+)\.github\.io(?:/([\w.-]+))?(/[^?#]*)?/?(?:[?#].*)?$")
 _TREE = re.compile(r"^(https://github\.com/[^/]+/[^/#]+?)(?:\.git)?/tree/([^/#]+)(?:/([^#]*))?$")
 
 
@@ -33,6 +34,21 @@ class SkillError(ValueError):
 
 def is_url(source: str) -> bool:
     return bool(re.match(r"^(https?://|git@|ssh://)", source))
+
+
+def resolve_pages(source: str) -> tuple[str, str | None]:
+    """A GitHub Pages address (https://<owner>.github.io/<repo>/...) -> (its repo on github.com, the
+    page's last folder as the style to use, or None). Anything else comes back as it is, with None.
+    E.g. https://lemomo-ai.github.io/lemo-opuscar/styles/scifi-toon/ ->
+    (https://github.com/lemomo-ai/lemo-opuscar, "scifi-toon")."""
+    m = _PAGES.match(source.strip())
+    if not m:
+        return source, None
+    owner, repo, rest = m.group(1), m.group(2), m.group(3) or ""
+    if not repo or repo.endswith((".html", ".htm")):
+        rest, repo = f"/{repo or ''}{rest}", f"{owner}.github.io"     # the owner's own site repo
+    parts = [x for x in rest.split("/") if x and not x.endswith((".html", ".htm"))]
+    return f"https://github.com/{owner}/{repo}", (parts[-1] if parts else None)
 
 
 def parse_source(source: str) -> tuple[str, str | None, str]:
@@ -76,6 +92,13 @@ def pick(root: Path, sub: str = "", source: str = "") -> Path:
         raise SkillError(f"{shown}: no SKILL.md found, so it is not a Claude Code skill",
                          "a skill is a folder with a SKILL.md at its root (or a repo/plugin with one in a"
                          " subfolder); e.g. " + "; ".join(EXAMPLES))
+    if len(found) > 1 and is_url(source):
+        # a repo with one main skill and helpers (e.g. plugin/skills/<repo> and tools/x): the skill
+        # named after the repo is the one meant
+        repo = re.sub(r"\.git$", "", source.split("#")[0].rstrip("/").rsplit("/", 1)[-1]).lower()
+        named = [d for d in found if d.name.lower() == repo]
+        if len(named) == 1:
+            return named[0]
     if len(found) > 1:
         subs = [str(d.relative_to(root)) for d in found]
         if is_url(source):

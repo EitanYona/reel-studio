@@ -152,7 +152,7 @@ def skill_render(skill_source: str | None) -> dict[str, Any]:
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
                 voice: str | None = None, skill_source: str | None = None, idea: str | None = None,
-                bible: bool | None = True, telling: str | None = None) -> str:
+                bible: bool | None = True, skill_style: str | None = None, telling: str | None = None) -> str:
     """The channel.yaml text for these answers (deterministic, so re-runs can be compared).
     bible: series.bible for a series channel (None leaves it out: an older channel without bibles).
     telling: the top-level `telling` of a Reels/long channel (None leaves it out: narrator); a
@@ -184,7 +184,8 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "niche": niche.strip(),
         "audience": audience.strip(),
         **({"idea": " ".join(idea.split())} if idea and idea.strip() else {}),
-        "look": ({"colors": look, "skill": SKILL_DIR, "source": skill_source} if skill_source else look),
+        "look": ({"colors": look, "skill": SKILL_DIR, "source": skill_source,
+                  **({"style": skill_style} if skill_style else {})} if skill_source else look),
         **({"telling": telling} if telling is not None else {}),
         "topics_file": "topics.txt",
         "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
@@ -215,6 +216,7 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
                    language: str = "en", timezone: str = "UTC", voice: str | None = None,
                    dest_root: str | Path | None = None, update: bool = False,
                    skill_source: str | None = None, skill_from: str | Path | None = None,
+                   skill_style: str | None = None,
                    no_skill: bool = False, idea: str | None = None, telling: str | None = None) -> Path:
     """Write channels/<slug>/ (channel.yaml, prompts, empty topics.txt). Returns the folder.
 
@@ -238,6 +240,7 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         prev = (yaml.safe_load(old) or {}).get("look")
         if isinstance(prev, dict) and prev.get("skill") and prev.get("source"):
             skill_source = str(prev["source"])           # keep the skill the channel has
+            skill_style = skill_style or prev.get("style")
     bible: bool | None = True                            # a new series channel is made from bibles
     prev_series = (yaml.safe_load(old) or {}).get("series") if old is not None else None
     if isinstance(prev_series, dict):                    # an existing series keeps its value (or none):
@@ -261,7 +264,7 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
             voice = str(prev_voice["name"])
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
                        language=language, timezone=timezone, voice=voice, skill_source=skill_source,
-                       idea=idea, bible=bible, telling=telling)
+                       idea=idea, bible=bible, telling=telling, skill_style=skill_style)
     src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
     if not src.is_dir():
         raise ValueError(f"template prompts not found: {src}")

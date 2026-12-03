@@ -377,6 +377,7 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--voice` |  |  |  | narrator voice: a name or id from ./studio.sh voices list (default: the provider's default voice) |
 | `--update` |  |  |  | rewrite channel.yaml of an existing channel |
 | `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
+| `--skill-style` |  |  |  | with --skill: the style of that skill to use (e.g. scifi-toon), given to it on every video. A GitHub Pages link to a style page sets it by itself |
 | `--no-skill` |  |  |  | with --update: drop the channel's skill, back to the built-in look |
 
 ### channel show

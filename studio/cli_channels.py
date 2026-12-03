@@ -132,6 +132,14 @@ def cmd_channel_create(args, out: Out) -> int:
     existed = (Path(settings["channels_dir"]) / args.slug / "channel.yaml").is_file()
     from studio import skills
     skill = (args.skill or "").strip() or None
+    style = (args.skill_style or "").strip() or None
+    if skill:   # a GitHub Pages address: the repo behind it, and the page's style (unless --skill-style)
+        skill, page_style = skills.resolve_pages(skill)
+        style = style or page_style
+    if style and not re.fullmatch(r"[\w .()-]{1,60}", style):
+        raise CliError(f"bad --skill-style {style!r}", "a style name, e.g. scifi-toon")
+    if style and not skill and not args.update:
+        raise CliError("--skill-style needs --skill")
     if skill and args.no_skill:
         raise CliError("--skill and --no-skill together", "pick one")
     if args.skill_from and not skill:
@@ -141,7 +149,7 @@ def cmd_channel_create(args, out: Out) -> int:
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
                                          voice=(args.voice or "").strip() or None, update=args.update, skill_source=skill, skill_from=args.skill_from,
-                                         no_skill=args.no_skill, idea=args.idea,
+                                         no_skill=args.no_skill, idea=args.idea, skill_style=style,
                                          telling=None if args.format == "series" else getattr(args, "telling", None))
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
@@ -811,6 +819,9 @@ def add_parsers(sub, leaf) -> None:
                    help="make the videos with your own Claude Code skill instead of a built-in look: a folder"
                         " with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to"
                         " channels/<slug>/skill/ (replaced with --update); renders run on agent workers")
+    p.add_argument("--skill-style", metavar="NAME",
+                   help="with --skill: the style of that skill to use (e.g. scifi-toon), given to it on every"
+                        " video. A GitHub Pages link to a style page sets it by itself")
     p.add_argument("--no-skill", action="store_true", help="with --update: drop the channel's skill, back to the built-in look")
     p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
     p = leaf(csub, "show", cmd_channel_show, "A channel's config summary (+ produced counts when the DB is reachable)",
