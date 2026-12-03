@@ -32,9 +32,9 @@ def colors_of(look: Any) -> str | None:
     """The built-in look name: `look: midnight`, or `look: {colors: midnight, skill: ...}` for a
     channel whose videos a skill makes (the colours still go to captions, covers and samples)."""
     if isinstance(look, dict):
-        unknown = sorted(set(look) - {"colors", "skill", "source"})
+        unknown = sorted(set(look) - {"colors", "skill", "source", "style"})
         if unknown:
-            raise ValueError(f"look: unknown key(s) {', '.join(unknown)}; allowed: colors, skill, source")
+            raise ValueError(f"look: unknown key(s) {', '.join(unknown)}; allowed: colors, skill, source, style")
         return look.get("colors")
     return look
 

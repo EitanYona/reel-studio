@@ -174,6 +174,13 @@ fetch_skill() { # fetch_skill SOURCE DEST: copy a folder, or git clone --depth 1
       command -v git >/dev/null 2>&1 || fail "git is not installed, so the skill URL cannot be cloned" \
         "install git, or download the skill and give its folder: --skill ./my-skill"
       base="${src%%#*}"
+      # a GitHub Pages address (https://<owner>.github.io/<repo>/...): clone its repo (studio/skills.py resolve_pages)
+      local pages='^https?://([A-Za-z0-9-]+)\.github\.io(/([A-Za-z0-9_.-]+))?'
+      if [[ "$base" =~ $pages ]]; then
+        local owner="${BASH_REMATCH[1]}" repo="${BASH_REMATCH[3]}"
+        case "$repo" in ""|*.html|*.htm) repo="$owner.github.io" ;; esac
+        base="https://github.com/$owner/$repo"
+      fi
       if [[ "$base" =~ $re ]]; then base="${BASH_REMATCH[1]}"; ref="${BASH_REMATCH[2]}"; fi
       say "cloning $base${ref:+ ($ref)}"
       GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 ${ref:+--branch "$ref"} "$base" "$dest" 1>&2 \

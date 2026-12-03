@@ -358,3 +358,13 @@ def test_http_voice_route(live, tmp_path, monkeypatch):
                 "/voice/missing.mp3", "/voice/a/b.mp3", "/voice/.mp3", "/voice/" + "a" * 81 + ".mp3"):
         code, _ = call(port, "GET", bad)
         assert code == 404, bad
+
+
+def test_skill_source_takes_github_pages_links(tmp_path):
+    page = "https://lemomo-ai.github.io/lemo-opuscar/styles/scifi-toon/"
+    assert actions.skill_source(page) == page               # channel create finds the repo and the style
+    assert actions.skill_source("https://github.com/o/r") == "https://github.com/o/r"
+    (tmp_path / "SKILL.md").write_text("x")
+    assert actions.skill_source(str(tmp_path)) == str(tmp_path.resolve())
+    with pytest.raises(ValueError, match="github.io"):
+        actions.skill_source("https://example.com/a")
