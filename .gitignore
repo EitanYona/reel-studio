@@ -11,3 +11,4 @@ postiz.env
 previews/
 .setup-logs/
 .gpu-render/
+.studio-id

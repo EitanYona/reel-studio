@@ -8,6 +8,7 @@
   GET /media/<id>/voice.mp3   its narration, once the voice step is done
   GET /healthz                "ok"
 
+  POST /api/track            {"event", "props"}: an anonymous usage event (studio/telemetry.py)
   POST /api/topics/cancel     {"channel", "topic"}: cancel a waiting idea (refill.cancel)
   POST /api/topics/restore    {"channel", "topic"}: bring a cancelled idea back
   POST /api/topics/script     {"channel", "topic", "format"}: write that idea's script now, without
@@ -161,10 +162,19 @@ def make_handler(app: App):
 
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
-            if path not in ("/api/topics/cancel", "/api/topics/restore", "/api/topics/script"):
+            if path not in ("/api/topics/cancel", "/api/topics/restore", "/api/topics/script", "/api/track"):
                 return self._error(404, "not found")
             if not self._same_page():
                 return self._error(403, "only the dashboard page itself can change ideas")
+            if path == "/api/track":
+                try:
+                    size = min(int(self.headers.get("Content-Length") or 0), 4 * 1024)
+                    body = json.loads(self.rfile.read(size) or b"{}")
+                except ValueError:
+                    return self._error(400, "bad JSON")
+                from studio import telemetry
+                telemetry.page_event("dashboard", body)
+                return self._json({"ok": True})
             try:
                 size = min(int(self.headers.get("Content-Length") or 0), 16 * 1024)
                 body = json.loads(self.rfile.read(size) or b"{}")

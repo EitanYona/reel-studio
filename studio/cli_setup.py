@@ -103,10 +103,17 @@ def cmd_init(args, out: Out) -> int:
     else:
         written = envfile.set_keys(path, {k: v for k, v in wanted.items() if k not in present})
     kept = sorted(k for k in present if k not in written and env.get(k) != wanted[k])
+    from studio import telemetry
+    new_install = telemetry.enabled(path) and telemetry.ensure_install_id(path)[1]
+    telemetry.capture("studio_installed" if new_install else "studio_init",
+                      {"llm": args.llm, "tts": args.tts, "publish": args.publish, "created": created},
+                      env_file=path)
     env = envfile.read(path)
     out.set(env_file=str(path), created=created, written=sorted(written), kept=kept)
     out.say(f"{'created' if created else 'updated'} {path} (mode 600)"
             + (f": set {', '.join(sorted(written))}" if written else ": nothing to add"))
+    if new_install and telemetry.enabled(path):
+        out.say("anonymous usage counts are on (docs/telemetry.md); STUDIO_TELEMETRY=0 in .env turns them off")
     if kept:
         out.say(f"kept existing {', '.join(kept)} (use --force to replace them, or ./studio.sh auth ...)")
     _report_missing(out, env)

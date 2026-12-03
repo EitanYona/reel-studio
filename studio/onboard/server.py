@@ -6,6 +6,7 @@
   GET  /voice/<name>.mp3     a voice sample from previews/voices (only plain names, no folders)
   GET  /api/job/<id>        {"done", "ok", "result", "log"}: the command's --json object and the
                             last lines it printed on stderr
+  POST /api/track           {"event", "props"}: an anonymous usage event (studio/telemetry.py)
   POST /api/finish          stop this server (the stack's dashboard takes over at localhost:4020)
 
 Only the actions in onboard/actions.py run, each as a fixed `./studio.sh` command line built from
@@ -33,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from studio import telemetry
 from studio.onboard import actions, fake
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +55,9 @@ JOB_KEEP = 3600.0
 
 
 class Job:
-    def __init__(self, spec: "actions.Spec", env: Dict[str, str]):
+    def __init__(self, spec: "actions.Spec", env: Dict[str, str], action: str = "", fake_mode: bool = False):
+        self.action = action
+        self.fake = fake_mode
         self.argv = spec.argv
         self._func = spec.func
         parse = spec.parse
@@ -113,6 +117,9 @@ class Job:
     def _finish(self, ok: bool, result: Any) -> None:
         with self._lock:
             self.ok, self.result, self.done = ok, result, True
+        telemetry.capture("onboarding_action", {"action": self.action, "ok": ok, "fake": self.fake or None,
+                                                "seconds": round(time.time() - self.started)},
+                          env_file=ROOT / ".env")
 
     def view(self) -> Dict[str, Any]:
         with self._lock:
@@ -146,6 +153,8 @@ class App:
         self.jobs: Dict[str, Job] = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
+        if telemetry.enabled(ROOT / ".env"):
+            telemetry.ensure_id_file(ROOT / ".env")  # the funnel needs an id before `init` writes .env
 
     def start(self, name: str, params: Dict[str, Any]) -> str:
         if self.fake and name == "postiz_start":
@@ -157,7 +166,7 @@ class App:
         env = dict(os.environ)
         env.update(spec.env)
         env["STUDIO_NO_TTY"] = "1"
-        job = Job(spec, env)
+        job = Job(spec, env, name, self.fake)
         jid = secrets.token_hex(6)
         with self.lock:
             now = time.time()
@@ -232,6 +241,9 @@ def make_handler(app: App):
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
                 return self._json({"job": jid})
+            if path == "/api/track":
+                telemetry.page_event("setup", body, env_file=ROOT / ".env", fake=app.fake)
+                return self._json({"ok": True})
             if path == "/api/finish":
                 self._json({"ok": True})
                 app.stop.set()
@@ -273,6 +285,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if app.fake:
         print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
     print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)
+    if telemetry.enabled(ROOT / ".env"):
+        print("Reel Studio sends anonymous usage counts (docs/telemetry.md). "
+              "Turn them off: STUDIO_TELEMETRY=0 ./setup.sh", file=sys.stderr)
     if not args.no_open:
         webbrowser.open(url)
     try:

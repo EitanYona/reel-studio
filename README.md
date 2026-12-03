@@ -128,6 +128,10 @@ or tunnel in front. Details: [docs/dashboard.md](docs/dashboard.md).
 
 Optional messages on Telegram, email or both when a video is produced (with the video), scheduled, or has a problem. A failed message never fails a job. Setup: [docs/providers/notifications.md](docs/providers/notifications.md).
 
+## Anonymous usage counts
+
+Reel Studio sends anonymous counts to PostHog (installs, setup steps, pages and clicks, pipeline stages, videos made) with a random install id and nothing about you or your content. Turn it off with `STUDIO_TELEMETRY=0` in `.env`. What is sent: [docs/telemetry.md](docs/telemetry.md).
+
 ## Configuration
 
 - `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and optional Postiz, S3, Telegram and SMTP values). See [.env.example](.env.example).
@@ -204,6 +208,7 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 | [Dashboard](docs/dashboard.md) | The status page: buckets, the Postiz check, settings |
 | [Architecture](docs/architecture.md) | Queue, stages, slots, budgets, agent workspace, health |
 | [Several machines](docs/multi-machine.md) | Workers on more than one host |
+| [Usage counts](docs/telemetry.md) | The anonymous events sent to PostHog, and how to turn them off |
 
 There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d --build`). The image bundles the Claude Code CLI, whose terms need checking before an image is published.
 

@@ -434,7 +434,26 @@ function videoBody(v) {
 }
 
 // ---------- render, fetch, tick ----------
+// ---- anonymous usage counts (docs/telemetry.md): the page's shape, never channel names or text ----
+function track(event, props) {
+  fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" },
+    body: JSON.stringify({ event, props: props || {} }), keepalive: true }).catch(() => {});
+}
+function viewPath() {   // "#/video/12/script" -> "/video/:id/script"; a channel's slug never leaves the page
+  return (location.hash.replace(/^#/, "") || "/").replace(/\/video\/\d+/, "/video/:id")
+    .replace(/\/(channel|next)\/[\w-]+/, "/$1/:slug");
+}
+let lastView = "";
+function trackClick(e) {
+  const t = e.target.closest && e.target.closest("button, a, [role=button], summary, .chip");
+  if (!t) return;
+  const area = t.closest("[id]");
+  track("click", { tag: t.tagName.toLowerCase(), target: t.dataset.track || t.id || (t.classList[0] || ""),
+    area: area ? area.id : "", path: viewPath() });
+}
+
 function route() {
+  if (viewPath() !== lastView) { lastView = viewPath(); track("$pageview", { path: lastView }); }
   const v = location.hash.match(/^#\/video\/(\d+)(\/script)?$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
   const n = location.hash.match(/^#\/next\/([\w-]+)$/);
   state.next = n ? n[1] : null;
@@ -486,6 +505,7 @@ function tick() {
 
 document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("hashchange", route);
+  document.addEventListener("click", trackClick, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (state.sel || state.next)) go(closeHash()); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   route();
