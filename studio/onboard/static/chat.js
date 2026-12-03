@@ -55,6 +55,7 @@ function scrollDown() {
 thread.addEventListener("load", scrollDown, true);     // pictures change the height as they load
 
 function progress(step) {
+  if (step !== S.step) track("onboarding_step", { step, step_index: STEPS.indexOf(step) });
   S.step = step;
   const pct = Math.round((STEPS.indexOf(step) / (STEPS.length - 1)) * 100);
   $("fill").style.width = pct + "%";
@@ -189,6 +190,19 @@ async function post(path, body) {
   if (!r.ok) throw { error: data.error || `HTTP ${r.status}` };
   return data;
 }
+// ---- anonymous usage counts (docs/telemetry.md): which step and which button, never your answers ----
+function track(event, props) {
+  if (!S.token) return;
+  fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json", "X-Setup-Token": S.token },
+    body: JSON.stringify({ event, props: props || {} }), keepalive: true }).catch(() => {});
+}
+function trackClick(e) {
+  const t = e.target.closest && e.target.closest("button, a, [role=button]");
+  if (!t) return;
+  track("click", { tag: t.tagName.toLowerCase(), target: t.dataset.track || t.id || (t.classList[0] || ""),
+    step: S.step || "", label: t.classList.contains("r") ? "recommended" : "" });
+}
+
 async function startJob(action, params) { return (await post("/api/do", { action, params })).job; }
 async function waitJob(id, onLog) {
   for (;;) {
@@ -233,6 +247,7 @@ function errorBubble(e) {
 // Run one step; when it fails Rocco says what broke and offers to run that step again.
 async function step(fn) {
   try { await fn(); } catch (e) {
+    track("onboarding_step_failed", { step: S.step || "", action: (fn && fn.name) || "" });
     errorBubble(e);
     ask({ chips: [{ label: "Try again", rec: true, pick: () => step(fn) }] });
   }
@@ -828,6 +843,7 @@ async function go() {
   if (S.postiz === "bundled") await work("Starting Postiz", "postiz_start", {});
   say("All running! Taking you to the dashboard.");
   clearAsk();
+  track("onboarding_completed", {});
   await sleep(1500);
   post("/api/finish").catch(() => {});
   location.href = S.dashboard;
@@ -840,6 +856,9 @@ async function go() {
     const h = await (await fetch("/api/hello")).json();
     S.token = h.token;
     S.dashboard = h.dashboard || S.dashboard;
+    track("$pageview", { path: "/" });
+    track("onboarding_started", {});
+    document.addEventListener("click", trackClick, true);
   } catch (_) {
     say("I can't reach the setup server. Is ./setup.sh still running?", "err");
     return;

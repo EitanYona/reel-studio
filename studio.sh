@@ -350,8 +350,19 @@ dashboard_url() {
   printf 'http://localhost:%s' "${port:-4020}"
 }
 
+# the anonymous install id (docs/telemetry.md) for stacks set up before telemetry existed
+ensure_install_id() {
+  grep -q '^STUDIO_INSTALL_ID=[0-9a-f]\{32\}' .env 2>/dev/null && return 0
+  local id
+  id="$(tr -dc '0-9a-f' < .studio-id 2>/dev/null | head -c 32)"
+  [ "${#id}" = 32 ] || id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  [ -z "$(tail -c 1 .env)" ] || echo >> .env      # don't glue it onto a last line with no newline
+  printf 'STUDIO_INSTALL_ID=%s\n' "$id" >> .env
+}
+
 host_up() {
   need_env
+  ensure_install_id
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"

@@ -6,6 +6,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -130,11 +131,25 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
     return load_artifact, save_artifact, add_cost, spawn_episodes
 
 
+def _track(event: str, job: dict[str, Any], story: dict[str, Any] | None,
+           channel: dict[str, Any] | None, began: float, **extra: Any) -> None:
+    """Anonymous pipeline event (docs/telemetry.md): stage names and counts, never topics or text."""
+    from studio import telemetry
+    meta = (story or {}).get("meta") or {}
+    telemetry.capture(event, {
+        "stage": job.get("stage"), "role": job.get("role"), "attempt": job.get("attempts"),
+        "format": (story or {}).get("format"), "planner": (channel or {}).get("planner"),
+        "kind": "preview" if isinstance(meta, dict) and meta.get("preview") else "channel",
+        "seconds": round(time.monotonic() - began, 1), **extra})
+
+
 def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[str, Any],
                 channels: dict[str, dict[str, Any]], providers: dict[str, Any]) -> bool:
     """Run one claimed job. Returns True when the stage succeeded."""
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
     notify = providers.get("notify")
+    began = time.monotonic()
+    channel = None
     try:
         channel = pipeline.story_channel(channels, story)
         if channel is None:      # removed from the config (or not loading): wait, as advance does
@@ -169,6 +184,8 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
     except Exception as exc:  # noqa: BLE001 - every failure is recorded on the job
         retryable = exc.retryable if isinstance(exc, ProviderError) else True
         status = queue.fail(conn, job["id"], traceback.format_exc(), retryable)
+        _track("pipeline_stage_failed", job, story, channel, began,
+               final=status == "failed", error_type=type(exc).__name__)
         log.warning("job %s (%s story %s) failed, now %s: %s",
                     job["id"], job["stage"], job["story_id"], status, exc)
         if status == "failed":
@@ -180,8 +197,16 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
         return False
     queue.complete(conn, job["id"])
     log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
+    _track("pipeline_stage_completed", job, story, channel, began)
+    if job["role"] == "publish" or job["stage"] == "publish":
+        _track("video_published", job, story, channel, began,
+               platforms=sorted({str(p.get("platform")) for p in ((channel or {}).get("publish") or {}).get("platforms") or []
+                                  if isinstance(p, dict)}))
     try:
         pipeline.advance(conn, job["story_id"], channels, settings, notify=notify)
+        after = conn.execute("select status from stories where id = %s", (job["story_id"],)).fetchone()
+        if story and after and story["status"] != "done" and after["status"] == "done":
+            _track("video_created", job, story, channel, began)
         for row in conn.execute(   # episodes an outline just queued start right away
                 "select s.id from stories s where s.series_id = %s and s.id <> s.series_id and s.status = 'active'"
                 " and not exists (select 1 from jobs j where j.story_id = s.id)", (job["story_id"],)).fetchall():

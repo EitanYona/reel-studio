@@ -236,6 +236,23 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
             log.exception("advance story %s failed", row["id"])
 
 
+HEARTBEAT_SECONDS = 24 * 3600
+
+
+def _heartbeat(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], first: bool) -> None:
+    """Anonymous counts (docs/telemetry.md): how many channels, how many on, videos made so far."""
+    from studio import telemetry
+    done = on = None
+    try:
+        done = conn.execute("select count(*) as n from stories where status = 'done'").fetchone()["n"]
+        on = conn.execute("select count(*) as n from channels where enabled").fetchone()["n"]
+    except Exception:  # noqa: BLE001 - counts are optional
+        pass
+    telemetry.capture("studio_started" if first else "studio_active", {
+        "channels": len(channels), "channels_on": on, "videos_done": done,
+        "formats": sorted({str(f) for c in channels.values() for f in (c.get("formats") or {})})})
+
+
 def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
                      channels: dict[str, dict[str, Any]], once: bool = False) -> None:
     """The loop. When not `once`, channels are reloaded from disk every tick, so channel and
@@ -247,9 +264,13 @@ def run_orchestrator(conn: psycopg.Connection, settings: dict[str, Any],
     if not once:
         from studio import health
         health.start(settings)
+    beat = 0.0
     while True:
         if not once and settings.get("channels_dir"):
             channels = reload_channels(settings, channels, log)
+        if not once and time.monotonic() - beat > HEARTBEAT_SECONDS:
+            _heartbeat(conn, channels, first=beat == 0.0)
+            beat = time.monotonic()
         try:
             tick(conn, settings, channels, notify)
         except Exception:

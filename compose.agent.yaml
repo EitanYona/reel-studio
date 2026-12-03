@@ -25,6 +25,12 @@ services:
       STORAGE_PATH: ${STORAGE_PATH:-/data}
       STUDIO_CONFIG: ${STUDIO_CONFIG:-studio.yaml}
       HOME: /home/agent
+      # anonymous usage counts (docs/telemetry.md); STUDIO_TELEMETRY=0 turns them off
+      STUDIO_INSTALL_ID: ${STUDIO_INSTALL_ID:-}
+      STUDIO_TELEMETRY: ${STUDIO_TELEMETRY:-}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      POSTHOG_KEY: ${POSTHOG_KEY:-}
+      POSTHOG_HOST: ${POSTHOG_HOST:-}
       # the GPU render helper on this computer (studio/gpuhost; ./studio.sh up sets these when it has a GPU)
       GPU_RENDER_URL: ${GPU_RENDER_URL:-}
       GPU_RENDER_TOKEN: ${GPU_RENDER_TOKEN:-}
