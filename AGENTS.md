@@ -1,7 +1,8 @@
 # Operating reel-studio (for Claude and advanced users)
 
-reel-studio is run through one command line: `./studio.sh <command>` in the repo folder. There is no
-GUI. The full reference is [docs/cli.md](docs/cli.md) (generated from the code; `./studio.sh help
+reel-studio is run through one command line: `./studio.sh <command>` in the repo folder. The only
+GUI is the first-setup chat (`./setup.sh`): on a new install (no `.setup-done`, only the `demo`
+channel), an agent starts it first with `./setup.sh --gui` and sends the user to it. The full reference is [docs/cli.md](docs/cli.md) (generated from the code; `./studio.sh help
 --json` gives the same as JSON).
 
 ## Rules

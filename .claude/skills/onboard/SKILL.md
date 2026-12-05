@@ -11,6 +11,13 @@ description: >
 Goal: the user's first real preview video in about 10 minutes. Then, only if they like it,
 switch the channel on and connect publishing.
 
+## Start with the browser chat
+
+By default, onboarding happens in the setup chat with Rocco, not here. Run `./setup.sh --gui` in the
+background (it opens http://localhost:4019 in the user's browser), tell the user in one line to answer
+Rocco there, and stop. Follow the steps below in this conversation only when the user asks to do it
+here, or when the chat can't start (it prints why: no Python 3.9+, no browser on a remote machine).
+
 ## Rules
 
 - Everything goes through `./studio.sh <command> --json`. Never edit files, never read `.env`,

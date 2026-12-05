@@ -38,7 +38,8 @@ git clone <this repo> reel-studio && cd reel-studio
 claude
 ```
 
-Then type `/onboard`. Claude asks five short questions (what the channel is about and for whom, Shorts or
+Claude opens the setup chat with Rocco in your browser right away (the same chat as `./setup.sh`,
+below). To do it in the Claude conversation instead, type `/onboard`: Claude asks five short questions (what the channel is about and for whom, Shorts or
 long videos or both, how often, which look, preview first or post right away), sets everything up through
 `./studio.sh` and makes your first real video, unposted, so you can watch it before anything goes live.
 Your Claude token never goes in the chat: Claude asks you to run `./studio.sh auth claude` in your own

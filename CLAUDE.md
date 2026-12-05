@@ -1,0 +1,19 @@
+# reel-studio
+
+## First thing on a new install: open the setup chat
+
+When this repo has not been set up yet (no `.setup-done` file, and `channels/` holds only `demo`),
+start the setup chat right away, before anything else and without asking first:
+
+1. Run `./setup.sh --gui` in the background. It serves the chat with Rocco at http://localhost:4019
+   and opens it in the user's browser.
+2. Tell the user in one or two lines: the setup chat is open in their browser (give the link), they
+   answer Rocco there, and keys go into the Terminal window it opens, never into this chat.
+3. Stay out of the way while they answer. If they ask something, answer it here.
+
+If the chat can't start (it says why: no Python 3.9+, no Docker, a remote machine with no browser),
+tell the user why and run `/onboard` here instead.
+
+If the repo is already set up, don't open the chat: use `./studio.sh` as described below.
+
+@AGENTS.md
