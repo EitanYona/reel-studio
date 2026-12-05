@@ -552,9 +552,17 @@ function playButton(urlP, label) {
 }
 const voiceUrl = (file) => { const n = String(file || "").split("/").pop(); return /^[A-Za-z0-9_-]{1,80}\.mp3$/.test(n) ? "/voice/" + n : ""; };
 
-async function voice(again) {
+async function voice() {
   progress("voice");
   if (S.ans.language && S.ans.language !== "en") return elevenKey();
+  await typing();
+  // English: Kokoro or ElevenLabs is the person's choice, asked plainly before any voice list
+  say("Who narrates? Two options: the free narrator that runs on this Mac (Kokoro, English only), or ElevenLabs (a paid service with your own account: a voice made from your description).");
+  ask({ chips: [{ label: "The free narrator", rec: true, pick: () => step(freeVoices) },
+    { label: "ElevenLabs", pick: () => step(elevenKey) }] });
+}
+async function freeVoices(again) {
+  progress("voice");
   await typing();
   if (!S.voices.length) {
     pose("listen", "sway", "Rocco listening to his headset");
@@ -573,7 +581,7 @@ async function voice(again) {
   const pick = (v) => { S.ans.voice = v.id; S.ans.voiceName = v.name || v.id; step(createChannel); };
   if (again) say("I don't have a voice by that name. Pick one of these.");
   else {
-    say("Who narrates? Press play to hear each one. These are free and run on this Mac, in English.");
+    say("Press play to hear each one. These are free and run on this Mac, in English.");
     card(el("section", { class: "card", "aria-label": "Narrator voices" }, el("div", { class: "voices" },
       list.map((v, i) => el("div", { class: "vo" },
         playButton(S.samples.then((m) => m[v.id]), v.name || v.id),
@@ -583,7 +591,7 @@ async function voice(again) {
         ansButton("sm", v.name || v.id, () => pick(v), "Choose"))))));
   }
   ask({ placeholder: "Or type a voice's name",
-    text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase().trim())); return v ? pick(v) : voice(true); },
+    text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase().trim())); return v ? pick(v) : freeVoices(true); },
     chips: [...list.slice(0, 3).map((v, i) => ({ label: v.name || v.id, rec: i === 0, pick: () => pick(v) })),
       { label: "Use ElevenLabs instead", pick: () => elevenKey() }] });
 }
@@ -597,7 +605,7 @@ async function elevenKey(again) {
   }
   const chips = [{ label: "Paste it in the Terminal", rec: true, pick: () => step(saveEleven) },
     foreign ? { label: "Make the videos in English instead", pick: () => { S.ans.language = "en"; S.ans.langName = "English"; step(voice); } }
-      : { label: "Back to the free voices", pick: () => step(voice) }];
+      : { label: "Back to the free voices", pick: () => step(freeVoices) }];
   ask({ chips });
 }
 async function saveEleven() {

@@ -34,9 +34,10 @@ makes `setup.sh` use the terminal.
    the channel's defaults.
 10. **Look**: a built-in look, or your own Claude Code skill (Lemo-Opuscar is suggested; it is not
    bundled, you install it yourself).
-11. **Narrator voice**: a Kokoro voice, each with a play button (`./studio.sh voices sample`, files in
-   `previews/voices/`, served by the chat at `/voice/<name>.mp3`). Or **Use ElevenLabs instead** (the
-   only way for a language other than English): paste the ElevenLabs API key in the Terminal (`auth elevenlabs`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
+11. **Narrator voice**: for English, first a plain choice: **the free narrator** (Kokoro, on this Mac) or
+   **ElevenLabs** (paid, your own account). Free: a Kokoro voice, each with a play button (`./studio.sh voices sample`, files in
+   `previews/voices/`, served by the chat at `/voice/<name>.mp3`). ElevenLabs (the
+   only way for a language other than English, which skips the choice): paste the ElevenLabs API key in the Terminal (`auth elevenlabs`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
    one (`voices save`); its id becomes the channel's voice. Saving the key changes `.env`, so **Start
    making videos** starts the stack again before switching the channel on.
 12. **Ideas**: Claude researches what is trending in the niche and proposes 3 ideas. Swap one, or ask
