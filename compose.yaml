@@ -17,6 +17,18 @@ x-studio: &studio
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
     CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    # the Claude bridge on this computer (./studio.sh up starts it for claude-code without a token)
+    CLAUDE_BRIDGE_URL: ${CLAUDE_BRIDGE_URL:-}
+    CLAUDE_BRIDGE_TOKEN: ${CLAUDE_BRIDGE_TOKEN:-}
+    # Direct Connect: your own developer apps (./studio.sh auth youtube-app|meta-app|tiktok-app)
+    ACCOUNTS_KEY: ${ACCOUNTS_KEY:-}
+    YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+    YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+    META_APP_ID: ${META_APP_ID:-}
+    META_APP_SECRET: ${META_APP_SECRET:-}
+    TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+    TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+    DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
     LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
     TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
     KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880}

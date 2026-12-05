@@ -70,6 +70,10 @@ def _publish_block(pub: Any, where: str) -> dict[str, Any]:
         pub["slots"] = [parse_time(t).strftime("%H:%M") for t in (pub.get("slots") or ["10:30", "14:00", "17:00"])]
     except ValueError as e:
         raise ValueError(f"{where}: publish.slots: {e}") from None
+    if pub.get("days") is not None:
+        pub["days"] = check_days(pub["days"], f"{where}: publish.days")
+    if pub.get("auto") is not None and not isinstance(pub["auto"], bool):
+        raise ValueError(f"{where}: publish.auto must be true or false")
     pub["days_ahead"] = int(pub.get("days_ahead", 7))
     pub["lead_minutes"] = float(pub.get("lead_minutes", 15))
     platforms = pub.get("platforms") or []
@@ -77,6 +81,41 @@ def _publish_block(pub: Any, where: str) -> dict[str, Any]:
         raise ValueError(f"{where}: publish.platforms must be a list of {{platform: ..., account?, settings?}}")
     pub["platforms"] = platforms
     return pub
+
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")    # publish.days (absent = every day)
+
+
+def check_days(value: Any, where: str = "publish.days") -> list[str]:
+    """publish.days: a list of mon..sun (any case, or a comma string), in week order, no repeats."""
+    if isinstance(value, str):
+        value = [v for v in value.replace(" ", ",").split(",") if v]
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{where} must be a list of days: {', '.join(DAYS)}")
+    names = [str(v).strip().lower()[:3] for v in value]
+    bad = [str(v) for v, n in zip(value, names) if n not in DAYS]
+    if bad:
+        raise ValueError(f"{where}: unknown day(s) {', '.join(bad)}; use {', '.join(DAYS)}")
+    return [d for d in DAYS if d in names]
+
+
+def _check_website(value: Any, where: str) -> None:
+    """website: {url, brief, promote} (written by `channel website`)."""
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise ValueError(f"{where} must be a mapping (url, brief, promote)")
+    unknown = sorted(set(value) - {"url", "brief", "promote"})
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}; allowed: url, brief, promote")
+    url = value.get("url")
+    if not isinstance(url, str) or not re.match(r"^https?://\S+$", url):
+        raise ValueError(f"{where}.url must be an http(s) address")
+    brief = value.get("brief")
+    if brief is not None and (not isinstance(brief, str) or Path(brief).is_absolute() or ".." in Path(brief).parts):
+        raise ValueError(f"{where}.brief must be a file inside the channel folder, e.g. website.md")
+    if value.get("promote") is not None and not isinstance(value["promote"], bool):
+        raise ValueError(f"{where}.promote must be true or false")
 
 
 FORMATS = ("shorts", "long")             # keys of a channel's `formats:` block
@@ -268,6 +307,10 @@ def load_channel(file: Path) -> dict[str, Any]:
     if not isinstance(ch, dict):
         raise ValueError(f"{where}: must be a mapping of keys")
     _check_telling(ch.get("telling"), f"{where}: telling")
+    from studio.ending import check as _check_ending
+    if ch.get("ending") is not None:
+        ch["ending"] = _check_ending(ch["ending"], f"{where}: ending")
+    _check_website(ch.get("website"), f"{where}: website")
     if ch.get("planner") == "serial":       # a story of files and episodes (studio/serial.py)
         from studio.serial import validate
         if ch.get("formats"):

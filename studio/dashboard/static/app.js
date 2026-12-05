@@ -1,514 +1,534 @@
-// Reel Studio dashboard: the factory floor. Each channel is a production line (a row); the columns are
-// Up next, Making, Ready, Scheduled and Posted; every video sits where it is now. It GETs /api/status,
-// /api/videos/<id> and /media; its only writes cancel or bring back an idea (POST /api/topics/...). All text goes in through textContent (h() below), never
-// innerHTML; styles go through the CSSOM.
+// reel-studio dashboard: the shell (sidebar, top bar, router), shared helpers, and the Factory floor
+// (Lines, Needs you, Up next, Table). calendar.js draws the Publishing calendar; peek.js the side
+// peek, the channel page and Settings. Every change goes through the server's write API with the
+// page's per-run key (X-Studio-Token), and through the same commands as ./studio.sh.
 "use strict";
 
-const REFRESH_MS = 5000;
-const STAGE_WORDS = { script: "Script", review: "Review", voice: "Voice", render: "Render", publish: "Publish" };
-const KIND_WORDS = {
-  parked: "Parked", failed: "Failed", post_failed: "Post failed", post_missing: "Post missing in Postiz",
-  post_late: "Post is late", stalled: "Queue stalled", topics_low: "Running out of topics", topics_out: "Out of topics",
-};
-const PLAT_WORDS = { published: "posted", queued: "queued", failed: "failed", missing: "missing", unknown: "unknown", draft: "draft" };
-const BUCKET = { production: ["In production", "var(--prod)"], ready: ["Ready", "var(--ready)"], scheduled: ["Scheduled", "var(--sched)"],
-  live: ["Posted", "var(--live)"], attention: ["Needs you", "var(--bad)"] };
+const RS = window.RS = { token: null, data: null, error: null, ui: {}, peekList: [], timers: {}, setup: null };
+const REFRESH_MS = 15000;
+const STAGE_WORDS = { outline: "Outline", script: "Script", review: "Review", voice: "Voice", render: "Pictures and render", publish: "Publish" };
+const STATE_TAG = { scheduled: ["queued", "gray"], live: ["live", "green"], failed: ["failed", "red"], waiting: ["waits", "yellow"],
+  ready: ["ready", "blue"], making: ["making", "purple"], needs_you: ["needs you", "yellow"], stopped: ["stopped", "gray"] };
+const PLAT_NAME = { YT: "YouTube", IG: "Instagram", FB: "Facebook", TT: "TikTok", X: "X" };
 
-const state = { focus: null, data: null, video: null, error: null, lastOk: null, sel: null, ch: null, next: null, ideaErr: null };
-
-// ---------- tiny DOM helper ----------
+// ---------- DOM and formatting ----------
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k === "style") el.style.cssText = v;   // CSSOM: allowed by the page's CSP, a style attribute is not
+    else if (k === "style") el.style.cssText = v;          // CSSOM: allowed by the CSP, a style attribute is not
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? "" : v);
   }
   for (const kid of kids.flat(Infinity)) {
     if (kid === null || kid === undefined || kid === false) continue;
+    if (kid instanceof Promise) {          // a part that loads its own data (Up next, Table): a placeholder until then
+      const ph = h("div", {}, h("p", { class: "dim" }, "Loading…"));
+      kid.then((n) => ph.replaceWith(n || "")).catch((e) => ph.replaceWith(h("p", { class: "err" }, e.message)));
+      el.append(ph);
+      continue;
+    }
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
   return el;
 }
 const $ = (id) => document.getElementById(id);
-const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
-
-// ---------- time and money ----------
 const pad = (n) => String(n).padStart(2, "0");
+const money = (x) => `$${(+x || 0).toFixed(2)}`;
+const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseDay = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 function clock(iso) { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
-function when(iso, now = Date.now()) {
-  const d = new Date(iso), t = new Date(now);
+function dayName(d, opts) { return d.toLocaleDateString("en-GB", opts || { weekday: "short", day: "numeric", month: "short" }); }
+function when(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso), t = new Date();
   const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
-  const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+  const day = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" });
   return `${day} ${clock(iso)}`;
 }
-function ago(iso, now = Date.now()) {
-  const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
-  return m < 1 ? "just now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim();
+function ago(iso) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
 }
-const money = (x) => `$${(+x || 0).toFixed(2)}`;
-function secs(n) { if (n == null) return ""; return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60 ? (n % 60) + " s" : ""}`.trim(); }
-function dur(n) {
-  if (n == null) return "";
-  if (n < 60) return `${n} s`;
-  const m = Math.floor(n / 60);
-  if (n < 3600) return m < 5 && n % 60 ? `${m} min ${n % 60} s` : `${m} min`;
-  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-}
-function chColor(slug) {
-  let x = 0; for (const c of slug) x = (x * 31 + c.charCodeAt(0)) % 360;
-  return { a: `hsl(${x} 62% 50%)`, b: `hsl(${(x + 40) % 360} 58% 18%)` };
-}
+function len(s) { if (s == null) return "—"; s = Math.round(s); return `${Math.floor(s / 60)}:${pad(s % 60)}`; }
+function tag(state) { const [w, c] = STATE_TAG[state] || [state, "gray"]; return h("span", { class: `tag ${c}` }, w); }
+function chName(slug) { const c = (RS.data?.channels || []).find((x) => x.slug === slug); return c ? c.name : slug; }
+function chColor(slug) { const i = (RS.data?.channels || []).findIndex((x) => x.slug === slug); return `c${(i < 0 ? 0 : i) % 8}`; }
+const icon = (d) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("width", "15"); s.setAttribute("height", "15"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2.2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  s.setAttribute("aria-hidden", "true"); for (const p of d.split("|")) { const e = document.createElementNS("http://www.w3.org/2000/svg", "path"); e.setAttribute("d", p); s.append(e); } return s; };
+const ICONS = { floor: "M3 20V10l6 4v-4l6 4V5h6v15z", cal: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1z" };
 
-// ---------- shaping: where each video is ----------
-function placed(d) {
-  // every video once, at the station it is at; a failed post marks the video, it does not move it
-  const map = new Map();
-  const put = (v, at) => { if (v.id && !map.has(v.id)) map.set(v.id, { ...v, at, issue: null }); };
-  d.production.forEach((v) => put(v, v.stage || "script"));
-  d.ready.forEach((v) => put(v, "ready"));
-  d.scheduled.forEach((v) => put(v, "sched"));
-  d.live.forEach((v) => put(v, "live"));
-  d.attention.forEach((a) => {
-    if (!a.id) return;
-    if (map.has(a.id)) map.get(a.id).issue = a;
-    else map.set(a.id, { ...a, at: a.stage || "script", issue: a });
-  });
-  return [...map.values()];
+// ---------- talking to the server ----------
+async function api(path) {
+  const r = await fetch(path, { cache: "no-store" });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { data });
+  return data;
 }
-// the floor has five columns; every working step (script, review, voice, render, publish) is one "Making"
-// column, and the card says which step the video is at
-function stationList() {
-  return [
-    { key: "next", label: "Up next", color: "var(--mute)" },
-    { key: "make", label: "Making", color: "var(--prod)", work: true },
-    { key: "ready", label: "Ready", color: "var(--ready)" },
-    { key: "sched", label: "Scheduled", color: "var(--sched)" },
-    { key: "live", label: "Posted", color: "var(--live)" },
-  ];
+async function hello() {
+  const d = await api("/api/hello");
+  RS.token = d.token; RS.setup = d.setup;
 }
-const running = (v) => v.job && v.job.status === "running";
-const column = (v) => ["ready", "sched", "live"].includes(v.at) ? v.at : "make";
-const hasScript = (v) => v.at !== "script" || (v.job && v.job.status === "done");
-function pace(c) {
-  const f = c.formats || [];
-  return { made: f.reduce((a, x) => a + (x.made_today || 0), 0), per: f.reduce((a, x) => a + (+x.per_day || 0), 0),
-    slots: [...new Set(f.flatMap((x) => x.slots || []))], plats: [...new Set(f.flatMap((x) => x.platforms || []))] };
+async function post(path, body, raw) {
+  if (!RS.token) await hello();
+  const send = () => fetch(path, { method: "POST", headers: raw ? { "Content-Type": raw.type || "application/octet-stream", "X-Studio-Token": RS.token }
+    : { "Content-Type": "application/json", "X-Studio-Token": RS.token }, body: raw ? raw : JSON.stringify(body || {}) });
+  let r = await send();
+  if (r.status === 403) { await hello(); r = await send(); }          // the server restarted: a new key
+  const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+  if (!r.ok || data.ok === false) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { data });
+  return data;
 }
-
-// ---------- top bar ----------
-function topBar(d) {
-  const on = d.channels.filter((c) => c.enabled);
-  const auto = $("auto");
-  auto.className = `auto ${on.length ? "on" : ""}`;
-  auto.textContent = on.length ? `Autopilot on · ${on.length} of ${d.channels.length} line${d.channels.length === 1 ? "" : "s"} on` : "Autopilot off · every line is off";
-  $("svc").replaceChildren(...d.services.map((s) => h("span", { class: `sv ${s.state}`, title: `${s.name}: ${s.note}` }, s.name)));
-  const b = d.spend.budget;
-  $("spend").replaceChildren("Spend today ", h("b", { class: "mono" }, money(d.spend.today)), b ? ` of ${money(b)}` : "",
-    b ? h("span", { class: "meter" }, h("i", { style: `width:${Math.min(100, d.spend.today / b * 100)}%` })) : null);
-}
-
-// ---------- the floor ----------
-function thumb(v) {
-  const col = chColor(v.channel);
-  return h("span", { class: "thumb", style: `background:linear-gradient(160deg,${col.a},${col.b})` },
-    v.cover ? h("img", { src: v.cover, alt: "", loading: "lazy" }) : null);
-}
-function card(v) {
-  const run = running(v);
-  let meta;
-  if (v.issue) meta = h("span", { class: "why" }, `${KIND_WORDS[v.issue.kind] || "Needs you"}${v.issue.platform ? " · " + v.issue.platform : ""}`);
-  else if (v.at === "ready") meta = v.slot_at ? `takes ${when(v.slot_at)}` : (v.waiting || "waiting for a slot");
-  else if (v.at === "sched") meta = `goes out ${when(v.slot_at)}`;
-  else if (v.at === "live") meta = `posted ${when(v.slot_at)}`;
-  else if (run) meta = `${STAGE_WORDS[v.at] || v.at} · working ${ago(v.job.since)}`;
-  else meta = `${STAGE_WORDS[v.at] || v.at} · ${v.job && v.job.status === "retrying" ? "retrying" : v.job && v.job.status === "waiting" ? "waiting" : "queued"}`;
-  const btn = h("button", { class: `card ${v.issue ? "bad" : ""} ${run ? "run" : ""} ${state.sel === v.id ? "on" : ""}`, title: v.title, onclick: () => go(`#/video/${v.id}`) },
-    thumb(v),
-    h("span", { class: "cb" }, h("span", { class: "ct" }, v.episode ? `Ep ${v.episode} · ${v.title}` : v.title), h("span", { class: "cm" }, meta)),
-    run ? h("span", { class: "belt", "aria-hidden": "true" }) : null);
-  if (!hasScript(v)) return btn;
-  return h("div", { class: "cardw" }, btn,
-    h("button", { class: "sbtn", onclick: () => go(`#/video/${v.id}/script`) }, "📄 Read the script"));
-}
-function nextCell(d, c) {
-  if (!c.enabled) return h("div", { class: "nx off" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Turn it on with"), h("code", {}, `./studio.sh channel on ${c.slug}`));
-  if (c.season) {
-    const nx = c.season.episodes.find((e) => e.state === "todo");
-    return h("button", { class: "nx", onclick: () => go(`#/next/${c.slug}`), title: "See the season's episodes" },
-      h("b", {}, nx ? `Ep ${nx.n}` : "Season done"), h("span", {}, nx ? nx.title : `Season ${c.season.n} is all made`),
-      h("span", { class: "dim" }, `Season ${c.season.n} · ${c.season.posted}/${c.season.total} posted`), h("span", { class: "more" }, "See them →"));
+const run = (argv) => post("/api/run", { argv });
+function shellArgs(cmd) {      // "./studio.sh story redo 12 --notes \"x y\"" -> ["story", "redo", "12", "--notes", "x y"]
+  const out = []; let cur = "", q = null, has = false;
+  for (const ch of cmd.replace(/^\.\/studio\.sh\s+/, "")) {
+    if (q) { if (ch === q) q = null; else cur += ch; }
+    else if (ch === '"' || ch === "'") { q = ch; has = true; }
+    else if (/\s/.test(ch)) { if (cur || has) out.push(cur); cur = ""; has = false; }
+    else cur += ch;
   }
-  const g = (d.upnext || []).filter((x) => x.channel === c.slug);
-  const first = g.flatMap((x) => x.topics)[0];
-  const left = g.reduce((a, x) => a + x.left, 0);
-  return h("button", { class: `nx ${left < 3 ? "low" : ""}`, onclick: () => go(`#/next/${c.slug}`), title: "See the ideas waiting" },
-    h("b", {}, `${left} idea${left === 1 ? "" : "s"}`), first ? h("span", {}, first) : null,
-    g[0] ? h("span", { class: "dim" }, g[0].why) : null, left ? h("span", { class: "more" }, "See them →") : null);
+  if (cur || has) out.push(cur);
+  return out;
 }
-function floor(d) {
-  const st = stationList(), all = placed(d);
-  const lines = state.ch ? d.channels.filter((c) => c.slug === state.ch) : d.channels;
-  const grid = h("div", { class: "grid", style: "grid-template-columns:170px minmax(160px, 1.2fr) minmax(190px, 1.5fr) minmax(190px, 1.5fr) minmax(120px, 1fr) minmax(120px, 1fr)" });
-  // station headers
-  grid.append(h("div", { class: "corner" }, h("span", {}, "Line"), h("span", { class: "dim" }, "station →")));
-  st.forEach((s, i) => {
-    const here = all.filter((v) => column(v) === s.key && lines.some((c) => c.slug === v.channel));
-    const busy = here.some(running);
-    const n = s.key === "next" ? lines.reduce((a, c) => a + (c.topics_left || 0), 0) : here.length;
-    grid.append(h("div", { class: `stn ${busy ? "busy" : ""}`, style: `--k:${s.color}` },
-      h("span", { class: "sn" }, h("span", { class: "idx mono" }, String(i).padStart(2, "0")), s.label),
-      h("b", { class: "mono" }, String(n)),
-      h("span", { class: "sl" }, s.key === "next" ? "ideas waiting" : s.key === "live" ? "last 24 h" : busy ? "working now" : s.work ? "idle" : "")));
+async function attempt(fn, okText) {
+  try { const res = await fn(); if (okText) toast(typeof okText === "function" ? okText(res) : okText); return res; }
+  catch (e) { toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return null; }
+}
+
+// ---------- toast, dialogs, menus, cards ----------
+function toast(text, opts = {}) {
+  document.querySelectorAll(".toast").forEach((t) => t.remove());
+  const el = h("div", { class: `toast${opts.err ? " err" : ""}`, role: "status" }, h("span", {}, text),
+    opts.undo ? h("button", { onclick: () => { el.remove(); opts.undo(); } }, "Undo") : null,
+    h("button", { "aria-label": "Close", onclick: () => el.remove() }, "×"));
+  document.body.append(el);
+  setTimeout(() => el.remove(), opts.err ? 9000 : 6000);
+}
+function dialog(build) {
+  return new Promise((resolve) => {
+    const close = (v) => { veil.remove(); document.removeEventListener("keydown", key, true); resolve(v); };
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(null); } };
+    const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true" });
+    const veil = h("div", { class: "veil", onclick: (e) => { if (e.target === veil) close(null); } }, box);
+    build(box, close);
+    document.body.append(veil);
+    document.addEventListener("keydown", key, true);
+    (box.querySelector("[autofocus]") || box.querySelector("button"))?.focus();
   });
-  // one row per channel
-  for (const c of lines) {
-    const p = pace(c), col = chColor(c.slug);
-    const mine = all.filter((v) => v.channel === c.slug);
-    const ls = lineState(d, c, mine);
-    grid.append(h("button", { class: `line ${c.enabled ? "" : "stopped"} ${state.ch === c.slug ? "on" : ""}`, onclick: () => go(state.ch === c.slug ? "#/" : `#/channel/${c.slug}`) },
-      h("span", { class: "lh" }, h("span", { class: "sw", style: `background:linear-gradient(140deg,${col.a},${col.b})` }, c.name[0]),
-        h("span", { class: "ln" }, h("b", {}, c.name), h("span", { class: `lamp ${ls.cls}` }, ls.text))),
-      ls.why ? h("span", { class: "lwhy" }, ls.why) : null,
-      h("span", { class: "pace" }, h("span", { class: "dim" }, "Today"), h("b", { class: "mono" }, `${p.made}/${p.per || "–"}`),
-        h("span", { class: "bar" }, h("i", { style: `width:${p.per ? Math.min(100, p.made / p.per * 100) : 0}%` }))),
-      h("span", { class: "dim small" }, [c.kind === "series" ? "Series" : null, p.slots.length ? `slots ${p.slots.join(", ")}` : null].filter(Boolean).join(" · "))));
-    if (!c.enabled && !mine.length) {          // a stopped, empty line: one calm banner across the stations
-      grid.append(h("div", { class: "cell stopped span", style: `grid-column: span ${st.length}` },
-        h("div", { class: "offnote" }, h("b", {}, "Line stopped"), h("span", { class: "dim" }, "Nothing is made on this line until you turn it on:"),
-          h("code", {}, `./studio.sh channel on ${c.slug}`))));
-      continue;
-    }
-    st.forEach((s) => {
-      const here = mine.filter((v) => column(v) === s.key);
-      grid.append(h("div", { class: `cell ${c.enabled ? "" : "stopped"} ${s.work && here.some(running) ? "hot" : ""}` },
-        s.key === "next" ? nextCell(d, c) : here.map(card)));
-    });
-  }
-  const totals = { work: all.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue).length, run: all.filter(running).length,
-    issues: all.filter((v) => v.issue).length + d.attention.filter((a) => !a.id).length };
-  const c = state.ch ? d.channels.find((x) => x.slug === state.ch) : null;
-  const says = roccoSays(d, lines, all, totals);
-  $("floor").replaceChildren(
-    h("div", { class: "fhead" },
-      h("div", { class: "hello" },
-        h("img", { class: `pose ${says.pose}`, src: `/static/rocco-${says.pose}.png`, alt: "" }),
-        h("div", { class: "say" },
-          h("span", { class: "who" }, "Rocco"),
-          h("h1", {}, c ? c.name : "Factory floor"),
-          h("p", {}, says.text),
-          c ? h("button", { class: "chip", onclick: () => go("#/") }, "Show every channel") : null)),
-      h("div", { class: "kpis" },
-        kpi("On the line", totals.work, `${totals.run} working now`, "var(--prod)"),
-        kpi("Ready to go out", all.filter((v) => v.at === "ready").length, "waiting for a slot", "var(--ready)"),
-        kpi("Scheduled", all.filter((v) => v.at === "sched").length, nextPost(all), "var(--sched)"),
-        kpi("Needs you", totals.issues, totals.issues ? "see the red cards" : "all clear", "var(--bad)"))),
-    ...[issuesBox(d)].filter(Boolean),
-    h("div", { class: "gridwrap" }, grid));
 }
-// what Rocco says above the floor: one or two plain sentences, and a pose that matches
-function roccoSays(d, lines, all, totals) {
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const mine = all.filter((v) => lines.some((c) => c.slug === v.channel));
-  const run = mine.filter(running);
-  const off = lines.filter((c) => !c.enabled).map((c) => c.name);
-  const ready = mine.filter((v) => v.at === "ready").length, sched = mine.filter((v) => v.at === "sched").length;
+function confirmBox({ title, text, ok = "OK", danger = false }) {
+  return dialog((box, close) => box.append(h("h3", {}, title), text ? h("p", {}, text) : null,
+    h("div", { class: "acts" }, h("button", { class: "btn", autofocus: true, onclick: () => close(false) }, "Cancel"),
+      h("button", { class: `btn ${danger ? "danger" : "primary"}`, onclick: () => close(true) }, ok))));
+}
+function promptBox({ title, text, label, value = "", ok = "Save", multiline = false }) {
+  return dialog((box, close) => {
+    const input = multiline ? h("textarea", { autofocus: true, "aria-label": label || title }, value)
+      : h("input", { autofocus: true, value, "aria-label": label || title, style: "width:100%" });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !multiline) close(input.value); });
+    box.append(h("h3", {}, title), text ? h("p", {}, text) : null, input,
+      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(null) }, "Cancel"),
+        h("button", { class: "btn primary", onclick: () => close(input.value) }, ok)));
+  });
+}
+function closePops() { document.querySelectorAll(".menu, .card-pop").forEach((m) => m.remove()); document.querySelectorAll(".sel").forEach((e) => e.classList.remove("sel")); }
+function place(el, x, y) {
+  document.body.append(el);
+  const r = el.getBoundingClientRect();
+  el.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+}
+function menu(x, y, items) {
+  closePops();
+  const el = h("div", { class: "menu", role: "menu" }, items.filter(Boolean).map((it) => it === "-" ? h("div", { class: "sep" })
+    : it.head ? h("div", { class: "mh" }, it.head) : it.node ? it.node
+    : h("button", { role: "menuitem", disabled: it.disabled, onclick: (e) => { e.stopPropagation(); closePops(); it.do(); } }, h("span", {}, it.label), it.key ? h("kbd", {}, it.key) : "")));
+  place(el, x, y);
+  el.querySelector("button")?.focus();
+  return el;
+}
+function popCard(anchor, ...kids) {
+  closePops();
+  anchor.classList.add("sel");
+  const r = anchor.getBoundingClientRect();
+  const el = h("div", { class: "card-pop", role: "dialog" }, ...kids);
+  place(el, r.right + 8 + 320 > innerWidth ? r.left - 328 : r.right + 8, r.top);
+  return el;
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .card-pop, .veil")) closePops(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
+
+// ---------- actions (needs, cards) ----------
+async function doAction(a, need) {
+  if (a.do === "open") return openRef(a.open);
+  if (a.do === "dismiss") { await attempt(() => post("/api/needs/dismiss", { key: need.key }), "Hidden until tomorrow."); return refresh(); }
+  if (a.do === "terminal" && !a.api) return showCommand(a);
+  if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: need ? need.what : "", ok: a.label }))) return;
+  if (a.api) {
+    const res = await attempt(() => post(a.api, a.body || {}), a.do === "terminal" ? null : "Done.");
+    if (res && res.url) { window.open(res.url, "_blank", "noopener"); toast("Sign in in the new window. This page picks it up when you are done."); }
+    if (a.open) openRef(a.open);
+    return refresh();
+  }
+  let cmd = a.command;
+  if (a.do === "prompt") {
+    const v = await promptBox({ title: a.label, text: a.prompt, multiline: !a.template, value: a.template ? String(need?.limit_usd ? need.limit_usd * 2 : "") : "" });
+    if (v === null || v === "") return;
+    cmd = a.template ? a.template.replace("{value}", v) : cmd.replace('"..."', JSON.stringify(v));
+  }
+  if (a.open) openRef(a.open);
+  if (!cmd) return;
+  await attempt(() => run(shellArgs(cmd)), (r) => r.note || "Done.");
+  refresh();
+}
+function showCommand(a) {
+  dialog((box, close) => box.append(h("h3", {}, a.label),
+    h("p", {}, "This one asks for a key or opens a sign-in, so it runs in a terminal, in the reel-studio folder:"),
+    h("pre", { class: "mono", style: "background:#111;border:1px solid #2F2F2F;border-radius:6px;padding:8px 10px;white-space:pre-wrap" }, a.command),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { navigator.clipboard?.writeText(a.command); toast("Copied."); } }, "Copy command"),
+      h("button", { class: "btn primary", onclick: () => close(true) }, "Done"))));
+}
+function openRef(ref) {
+  if (!ref) return;
+  const [kind, id] = ref.split(":");
+  if (kind === "video") RS.openPeek?.({ video: +id });
+  else if (kind === "post") RS.openPeek?.({ post: +id });
+  else if (kind === "upnext") location.hash = `#/floor/upnext`;
+  else if (kind === "account") location.hash = "#/settings/connections";
+}
+
+// ---------- usage counts (docs/telemetry.md): only the page's shape ----------
+function track(event, props) { post("/api/track", { event, props: props || {} }).catch(() => {}); }
+
+// ---------- sidebar and top bar ----------
+function sidebar() {
+  const d = RS.data, route = RS.route || [];
+  const on = (r) => route[0] === r ? "nav on" : "nav";
+  const needs = d?.figures?.needs || 0;
+  const flagWord = { off: "off", account_signed_out: "signed out", ideas_low: "few ideas", story_failed: "failed", review: "review", spend_limit: "limit" };
+  const side = $("side");
+  side.replaceChildren(h("div", { style: "display:contents" },
+    h("a", { class: "brand", href: "#/floor" }, h("span", { class: "r" }, "r"), h("b", {}, "reel-studio")),
+    h("a", { class: on("floor"), href: "#/floor" }, icon(ICONS.floor), h("span", { class: "grow" }, "Factory floor"), needs ? h("span", { class: "flag" }, String(needs)) : null),
+    h("a", { class: on("calendar"), href: "#/calendar" }, icon(ICONS.cal), h("span", { class: "grow" }, "Publishing calendar")),
+    h("a", { class: route[0] === "settings" && route[1] === "connections" ? "nav on" : "nav", href: "#/settings/connections" }, icon(ICONS.link), h("span", { class: "grow" }, "Connections"),
+      (d?.needs || []).some((n) => n.kind === "account_signed_out") ? h("span", { class: "ndot" }) : null),
+    h("a", { class: route[0] === "settings" && route[1] !== "connections" ? "nav on" : "nav", href: "#/settings/general" }, icon(ICONS.gear), h("span", { class: "grow" }, "Settings")),
+    h("span", { class: "head" }, "Channels"),
+    (d?.channels || []).map((c, i) => h("a", { class: `${route[0] === "channel" && route[1] === c.slug ? "nav on" : "nav"} chan`, href: `#/channel/${c.slug}` },
+      h("span", { class: `cdot c${i % 8}` }), h("span", { class: "grow" }, c.name),
+      (c.flags || []).length ? h("span", { class: `flag${c.flags.some((f) => ["account_signed_out", "story_failed"].includes(f)) ? " red" : ""}` },
+        flagWord[c.flags.find((f) => f !== "off") || c.flags[0]] || "") : null)),
+    h("a", { class: "nav chan", href: RS.setup || "http://localhost:4019/?mode=channel", target: "_blank", rel: "noopener",
+      title: "Opens the setup chat (./setup.sh --gui) to add a channel" }, h("span", { class: "grow faint" }, "+ New channel"))));
+}
+function topbar(crumbs) {
+  const d = RS.data;
+  const dots = (d?.services || []).map((s) => {
+    const name = s.name === "Postiz" ? "Publisher" : s.name, bad = s.state === "down", warn = s.state === "warn";
+    return h("button", { class: `sdot${bad ? " bad" : warn ? " warn" : ""}`, onclick: (e) => popCard(e.currentTarget,
+      h("h4", {}, bad && s.name === "Postiz" ? "Postiz isn't answering" : `${name} · ${bad ? "not working" : warn ? "stuck" : "working"}`),
+      h("p", { class: "meta" }, bad && s.name === "Postiz" ? "Nothing is lost: posts wait and try again." : s.note),
+      bad || warn ? [h("p", { class: "mono small" }, "./studio.sh doctor"),
+        h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { navigator.clipboard?.writeText("./studio.sh doctor"); toast("Copied."); } }, "Copy command"),
+          h("button", { class: "btn", onclick: () => { closePops(); refresh(); } }, "Check again"))] : null) }, h("i"), name);
+  });
+  return h("div", { class: "crumbs" }, h("span", {}, crumbs), h("span", { class: "sp" }), h("div", { class: "dots" }, dots),
+    h("span", { class: "mono small" }, new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })));
+}
+
+// ---------- Factory floor ----------
+function roccoSays(d) {
+  const f = d.figures || {};
   const parts = [];
-  let pose = "wave";
-  if (totals.issues) { parts.push(`${plural(totals.issues, "thing needs", "things need")} you: see the red cards.`); pose = "read"; }
-  if (run.length) {
-    const names = [...new Set(run.map((v) => `${(STAGE_WORDS[v.at] || v.at).toLowerCase()} for ${(d.channels.find((c) => c.slug === v.channel) || {}).name || v.channel}`))];
-    parts.push(`I'm working on the ${names.join(", the ")} now.`);
-    if (pose === "wave") pose = "think";
-  } else parts.push("Nothing is being made this minute.");
-  if (ready || sched) {
-    parts.push([ready ? `${plural(ready, "video is", "videos are")} ready and waiting for a slot` : null,
-      sched ? `${plural(sched, "is", "are")} scheduled` : null].filter(Boolean).join(", and ") + ".");
-    if (pose === "wave") pose = "cheer";
-  }
-  if (off.length) parts.push(`${off.join(" and ")} ${off.length === 1 ? "is" : "are"} off.`);
-  return { text: parts.join(" "), pose };
+  if (f.planned_today) parts.push(`${f.made_today} of ${f.planned_today} made today.`);
+  const busy = (d.production || []).find((v) => v.job && v.job.status === "running");
+  if (busy) parts.push(`${busy.title} is at ${(STAGE_WORDS[busy.stage] || busy.stage).toLowerCase()}.`);
+  const n = d.needs || [];
+  if (n.length === 1) parts.push(`One thing needs you: ${n[0].title.toLowerCase()}.`);
+  else if (n.length > 1) parts.push(`${n.length} things need you: ${n.slice(0, 2).map((x) => x.title.toLowerCase()).join(n.length > 2 ? ", " : " and ")}${n.length > 2 ? " and more" : ""}.`);
+  else if (!f.lines_on) parts.push("Every line is off. Turn one on and I start making videos.");
+  else parts.push("Nothing needs you. I'm taking five until the next video is done.");
+  return h("div", { class: "rocco" }, h("img", { src: "/static/rocco-head.png", alt: "" }), h("div", {}, h("b", {}, "Rocco says"), parts.join(" ")));
 }
-// what the line is doing right now: off, working (a job runs), queued (a video waits for a worker) or idle (and why)
-function lineState(d, c, mine) {
-  if (!c.enabled) return { cls: "", text: "Off", why: null };
-  const run = mine.filter(running);
-  if (run.length) return { cls: "on", text: `Working · ${[...new Set(run.map((v) => STAGE_WORDS[v.at] || v.at))].join(", ")}`, why: null };
-  const made = mine.filter((v) => !["ready", "sched", "live"].includes(v.at) && !v.issue);
-  if (made.length) return { cls: "wait", text: "Queued", why: made[0].job && made[0].job.reason ? made[0].job.reason : "waiting for a free worker" };
-  const g = (d.upnext || []).find((x) => x.channel === c.slug);
-  return { cls: "idle", text: "Idle", why: g ? g.why : c.season ? "waiting for the next episode to start" : null };
+function figures(d) {
+  const f = d.figures || {};
+  const fig = (label, big, small, onclick, alert) => h("button", { class: `fig${alert ? " alert" : ""}`, onclick }, h("span", {}, label), h("b", {}, big, small ? h("small", {}, small) : null));
+  return h("div", { class: "figs" },
+    fig("Autopilot", `${f.lines_on} of ${f.lines}`, "lines on", () => (location.hash = "#/floor/lines")),
+    fig("Made today", `${f.made_today}`, f.planned_today ? `of ${f.planned_today}` : "", () => (location.hash = "#/floor/table")),
+    fig("Spend today", money(f.spend_today), f.budget_today != null ? `of ${money(f.budget_today)}` : "no limit", (e) => spendCard(e.currentTarget, d)),
+    fig("Needs you", `${f.needs}`, "", () => (location.hash = "#/floor/needs"), f.needs > 0));
 }
-function kpi(label, n, sub, k) { return h("div", { class: "kpi", style: `--k:${k}` }, h("span", { class: "kl" }, label), h("b", { class: "mono" }, String(n)), h("span", { class: "dim" }, sub)); }
-function nextPost(all) {
-  const n = all.filter((v) => v.at === "sched" && v.slot_at).sort((a, b) => a.slot_at.localeCompare(b.slot_at))[0];
-  return n ? `next ${when(n.slot_at)}` : "nothing booked";
+function spendCard(anchor, d) {
+  popCard(anchor, h("h4", {}, "Spend today"), h("p", { class: "meta" }, `${money(d.figures.spend_today)}${d.figures.budget_today != null ? ` of ${money(d.figures.budget_today)}` : ", no daily limit"}`),
+    h("div", { class: "kv" }, (d.channels || []).map((c) => [h("span", {}, c.name), h("span", {}, `${money(c.spend_week)} this week`)])),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => setBudget() }, "Set the daily limit")));
 }
-function issuesBox(d) {
-  const general = d.attention.filter((a) => !a.id && (!state.ch || !a.channel || a.channel === state.ch));
-  if (!general.length) return null;
-  return h("div", { class: "issues" }, general.map((a) => h("div", { class: "issue" }, h("b", {}, a.title), h("span", {}, a.reason))));
+async function setBudget(slug) {
+  const v = await promptBox({ title: slug ? `Daily limit for ${chName(slug)}` : "Daily spend limit", text: "US dollars a day. Scripts wait until midnight once it is reached.", value: String(RS.data?.figures?.budget_today ?? "") });
+  if (v === null || v === "") return;
+  await attempt(() => run(["budget", "set", "--daily", v, ...(slug ? ["--channel", slug] : [])]), `Daily limit set to $${v}.`);
+  refresh();
+}
+function gettingStarted(d) {
+  if (RS.ui.getting_started_hidden) return null;
+  const any = (k) => (d[k] || []).length > 0;
+  const steps = [
+    ["Turn a line on", (d.figures?.lines_on || 0) > 0, "#/floor/lines"],
+    ["Watch your first video", any("ready") || any("scheduled") || any("live"), "#/floor/table"],
+    ["Book a post on the calendar", any("scheduled") || any("live"), "#/calendar"],
+    ["Connect an account", !!d.postiz?.enabled || (d.needs || []).every((n) => n.kind !== "account_signed_out") && !!RS.ui.connected_once, "#/settings/connections"],
+  ];
+  if (steps.every((s) => s[1])) return null;
+  return h("div", { class: "gs" }, h("div", { class: "row" }, h("b", {}, "Getting started"), h("span", { class: "dim small" }, `${steps.filter((s) => s[1]).length} of ${steps.length}`),
+    h("span", { style: "flex:1" }), h("button", { class: "btn ghost sm", onclick: async () => { await post("/api/ui", { key: "getting_started_hidden", value: true }); RS.ui.getting_started_hidden = true; render(); } }, "Hide")),
+    h("ol", {}, steps.map(([t, done, href]) => h("li", { class: done ? "done" : "" }, h("i"), done ? t : h("a", { href }, t)))));
+}
+function floorPage(tab) {
+  const d = RS.data;
+  const needsN = (d.needs || []).length;
+  const tabs = [["lines", "Lines"], ["needs", "Needs you"], ["upnext", "Up next"], ["table", "Table"]];
+  const body = tab === "needs" ? needsTab(d) : tab === "upnext" ? upnextTab() : tab === "table" ? tableTab() : linesTab(d);
+  return h("div", {}, topbar("Factory floor"),
+    h("div", { class: "page wide" },
+      h("h1", { class: "title" }, "Factory floor"),
+      h("p", { class: "lede" }, "Each channel is a line. Every video sits where it is now, from the next idea to posted."),
+      roccoSays(d), figures(d), gettingStarted(d),
+      h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, w]) => h("a", { href: `#/floor/${k}`, role: "tab", class: tab === k ? "on" : "", "aria-selected": String(tab === k) },
+        w, k === "needs" && needsN ? h("span", { class: "count" }, String(needsN)) : null))),
+      body));
 }
 
-// ---------- factory log ----------
+// Lines: one row per channel, columns from the next idea to posted.
+function linesTab(d) {
+  const cols = ["Up next", "Making", "Ready", "Scheduled", "Posted, 24 h"];
+  const rows = (d.channels || []).map((c, i) => {
+    const mine = (k) => (d[k] || []).filter((v) => v.channel === c.slug);
+    const up = (d.upnext || []).filter((g) => g.channel === c.slug);
+    const fm = c.formats?.[0] || {};
+    const meta = [fm.per_day ? `${fm.per_day} a day` : fm.per_week ? `${fm.per_week} a week` : null, fm.format, c.kind === "series" ? "series" : null].filter(Boolean).join(" · ");
+    const cell = (items, fn, max = 4) => h("td", {}, items.slice(0, max).map(fn), items.length > max ? h("span", { class: "more" }, `+ ${items.length - max} more`) : null);
+    const ideas = c.kind === "series" ? (c.season?.episodes || []).filter((e) => e.state === "todo").map((e) => ({ topic: `Ep ${e.n} · ${e.title}`, series: true }))
+      : up.flatMap((g) => g.topics.map((t) => ({ topic: t, channel: c.slug })));
+    const off = !c.enabled;
+    return h("tr", {},
+      h("td", {}, h("div", { class: "lname" }, h("span", { class: `cdot c${i % 8}` }), h("a", { href: `#/channel/${c.slug}` }, c.name)),
+        h("div", { class: "lmeta" }, meta || "—"), off ? h("span", { class: "tag gray" }, "off") : h("span", { class: "tag green" }, "on")),
+      off ? h("td", { colspan: "5" }, h("div", { class: "off-note" }, `${c.name} is off. `, h("code", {}, `./studio.sh channel on ${c.slug}`), " or ",
+        h("button", { class: "btn sm", onclick: () => lineOn(c.slug, true) }, "Turn on"), " ", h("button", { class: "btn sm ghost", onclick: (e) => offCard(e.currentTarget, c, ideas.length) }, "What happens?")))
+      : [cell(ideas, (t, n) => h("button", { class: "item", onclick: (e) => ideaCard(e.currentTarget, c, t, n) }, h("span", { class: "t" }, t.topic), h("span", { class: "m" }, n === 0 ? "next" : `idea ${n + 1}`)), 3),
+        cell(mine("production"), (v) => h("button", { class: "item", onclick: (e) => makingCard(e.currentTarget, v) }, h("span", { class: "t" }, v.title),
+          h("span", { class: "m" }, (STAGE_WORDS[v.stage] || v.stage).toLowerCase(), v.job?.status === "running" ? "· working" : v.job?.status === "waiting" ? "· waiting" : ""),
+          h("span", { class: "bar" }, h("i", { style: `width:${Math.round(((v.stage_index || 0) + (v.job?.status === "running" ? .5 : 0)) / Math.max(1, (v.stages || []).length) * 100)}%` })))),
+        cell(mine("ready").concat(mine("attention").filter((v) => v.id)), (v) => h("button", { class: "item", onclick: (e) => v.kind ? needCardFor(e.currentTarget, v) : readyCard(e.currentTarget, v) },
+          h("span", { class: "t" }, v.title), h("span", { class: "m" }, v.kind ? tag("needs_you") : "ready", v.waiting && !v.kind ? `· ${v.waiting}` : ""))),
+        cell(mine("scheduled"), (v) => h("button", { class: "item", onclick: () => RS.openPeek({ video: v.id }) }, h("span", { class: "t" }, v.title), h("span", { class: "m" }, when(v.slot_at)))),
+        cell(mine("live"), (v) => h("button", { class: "item live", onclick: () => RS.openPeek({ video: v.id }) }, h("span", { class: "t" }, v.title), h("span", { class: "m" }, `live · ${clock(v.slot_at)}`)), 3)]);
+  });
+  return h("div", {}, h("div", { class: "board" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Line"), cols.map((c) => h("th", {}, c)))),
+    h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colspan: "6" }, h("div", { class: "empty" }, "No channels yet. ", h("a", { href: RS.setup, target: "_blank" }, "Add one in the setup chat."))))))),
+    factoryLog(d));
+}
+async function lineOn(slug, on) {
+  await attempt(() => run(["channel", on ? "on" : "off", slug]), on ? `${chName(slug)} is on.` : `${chName(slug)} is off.`);
+  refresh();
+}
+function offCard(anchor, c, ideas) {
+  const fm = c.formats?.[0] || {};
+  popCard(anchor, h("h4", {}, `${c.name} is off`), h("p", { class: "meta" }, `Nothing is made or posted. ${ideas} ideas wait.${fm.per_day ? ` Turning it on starts ${fm.per_day} videos a day.` : ""}`),
+    h("div", { class: "acts" }, h("button", { class: "btn primary", onclick: () => lineOn(c.slug, true) }, "Turn on"),
+      h("a", { class: "btn", href: `#/channel/${c.slug}` }, "Channel settings")),
+    h("p", { class: "faint small" }, `Same as ./studio.sh channel on ${c.slug}.`));
+}
+function ideaCard(anchor, c, t, n) {
+  if (t.series) return popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · a series keeps its episode order.`));
+  popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · idea ${n + 1} in line`),
+    h("div", { class: "acts" }, n > 0 ? h("button", { class: "btn", onclick: async () => { await attempt(() => post("/api/topics/move", { channel: c.slug, topic: t.topic, to: 1 }), "It is made next."); refresh(); } }, "Make it next") : null,
+      h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: "Remove this idea?", text: t.topic, ok: "Remove" })) { await attempt(() => post("/api/topics/cancel", { channel: c.slug, topic: t.topic }), "Removed."); refresh(); } } }, "Remove")),
+    h("p", { class: "faint small" }, "Ideas can't go on the calendar: only finished videos get a time."));
+}
+function makingCard(anchor, v) {
+  const stages = v.stages || [];
+  popCard(anchor, h("h4", {}, h("a", { href: "#", onclick: (e) => { e.preventDefault(); RS.openPeek({ video: v.id }); } }, v.title)),
+    h("p", { class: "meta" }, `${chName(v.channel)} · started ${clock(v.started)}`),
+    h("div", {}, stages.map((s, i) => h("div", { class: "plat" }, h("span", { class: "p" }, i < v.stage_index ? "✓" : i === v.stage_index ? "•" : ""),
+      h("span", { class: i > v.stage_index ? "faint" : "" }, STAGE_WORDS[s] || s), h("span", { class: "dim small" },
+        i < v.stage_index ? "done" : i === v.stage_index ? (v.job?.status === "running" ? "working" : v.job?.reason || "next") : "")))),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => RS.openPeek({ video: v.id, focus: "script" }) }, "Read the script"),
+      h("button", { class: "btn", onclick: () => stopVideo(v.id, v.title) }, "Stop making it")));
+}
+async function stopVideo(id, title) {
+  const pre = await attempt(() => run(["story", "stop", String(id), "--dry-run"]));
+  if (!pre) return;
+  if (!(await confirmBox({ title: `Stop making "${title}"?`, text: `${money(pre.spent_usd)} was already spent on it. The idea is not made again.`, ok: "Stop it", danger: true }))) return;
+  await attempt(() => run(["story", "stop", String(id)]), "Stopped.");
+  refresh();
+}
+function readyCard(anchor, v) {
+  popCard(anchor, h("h4", {}, h("a", { href: "#", onclick: (e) => { e.preventDefault(); RS.openPeek({ video: v.id }); } }, v.title)),
+    h("p", { class: "meta" }, `${chName(v.channel)} · made ${v.finished ? when(v.finished) : ""}`), h("p", { class: "small" }, v.waiting || ""),
+    h("div", { class: "acts" }, h("button", { class: "btn primary", onclick: () => bookStory(v.id, "next") }, "Book the next free time"),
+      h("button", { class: "btn", onclick: () => RS.openPeek({ video: v.id }) }, "Open")));
+}
+async function bookStory(storyId, when) {
+  await attempt(() => run(["post", "book", `story:${storyId}`, "--to", when]), (r) => `Booked for ${r.local || "the next free time"}.`);
+  refresh();
+}
+function needCardFor(anchor, v) {
+  const n = (RS.data.needs || []).find((x) => x.story_id === v.id);
+  if (!n) return RS.openPeek({ video: v.id });
+  popCard(anchor, h("h4", {}, n.title), h("p", { class: "meta" }, n.what), h("div", { class: "acts" }, n.actions.map((a) => actionButton(a, n))));
+}
 function factoryLog(d) {
-  const list = (d.activity || []).filter((a) => !state.ch || a.channel === state.ch);
-  $("log").replaceChildren(h("div", { class: "lhd" }, h("b", {}, "Factory log"), h("span", { class: "dim" }, "last 24 h")),
-    list.length ? h("ol", { class: "log" }, list.map((a) => h("li", { class: a.status },
-      h("span", { class: "lt mono" }, clock(a.at)),
-      h("button", { class: "lb", onclick: () => go(`#/video/${a.id}`) },
-        h("span", {}, h("b", {}, STAGE_WORDS[a.stage] || a.stage), " ",
-          a.status === "running" ? "started" : a.status === "failed" ? `failed${a.attempt > 1 ? ` (try ${a.attempt})` : ""}` : `done${a.seconds ? ` in ${secs(a.seconds)}` : ""}`),
-        h("span", { class: "dim" }, `${a.title} · ${a.channel_name}`),
-        a.error ? h("span", { class: "err" }, a.error) : null))))
-      : h("p", { class: "dim pad calm" }, h("img", { src: "/static/rocco-head.png", alt: "" }), "All quiet: nothing happened in the last 24 hours."));
+  const ev = d.activity || [];
+  return h("div", { class: "log" }, h("h2", { class: "sub" }, "Log ", h("span", { class: "dim small" }, "Last 24 hours")),
+    ev.length ? ev.slice(0, 30).map((e) => h("a", { class: "l", href: "#", onclick: (x) => { x.preventDefault(); if (e.id) RS.openPeek({ video: e.id }); } },
+      h("span", { class: "w mono small" }, clock(e.at || e.when || e.finished_at || d.now)),
+      h("span", {}, `${e.text || `${STAGE_WORDS[e.stage] || e.stage} ${e.status === "running" ? "working on" : e.status === "failed" ? "failed on" : "done for"} "${e.title || e.topic || ""}"`}`, e.error ? h("span", { class: "err small" }, ` · ${e.error}`) : null)))
+      : h("p", { class: "dim" }, "Quiet. Nothing ran in the last day."));
 }
 
-// ---------- one video: side drawer ----------
-function showFocus(el) {               // opened with "Read the script": open that section and scroll to it
-  if (state.focus !== "script" || !state.video) return;
-  const box = el.querySelector('details[data-k="script"]');
-  if (box) { box.open = true; box.scrollIntoView({ block: "start", behavior: "smooth" }); }
-  state.focus = null;
+// Needs you: one card per case, each with its fixes.
+function actionButton(a, n) {
+  return h("button", { class: `btn${a.primary ? " primary" : ""}`, title: a.command || "", onclick: () => doAction(a, n) }, a.label);
 }
-function closeHash() { return state.ch ? `#/channel/${state.ch}` : "#/"; }
-function nextDrawer(el) {
-  const d = state.data, c = d && d.channels.find((x) => x.slug === state.next);
-  if (!c) { el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
-  const key = `next|${c.slug}|${JSON.stringify(d.upnext)}|${JSON.stringify(c.season)}|${state.ideaErr}`;
-  if (el.dataset.key === key) return;
-  el.dataset.key = key;
-  const g = (d.upnext || []).filter((x) => x.channel === c.slug);
-  const topics = [...new Set(g.flatMap((x) => x.topics))], left = Math.max(0, ...g.map((x) => x.left));
-  const gone = [...new Set(g.flatMap((x) => x.cancelled || []))];
-  const eps = c.season ? c.season.episodes : null;
-  el.replaceChildren(
-    h("div", { class: "dhead" }, h("span", { class: "pill", style: "--k:var(--brand)" }, "Up next"), h("span", { class: "dim" }, c.name),
-      h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
-    h("div", { class: "dbody" },
-      h("div", { class: "hello inset" }, h("img", { class: "pose think", src: "/static/rocco-think.png", alt: "" }),
-        h("div", { class: "say" }, h("span", { class: "who" }, "Rocco"),
-          h("p", {}, eps ? `Season ${c.season.n}: ${c.season.posted} of ${c.season.total} episodes posted. The script of each one is written when it starts, and you can read it in its card.`
-            : left ? `${left} idea${left === 1 ? " is" : "s are"} waiting. ${g[0] ? g[0].why + "." : ""} Want to check one first? "Write the script" writes it now, and that same script is used when the idea goes on the line.`
-            : "No ideas left. Add some with ./studio.sh topics generate."))),
-      eps ? sec("Episodes", h("ol", { class: "ideas" }, eps.map((e) => h("li", { class: e.state },
-        h("span", { class: "num" }, String(e.n)), h("span", {}, e.title), h("span", { class: "dim small" }, { todo: "to make", made: "made", posted: "posted" }[e.state] || e.state)))))
-        : sec(left > topics.length ? `Next ${topics.length} of ${left} ideas` : "Ideas waiting", topics.length
-          ? h("ol", { class: "ideas" }, topics.map((t, i) => ideaRow(c.slug, t, i, g.find((x) => x.topics.includes(t)) || g[0])))
-          : h("p", { class: "dim" }, "None.")),
-      !eps && gone.length ? sec("Cancelled", h("ol", { class: "ideas gone" }, gone.map((t) => h("li", {},
-        h("span", { class: "num" }, "✕"), h("span", {}, t),
-        h("button", { class: "mini", onclick: (e) => ideaPost("restore", c.slug, t, e.currentTarget) }, "Bring back"))))) : null,
-      state.ideaErr ? h("p", { class: "err" }, state.ideaErr) : null));
+function needsTab(d) {
+  const items = d.needs || [];
+  if (!items.length) return h("div", { class: "empty" }, h("img", { src: "/static/rocco-cheer.png", alt: "" }), h("b", {}, "Nothing needs you."), "I'm taking five. New things show up here and on the tab.");
+  const color = { Account: "red", "Post failed": "red", Review: "blue", Approve: "purple", Making: "red", Budget: "yellow", Claude: "yellow", Ideas: "orange" };
+  return h("div", {}, h("p", { class: "hint" }, "Each case says what happened and gives the one fix."),
+    h("div", { class: "needs" }, items.map((n) => h("div", { class: "need" },
+      h("div", {}, h("h3", {}, n.title, h("span", { class: `tag ${color[n.tag] || "gray"}` }, n.tag)), h("p", {}, n.what)),
+      h("div", { class: "acts" }, n.actions.map((a) => actionButton(a, n)))))));
 }
-// one waiting idea: its script (write it now, or read it once written) and Cancel; both ask once inline
-function ideaRow(slug, t, i, g) {
-  const sc = ((g && g.scripts) || {})[t.toLowerCase()];
-  const li = h("li", {}, h("span", { class: "num" }, String(i + 1)), h("span", {}, t));
-  const script = !sc || sc.state === "failed"
-    ? h("button", { class: "mini pri", onclick: () => askWrite() }, sc ? "Script failed · try again" : "Write the script")
-    : sc.state === "writing" ? h("span", { class: "mini wait" }, "Writing the script…")
-    : h("button", { class: "mini pri", onclick: () => go(`#/video/${sc.id}/script`) }, "📄 Read the script");
-  const tools = h("span", { class: "itools" }, i === 0 ? h("span", { class: "dim small" }, "next") : null,
-    script, h("button", { class: "mini", onclick: () => ask() }, "Cancel"));
-  function askWrite() {
-    tools.replaceChildren(h("span", { class: "small" }, "Uses one Claude call. Write it?"),
-      h("button", { class: "mini pri", onclick: (e) => ideaPost("script", slug, t, e.currentTarget, g && g.format) }, "Write it"),
-      h("button", { class: "mini", onclick: () => { tools.replaceChildren(...keep); } }, "Not now"));
-  }
-  function ask() {
-    tools.replaceChildren(h("span", { class: "small" }, "Cancel it?"),
-      h("button", { class: "mini bad", onclick: (e) => ideaPost("cancel", slug, t, e.currentTarget) }, "Yes, cancel"),
-      h("button", { class: "mini", onclick: () => { tools.replaceChildren(...keep); } }, "Keep it"));
-  }
-  const keep = [...tools.childNodes];
-  li.append(tools);
-  return li;
+
+// Up next: the idea queue of each line, drag to reorder.
+async function upnextTab() {
+  const box = h("div", {}, h("p", { class: "dim" }, "Loading the queue…"));
+  const data = await api("/api/upnext").catch((e) => ({ error: e.message }));
+  if (data.error) { box.replaceChildren(h("p", { class: "err" }, data.error)); return box; }
+  const lines = data.lines || [];
+  const pick = h("select", { "aria-label": "Line" }, lines.filter((l) => !l.series).map((l) => h("option", { value: l.channel }, l.name)));
+  const input = h("input", { placeholder: "Add an idea: “why the sky on Mars is blue at sunset”", "aria-label": "New idea" });
+  const add = async () => { if (!input.value.trim()) return; await attempt(() => post("/api/topics/add", { channel: pick.value, topic: input.value, to: 1 }), "Added. It is made next."); input.value = ""; rerender(); };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const rerender = async () => { const fresh = await upnextTab(); box.replaceWith(fresh); };
+  box.replaceChildren(h("div", { style: "display:contents" },
+    h("div", { class: "addidea" }, input, pick, h("button", { class: "btn primary", onclick: add }, "Add"),
+      h("button", { class: "btn", onclick: async () => { const r = await attempt(() => post("/api/topics/find", { channel: pick.value })); if (r) toast(r.note); } }, "Find more")),
+    h("p", { class: "hint" }, "Drag ⋮⋮ to change the order. The top one is made next. A series keeps its episode order."),
+    lines.map((l, li) => {
+      const list = h("div", {});
+      let dragged = null;
+      l.ideas.forEach((t, i) => {
+        const row = h("div", { class: "idea", draggable: l.series ? "false" : "true" },
+          h("span", { class: "grip", "aria-hidden": "true" }, l.series ? "" : "⋮⋮"),
+          h("span", {}, t.topic, i === 0 ? h("span", { class: "tag green", style: "margin-left:8px" }, "next") : null),
+          h("span", { class: `tag ${t.source === "you" ? "blue" : t.source === "season" ? "purple" : "gray"}` }, t.source === "you" ? "You" : t.source === "season" ? `Season ${l.season || ""}` : "Rocco"),
+          l.series ? h("span") : h("button", { class: "x", title: "Remove", "aria-label": `Remove ${t.topic}`, onclick: async () => { await attempt(() => post("/api/topics/cancel", { channel: l.channel, topic: t.topic }), "Removed."); rerender(); } }, "×"));
+        if (!l.series) {
+          row.addEventListener("dragstart", (e) => { dragged = i; row.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.topic); });
+          row.addEventListener("dragend", () => row.classList.remove("drag"));
+          row.addEventListener("dragover", (e) => { e.preventDefault(); row.classList.add("over"); });
+          row.addEventListener("dragleave", () => row.classList.remove("over"));
+          row.addEventListener("drop", async (e) => { e.preventDefault(); row.classList.remove("over"); if (dragged === null || dragged === i) return;
+            await attempt(() => post("/api/topics/move", { channel: l.channel, topic: l.ideas[dragged].topic, to: i + 1 }), "Order saved."); rerender(); });
+        }
+        list.append(row);
+      });
+      return h("div", { class: "queue" }, h("div", { class: "qh" }, h("span", { class: `cdot c${li % 8}` }), l.name,
+        h("span", { class: "dim" }, l.series ? (l.left ? `season ${l.season || ""} · ${l.left} to make` : "end of season") : `${l.left} idea${l.left === 1 ? "" : "s"}${l.enabled ? "" : " · line is off"}`)),
+        l.ideas.length ? list : h("div", { class: "idea" }, h("span"), h("span", { class: "dim" }, l.series ? "Nothing left this season." : "No ideas. Add one above, or Find more."), h("span"), h("span")));
+    })));
+  return box;
 }
-async function ideaPost(what, slug, topic, btn, format) {
-  const doing = { cancel: ["Cancelling…", "cancel"], restore: ["Bringing back…", "bring back"], script: ["Starting…", "write the script of"] }[what];
-  if (btn) { btn.disabled = true; btn.textContent = doing[0]; }
-  state.ideaErr = null;
+
+// Table: every video, filter and sort.
+RS.table = { stage: "", channel: "", week: false, sort: "post_time", dir: -1 };
+async function tableTab() {
+  const box = h("div", {}, h("p", { class: "dim" }, "Loading…"));
+  const t = RS.table;
+  const q = new URLSearchParams();
+  if (t.stage) q.set("stage", t.stage);
+  if (t.channel) q.set("channel", t.channel);
+  if (t.week) { const d = new Date(); d.setDate(d.getDate() - 7); q.set("since", isoDay(d)); }
+  const data = await api(`/api/videos?${q}`).catch((e) => ({ error: e.message }));
+  if (data.error) { box.replaceChildren(h("p", { class: "err" }, data.error)); return box; }
+  const rows = (data.videos || []).slice().sort((a, b) => {
+    const x = a[t.sort] ?? "", y = b[t.sort] ?? "";
+    return (x > y ? 1 : x < y ? -1 : 0) * t.dir;
+  });
+  RS.peekList = rows.map((v) => (v.post_id ? { post: v.post_id } : { video: v.id }));
+  const redo = async () => box.replaceWith(await tableTab());
+  const stageSel = h("select", { class: "dd", "aria-label": "Stage", onchange: (e) => { t.stage = e.target.value; redo(); } },
+    [["", "Stage: any"], ["making", "Making"], ["needs_you", "Needs you"], ["ready", "Ready"], ["scheduled", "Scheduled"], ["live", "Live"], ["stopped", "Stopped"]]
+      .map(([v, w]) => h("option", { value: v, selected: t.stage === v }, w)));
+  const chSel = h("select", { class: "dd", "aria-label": "Channel", onchange: (e) => { t.channel = e.target.value; redo(); } },
+    h("option", { value: "" }, "Channel: all"), (RS.data.channels || []).map((c) => h("option", { value: c.slug, selected: t.channel === c.slug }, c.name)));
+  const col = (k, w, cls) => h("th", { class: cls, onclick: () => { t.dir = t.sort === k ? -t.dir : -1; t.sort = k; redo(); } }, w, t.sort === k ? (t.dir < 0 ? " ↓" : " ↑") : "");
+  const total = rows.reduce((a, v) => a + (v.cost || 0), 0);
+  box.replaceChildren(h("div", { class: "filters" }, stageSel, chSel,
+    h("button", { class: `dd${t.week ? " on" : ""}`, onclick: () => { t.week = !t.week; redo(); } }, t.week ? "This week ✓" : "This week")),
+    h("div", { class: "tblwrap" }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, col("title", "Title"), col("channel", "Channel"), col("stage", "Stage"),
+      col("post_time", "Post time"), h("th", {}, "Goes to"), col("length_s", "Length", "num"), col("cost", "Cost", "num"))),
+      h("tbody", {}, rows.map((v, i) => h("tr", { tabindex: "0", onclick: () => RS.openPeek(RS.peekList[i]), onkeydown: (e) => { if (e.key === "Enter") RS.openPeek(RS.peekList[i]); } },
+        h("td", {}, v.title), h("td", {}, chName(v.channel)), h("td", {}, tag(v.stage)), h("td", {}, v.post_time ? when(v.post_time) : "—"),
+        h("td", { class: "mono small" }, (v.goes_to || []).join(" ") || "—"), h("td", { class: "num" }, len(v.length_s)), h("td", { class: "num" }, v.cost ? money(v.cost) : "—")))))),
+    h("div", { class: "tfoot" }, h("span", {}, `${rows.length} videos · click a row to open it in the side peek`), h("span", {}, `${money(total)}${t.week ? " this week" : ""}`)));
+  return box;
+}
+
+// ---------- router ----------
+function parseRoute() { return (location.hash.replace(/^#\/?/, "") || "floor").split("/").filter(Boolean); }
+async function render() {
+  RS.route = parseRoute();
+  sidebar();
+  const [page, a] = RS.route;
+  const main = $("main");
+  if (!RS.data) { main.replaceChildren(h("div", { class: "page" }, RS.error ? h("div", { class: "alert" }, `Can't reach the studio: ${RS.error}`) : h("p", { class: "dim" }, "Loading…"))); return; }
+  let el;
+  if (page === "calendar") el = RS.calendarPage ? await RS.calendarPage() : h("p", {}, "…");
+  else if (page === "channel") el = RS.channelPage ? await RS.channelPage(a) : null;
+  else if (page === "settings") el = RS.settingsPage ? await RS.settingsPage(a || "general") : null;
+  else if (page === "post" || page === "video") el = RS.fullPage ? await RS.fullPage(page, +a) : null;
+  else el = floorPage(["lines", "needs", "upnext", "table"].includes(a) ? a : "lines");
+  main.replaceChildren(el || h("div", { class: "page" }, h("p", {}, "Not found.")));
+  RS.afterRender?.();
+}
+async function refresh() {
   try {
-    const res = await fetch(`/api/topics/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" },
-      body: JSON.stringify({ channel: slug, topic, format: format || null }) });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-  } catch (e) { state.ideaErr = `Couldn't ${doing[1]} it: ${e.message || e}`; }
-  delete $("drawer").dataset.key;
-  await load();
+    const d = await api("/api/status");
+    RS.data = d; RS.error = null; RS.ui = d.ui || {};
+  } catch (e) { RS.error = e.message; }
+  const busy = document.querySelector(".menu, .card-pop, .veil, input:focus, textarea:focus, select:focus, .dragging");
+  if (!busy && RS.route?.[0] !== "calendar") await render(); else sidebar();     // the calendar reloads itself (onRefresh)
+  RS.onRefresh?.();
+  firstVisit();
 }
-function drawer() {
-  const el = $("drawer");
-  if (state.next) { el.hidden = false; nextDrawer(el); return; }
-  if (!state.sel) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
-  el.hidden = false;
-  const v = state.video;
-  if (!v) { if (!el.dataset.key) el.replaceChildren(h("div", { class: "dpad dim" }, "Loading…")); return; }
-  const key = `${v.id}|${v.video}|${v.cover}`;
-  const media = el.querySelector(".dbody");     // the drawer of this video is already up
-  const body = videoBody(v);
-  if (el.dataset.key === key && media) {          // keep the player playing, the voice playing and open sections open
-    const old = el.querySelector(".dbody");
-    if ([...old.querySelectorAll("audio")].some((a) => !a.paused)) return;
-    const open = new Set([...old.querySelectorAll("details[open]")].map((x) => x.dataset.k));
-    const shut = new Set([...old.querySelectorAll("details:not([open])")].map((x) => x.dataset.k));
-    body.querySelectorAll("details").forEach((x) => { if (open.has(x.dataset.k)) x.open = true; else if (shut.has(x.dataset.k)) x.open = false; });
-    old.replaceWith(body); showFocus(el); return;
-  }
-  el.dataset.key = key;
-  const col = chColor(v.channel), wide = v.format === "long";
-  el.replaceChildren(
-    h("div", { class: "dhead" }, v.script_only ? h("span", { class: "pill", style: "--k:var(--brand)" }, "Script preview")
-      : h("span", { class: "pill", style: `--k:${(BUCKET[v.bucket] || BUCKET.production)[1]}` }, (BUCKET[v.bucket] || [v.bucket])[0]),
-      h("span", { class: "dim" }, v.channel_name), h("button", { class: "x", onclick: () => go(closeHash()), "aria-label": "Close" }, "✕")),
-    ...(v.script_only ? [] : [h("div", { class: `dmedia ${wide ? "wide" : ""}`, style: `background:linear-gradient(160deg,${col.a},${col.b})` },
-      v.video ? h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", playsinline: true })
-        : v.cover ? h("img", { src: v.cover, alt: "" }) : h("span", { class: "notyet" }, v.bucket === "production" ? "Not rendered yet" : "No video file"))]),
-    body);
-  showFocus(el);
-}
-// every step of the video: when it waited, when it worked, and what it made (script, review, voice)
-function timeline(v) {
-  const steps = (v.steps || []).filter((s) => !v.script_only || s.state !== "todo");   // a script preview runs the writing steps only
-  const work = steps.reduce((a, s) => a + (s.run_s || 0), 0), wait = steps.reduce((a, s) => a + (s.wait_s || 0), 0);
-  const last = steps.map((s) => s.finished_at).filter(Boolean).sort().pop();
-  const total = last && v.created_at ? Math.round((new Date(last) - new Date(v.created_at)) / 1000) : null;
-  const items = [h("li", { class: "done start" }, h("span", { class: "dot" }), h("span", { class: "sname" }, "Started"),
-    h("span", { class: "dim" }, v.created_at ? clock(v.created_at) : ""), h("span", {}))];
-  for (const s of steps) {
-    const name = STAGE_WORDS[s.stage] || s.stage, cur = s.state === "current", stopped = cur && v.status !== "active";
-    const running = cur && v.job && v.job.status === "running";
-    if (s.wait_s >= 60 || (cur && !running && s.wait_s != null))
-      items.push(h("li", { class: "gap" }, h("span", { class: "dot" }), h("span", { class: "dim" },
-        `${cur && !running && !stopped ? "Waiting" : "Waited"} ${dur(s.wait_s)} for a free ${name.toLowerCase()} worker`), h("span", {}), h("span", {})));
-    const right = s.state === "done" ? [s.finished_at ? clock(s.finished_at) : s.at ? clock(s.at) : "done", s.run_s != null ? ` · ${dur(s.run_s)}` : ""].join("")
-      : running ? `working · ${dur(s.run_s)}` : stopped ? "stopped here" : cur ? "queued" : "";
-    items.push(h("li", { class: stopped ? "stop" : cur ? "cur" : s.state },
-      h("span", { class: "dot" }), h("span", { class: "sname" }, name, s.attempts > 1 ? h("span", { class: "dim small" }, ` · try ${s.attempts}`) : null),
-      h("span", { class: "dim" }, right), h("span", { class: "dim small" }, s.cost ? money(s.cost) : "")));
-    const out = stepOutput(v, s);
-    if (out) items.push(h("li", { class: "out" }, h("span", {}), out));
-    if (s.error && (stopped || s.state !== "done")) items.push(h("li", { class: "out" }, h("span", {}), h("span", { class: "err" }, s.error)));
-  }
-  return sec("Timeline",
-    total != null && v.bucket !== "production" ? h("p", { class: "sum" }, `Made in ${dur(total)}: ${dur(work)} of work, ${dur(wait)} waiting for workers.`) : null,
-    h("ol", { class: "steps" }, items));
-}
-function stepOutput(v, s) {
-  const m = s.meta || {};
-  const box = (k, label, ...kids) => h("details", { class: "outp", "data-k": k }, h("summary", {}, label), h("div", { class: "outb" }, ...kids));
-  if (s.stage === "script" && v.script) return box("script", `Read the script · ${v.script.lines.length} lines`,
-    h("ol", { class: "script" }, v.script.lines.map((ln) => h("li", {},
-      ln.speaker ? h("b", {}, ln.speaker) : null, h("span", {}, ln.say), ln.screen ? h("span", { class: "scr" }, `On screen: ${ln.screen}`) : null))));
-  if (s.stage === "review" && s.state === "done") return box("review", `Review notes · ${m.passed === false ? "sent back" : "passed"}`,
-    (m.notes || []).length ? h("ul", { class: "notes" }, m.notes.map((n) => h("li", {}, n))) : h("p", { class: "dim" }, "No notes."));
-  if (s.stage === "voice" && v.voice) return box("voice", `Listen to the voice${m.seconds ? ` · ${Math.round(m.seconds)} s` : ""}`,
-    h("audio", { src: v.voice, controls: true, preload: "none" }),
-    m.voices ? h("p", { class: "dim small" }, Object.entries(m.voices).map(([who, id]) => `${who}: ${id}`).join(" · ")) : null);
-  if (s.stage === "render" && s.state === "done" && m.skill) return h("span", { class: "dim small" }, `Made with ${m.skill}${m.captions ? `, captions ${m.captions}` : ""}`);
-  if (s.stage === "publish" && s.state === "done") return h("span", { class: "dim small" }, m.posted ? "Sent to Postiz" : m.reason ? `Not posted: ${m.reason}` : "");
-  return null;
-}
-function sec(title, ...kids) { return h("div", { class: "sec" }, h("h4", {}, title), ...kids); }
-function videoBody(v) {
-  const issue = v.bucket === "attention" ? (v.note || (v.platforms || []).find((p) => p.error)?.error || "Stopped") : null;
-  return h("div", { class: "dbody" },
-    h("h2", {}, v.title),
-    v.title !== v.topic ? h("p", { class: "dim" }, `Topic: ${v.topic}`) : null,
-    v.script_only ? h("div", { class: "note" }, v.status === "done"
-      ? "Script preview of a waiting idea. Read and check it here: when the idea goes on the line, the video is made from this script."
-      : v.status === "active" ? "Writing the script of this idea. It shows here when it is done." : `The script could not be written: ${v.note || "stopped"}.`) : null,
-    issue ? h("div", { class: "alert" }, issue) : null,
-    timeline(v),
-    sec("Details", h("div", { class: "kv" }, [["Channel", v.channel_name], v.episode ? ["Episode", String(v.episode)] : null,
-      v.slot_at ? ["Slot", when(v.slot_at)] : null, v.seconds ? ["Length", `${Math.round(v.seconds)} s`] : null, ["AI cost", money(v.cost)]]
-      .filter(Boolean).map(([k, x]) => [h("span", {}, k), h("span", {}, x)]))),
-    (v.platforms || []).length ? sec("Platforms", h("div", { class: "pills" }, v.platforms.map((p) => h("span", { class: `pf ${p.state === "published" ? "ok" : ["failed", "missing"].includes(p.state) ? "bad" : ""}`, title: p.error || "" },
-      p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, `${p.name} ${PLAT_WORDS[p.state] || p.state}`) : `${p.name} ${PLAT_WORDS[p.state] || p.state}`)))) : null,
-    h("div", { class: "dl" }, v.video ? h("a", { class: "btn", href: `${v.video}?download=1`, download: true }, "Download video") : null,
-      v.cover ? h("a", { class: "btn", href: `${v.cover}?download=1`, download: true }, "Cover") : null),
-    v.caption ? sec("Caption", h("p", { class: "cap" }, v.caption)) : null);
+let welcomed = false;
+async function firstVisit() {
+  if (welcomed || !RS.data || RS.ui.first_visit_done) return;
+  welcomed = true;
+  await dialog((box, close) => box.append(
+    h("div", { style: "text-align:center" }, h("img", { src: "/static/rocco-wave.png", alt: "", style: "width:96px;height:96px" })),
+    h("h3", { style: "text-align:center" }, "Welcome to your studio"),
+    h("p", {}, "The Factory floor shows every video on its way, from idea to posted. The Publishing calendar shows when each one goes out, and you can move them there."),
+    h("p", {}, "When something needs you, it shows under Needs you with the one thing to do. Everything here is also a ./studio.sh command."),
+    h("div", { class: "acts" }, h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "Show me the floor"))));
+  await post("/api/ui", { key: "first_visit_done", value: true }).catch(() => {});
+  RS.ui.first_visit_done = true;
 }
 
-// ---------- render, fetch, tick ----------
-// ---- anonymous usage counts (docs/telemetry.md): the page's shape, never channel names or text ----
-function track(event, props) {
-  fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json", "X-Studio": "1" },
-    body: JSON.stringify({ event, props: props || {} }), keepalive: true }).catch(() => {});
-}
-function viewPath() {   // "#/video/12/script" -> "/video/:id/script"; a channel's slug never leaves the page
-  return (location.hash.replace(/^#/, "") || "/").replace(/\/video\/\d+/, "/video/:id")
-    .replace(/\/(channel|next)\/[\w-]+/, "/$1/:slug");
-}
-let lastView = "";
-function trackClick(e) {
-  const t = e.target.closest && e.target.closest("button, a, [role=button], summary, .chip");
-  if (!t) return;
-  const area = t.closest("[id]");
-  track("click", { tag: t.tagName.toLowerCase(), target: t.dataset.track || t.id || (t.classList[0] || ""),
-    area: area ? area.id : "", path: viewPath() });
-}
-
-function route() {
-  if (viewPath() !== lastView) { lastView = viewPath(); track("$pageview", { path: lastView }); }
-  const v = location.hash.match(/^#\/video\/(\d+)(\/script)?$/), c = location.hash.match(/^#\/channel\/([\w-]+)$/);
-  const n = location.hash.match(/^#\/next\/([\w-]+)$/);
-  state.next = n ? n[1] : null;
-  if (n) delete $("drawer").dataset.key;
-  const sel = v ? +v[1] : null;
-  state.focus = v && v[2] ? "script" : null;
-  if (sel !== state.sel) state.video = null;
-  state.sel = sel;
-  if (c) state.ch = c[1]; else if (!v && !n) state.ch = null;
-  render(); load();
-}
-function render() {
-  const d = state.data;
-  if (d) { topBar(d); floor(d); factoryLog(d); }
-  drawer();
-}
-function pulse() {
-  $("pulse").classList.toggle("off", !!state.error);
-  $("pulse-text").textContent = state.error ? "Not updating" : "Live";
-  const banner = $("banner");
-  banner.hidden = !state.error;
-  banner.textContent = state.error ? `Can't load the status (${state.error}). Showing the last data${state.lastOk ? " from " + clock(new Date(state.lastOk).toISOString()) : ""}. Retrying…` : "";
-}
-let loading = false;
-async function load() {
-  if (loading) return;
-  loading = true;
-  try {
-    const get = async (url) => {
-      const res = await fetch(url, { cache: "no-store" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ? `${res.status}: ${body.error}` : `HTTP ${res.status}`);
-      return body;
-    };
-    const sel = state.sel;
-    const [data, video] = await Promise.all([get("/api/status"), sel ? get(`/api/videos/${sel}`).catch(() => null) : null]);
-    state.data = data;
-    if (sel && sel === state.sel) state.video = video;
-    state.error = null; state.lastOk = Date.now();
-  } catch (e) {
-    state.error = e.message || String(e);
-  } finally { loading = false; }
-  render(); pulse();
-}
-function tick() {
-  const now = new Date();
-  $("clock").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  window.addEventListener("hashchange", route);
-  document.addEventListener("click", trackClick, true);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (state.sel || state.next)) go(closeHash()); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-  route();
-  setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-  setInterval(tick, 1000); tick();
+window.addEventListener("hashchange", () => { closePops(); render(); track("view", { path: parseRoute()[0] || "floor" }); });
+document.addEventListener("DOMContentLoaded", async () => {
+  await hello().catch(() => {});
+  await refresh();
+  RS.timers.refresh = setInterval(refresh, REFRESH_MS);
 });
+Object.assign(RS, { h, topbarFor: topbar, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, refresh, render, money, when, clock, len, tag, chName, chColor, isoDay, parseDay, dayName, pad, doAction, actionButton, stopVideo, setBudget, lineOn, PLAT_NAME, STAGE_WORDS, showCommand });

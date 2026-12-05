@@ -19,7 +19,8 @@ Defaults below are the values shipped in the repo files. "When absent" is what t
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | with `llm.provider: anthropic` | none | Anthropic API key. |
 | `ANTHROPIC_AUTH_TOKEN` | alternative to the key | none | Bearer token instead of an API key. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | with `llm.provider: claude-code` | none | Claude subscription token from `claude setup-token`. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | no (older installs) | none | Claude subscription token from `claude setup-token`, kept for installs that already use one. New installs leave it empty: with `llm.provider: claude-code` the user logs in with `claude` on this computer (`./studio.sh auth claude-code` checks it) and reel-studio never reads or stores a Claude token. |
+| `CLAUDE_BRIDGE_URL` / `CLAUDE_BRIDGE_TOKEN` | *(not in the file)* | set by `./studio.sh up` | With `claude-code` and no token, `up` starts the Claude bridge on this computer (`studio/claudehost.py`, `.claude-bridge/`, port `STUDIO_CLAUDE_PORT`, default 4032): the stack's Claude jobs run there as `claude -p` with the user's own login (no tools; WebSearch/WebFetch for research). Skill renders on agent workers still need a token or an API key. |
 | `LLM_PROVIDER` / `TTS_PROVIDER` | no | `anthropic` / `kokoro` | Pick providers without editing `studio.yaml`. |
 | `DATABASE_URL` | yes | `postgresql://studio:change-me@postgres:5432/studio` | Postgres connection. Must be a direct or session-mode connection (see below). |
 | `POSTGRES_PASSWORD` | with the bundled Postgres | `change-me` | Password for the bundled `postgres` service. Must match the one in `DATABASE_URL`. |
@@ -42,9 +43,14 @@ Defaults below are the values shipped in the repo files. "When absent" is what t
 | `PUBLISH_PROVIDER` | no | `none` | `none` (videos stay in storage), `postiz` or `fake` (takes a slot, logs, posts nothing). |
 | `POSTIZ_URL` | with `postiz` | none | Postiz backend URL including `/api`, e.g. `http://host.docker.internal:4007/api`. |
 | `POSTIZ_API_KEY` | with `postiz` | none | Postiz public API key (Settings > Developers > Public API). |
-| `NOTIFY_PROVIDERS` | no | empty (no messages) | Comma list: `telegram`, `email`. |
-| `TELEGRAM_BOT_TOKEN` | with `telegram` | none | Bot token from @BotFather. |
-| `TELEGRAM_CHAT_ID` | with `telegram` | none | Chat that gets the messages. |
+| `ACCOUNTS_KEY` | with `direct` | none | Encrypts the Direct Connect token store (`secrets/accounts/` on the data volume). Created by the first `./studio.sh auth youtube-app` (or `meta-app`, `tiktok-app`); back it up with that folder. |
+| `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` | for YouTube with `direct` | none | Your own Google OAuth Desktop client, set with `./studio.sh auth youtube-app` ([direct.md](providers/direct.md#youtube)). |
+| `META_APP_ID` / `META_APP_SECRET` | for Facebook and Instagram with `direct` | none | Your own Meta app, set with `./studio.sh auth meta-app` ([direct.md](providers/direct.md#meta)). |
+| `TIKTOK_CLIENT_KEY` / `TIKTOK_CLIENT_SECRET` | for TikTok with `direct` | none | Your own TikTok app, set with `./studio.sh auth tiktok-app` ([direct.md](providers/direct.md#tiktok)). |
+| `DASHBOARD_PUBLIC_URL` | no | `http://localhost:4020` | Where the platforms send the browser back after sign-in (`<url>/oauth/<app>/callback`). Set it only when the dashboard is reached at another address. |
+| `NOTIFY_PROVIDERS` | no | empty (no messages) | Comma list: `telegram`, `email`. `notify telegram link` adds `telegram`, `unlink` removes it. |
+| `TELEGRAM_BOT_TOKEN` | with `telegram` | none | Your own bot's token from @BotFather, set with `./studio.sh auth telegram` (hidden prompt). |
+| `TELEGRAM_CHAT_ID` | with `telegram` | none | Chat that gets the messages. Saved by `./studio.sh notify telegram link --start` then `--wait` (open the link, press Start); no id to copy. The pending link is `.studio/telegram-link.json` (mode 600, code hash only, 15 minutes). |
 | `SMTP_HOST` | with `email` | none | Mail server. |
 | `SMTP_PORT` | no | `587` | Mail server port. |
 | `SMTP_USER` / `SMTP_PASSWORD` | no | none | Login. Empty for a server without login. |
@@ -104,9 +110,11 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `publish.max_attempts` | `8` | Attempts for publish jobs (about an hour of retries), so an outage of the posting service does not lose a video. |
 | `publish.postiz.url` | `${POSTIZ_URL:-}` | Postiz backend URL including `/api`. |
 | `publish.postiz.api_key` | `${POSTIZ_API_KEY:-}` | Postiz public API key. |
+| `publish.provider: direct` | | Direct Connect: posts through the accounts connected with `./studio.sh account connect` ([direct.md](providers/direct.md)). Postiz stays selectable. |
+| `publish.direct.handoff_minutes` | `360` *(not in the file)* | With `direct`, a post is handed over this long before its time (YouTube and Facebook upload then and publish themselves; Instagram builds its container then and posts at the slot; TikTok uploads at the slot). A channel's own `publish.handoff_minutes` wins. |
 | `publish.fake.fail_times` | `0` *(not in the file)* | `fake` publisher only: fail this many times before it succeeds. For tests. |
 | `notify.providers` | `${NOTIFY_PROVIDERS:-}` | Comma list: `telegram`, `email`. Empty = no messages. |
-| `notify.events` | `[produced, uploaded, problem]` | Which events are sent: video produced (with the video), post scheduled, story failed or parked. |
+| `notify.events` | `[produced, uploaded, problem]` | Which messages are sent: `produced` 🎬 a video is made (sent as the video; over 49 MB a 720p copy, else the cover and a line), `posted` ✅ (`uploaded` is the old name, still accepted), `problem` ⚠️ something needs you. Set with `./studio.sh notify events --made on --posted off --problem on`; a running stack picks it up without a restart. |
 | `notify.telegram.bot_token` / `chat_id` | `${TELEGRAM_BOT_TOKEN:-}` / `${TELEGRAM_CHAT_ID:-}` | Telegram bot and chat. |
 | `notify.email.host` / `port` / `user` / `password` / `from` / `to` / `tls` | `${SMTP_HOST:-}`, `${SMTP_PORT:-587}`, `${SMTP_USER:-}`, `${SMTP_PASSWORD:-}`, `${SMTP_FROM:-}`, `${NOTIFY_EMAIL_TO:-}`, `${SMTP_TLS:-starttls}` | SMTP settings. |
 | `agent.render.gpu` | `false` | `true` only where the agent worker's Chromium has a GPU (not in Docker on a Mac). With `false` the skill is told the browser draws WebGL in software and to render small and scale up. See [Rendering speed](#rendering-speed). |
@@ -115,7 +123,7 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `workers.poll_seconds` | `5` | Fallback poll interval. `NOTIFY` usually wakes workers sooner. |
 | `workers.job_timeout_minutes` | `30` | A `running` job older than this is reclaimed by the orchestrator. |
 | `orchestrator.tick_seconds` | `60` | How often the reconcile loop runs. |
-| `limits.daily_budget_usd` | `5` | No new LLM jobs start once today's LLM cost, across all channels, reaches this. Channels can add their own limit (`budget.daily_usd`). |
+| `limits.daily_budget_usd` | `5` | No new LLM jobs start once today's LLM cost, across all channels, reaches this. Channels can add their own limit (`budget.daily_usd`). Set either with `./studio.sh budget set --daily N [--channel <slug>] --json`. |
 | `topics.bank_size` | `10` *(not in the file)* | The orchestrator keeps every enabled channel at this many unused topics (the fewest across its formats; a series counts premises). When a channel has fewer, a background refill researches the niche (research younger than three days is reused) and adds just enough ideas. They are stored in the database (`./channels` is read-only in the stack), not in `topics.txt`. A failed refill is retried after an hour; a channel with no unused topic left after a failure sends one `problem` notice a day. `0` turns the refill off. Channels can override it with `topic_bank`. |
 | `limits.max_videos_per_day` | none *(not in the file)* | At most this many stories start per day (since local midnight of the server) across all channels and formats. Previews do not count. None = no limit. |
 
@@ -151,10 +159,17 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `publish.slots` | `["10:30", "14:00", "17:00"]` (same when absent) | Local times a video may go out. |
 | `publish.days_ahead` | `7` (same when absent) | How many days ahead a video may be scheduled. When every slot in that window is taken, the job waits until one opens. |
 | `publish.lead_minutes` | `15` when absent | A slot must be at least this far in the future to be taken. |
+| `publish.auto` | `true` when absent | `true`: a finished video is booked into the next free slot. `false` ("Hold for me"): it waits as `ready`, with no time, until `./studio.sh post book` or `post fill`. |
+| `publish.days` | every day when absent | The days the channel posts, e.g. `[mon, tue, wed, thu, fri]`; slots on other days are never booked. Set with `channel posting <slug> --days mon,tue,...` (all seven: the key is left out). `channel posting --auto/--hold` sets `publish.auto`; `channel slots` changes `publish.slots` (of a format with `formats:`). `channel create --update` keeps all three (the slots while the pace stays the same). |
+| `ending` | none *(not in the file)* | How every video ends: `{kind, line, mode, url}`. `kind`: `follow`, `link`, `product` or `none`; `line`: what the narrator says last (or the card shows), under 140 characters; `mode`: `voice+screen` (said, and shown on an end card) or `screen` (the card only); `url`: for `link`/`product`, added to the post caption and the card. Prompts get it as `{ending}` (empty without one; appended to a prompt that lacks the placeholder). Set with `channel create --ending ... --ending-line ... --ending-mode ... --ending-url ...` or `channel ending <slug>`. Skill-made videos get the card burned in with the captions (captions off: `brief.json` `end_card` asks the skill to draw it). |
+| `website` | none *(not in the file)* | `{url, brief, promote}`: the creator's site. `channel website <slug> <url>` reads it (robots.txt and the sitemap first, at most `--pages` pages, public http(s) only) and writes `brief` (`website.md` in the channel folder). With `promote: true` the writers get the brief as `{website}` (appended when a prompt lacks it); `--no-promote` keeps the brief but stops that. `channel create --website URL` only notes the address. |
+| `publish.handoff_minutes` | `10` when absent | A booked post stays reel-studio's (`post move`, `unschedule` and the rest can change it) until this long before its time; then it is handed to the publisher, which posts it at the slot. |
+| `publish.late_minutes` | `120` when absent | A booked post whose time passed by more than this while the stack was down is given the next free slot instead of going out late. |
 | `publish.platforms` | youtube, tiktok, instagram (empty when absent) | List of `{platform, account?, settings?}`. Empty = nothing is posted. |
 | `publish.platforms[].platform` | | Postiz provider id: `youtube`, `tiktok`, `instagram`, `x`, `linkedin`, ... |
 | `publish.platforms[].account` | | Optional: Postiz channel name or id, when you have several for one platform. |
 | `publish.platforms[].settings` | | Optional: per-platform post settings, over the defaults in [providers/postiz.md](providers/postiz.md). |
+| `review.human` | `false` (same when absent) | A person approves each finished video before it posts. The publish step waits (it checks again daily) and the video shows under Needs you on the dashboard; `./studio.sh story approve <id>` lets it go on, `story redo <id> --notes "..."` writes it again. |
 | `review.max_rounds` | `2` (same when absent) | How many times a failed review sends the script back for a rewrite before the story is parked. |
 | `series.episodes` | none in demo; `10` from `channel create --format series` (`3` when absent) | Serial channels only, 2 to 60: with `series.bible: true` the episodes per season, else how many episodes the `outline` stage plans for each premise. See [Serial channels](#serial-channels). |
 | `telling` | none (`narrator`) | How the videos are told, for every channel: `narrator` (one voice tells it), `dialogue` (the characters talk to each other, each in their own voice, no narrator) or `both` (a narrator sets the scene, the characters speak the key moments). Also allowed in a `formats.<fmt>` block. Order: the format block, the top level, `series.telling`, else `narrator`. Set with `channel create --telling` (`--update` keeps it unless given) or change only this with `channel telling <slug> <style>`. See [How the videos are told](#how-the-videos-are-told). |

@@ -11,7 +11,11 @@ import logging
 import os
 import sys
 
-from studio import cli_channels, cli_help, cli_ops, cli_setup, config
+from studio import cli_channels, cli_help, cli_ops, cli_posts, cli_setup, config
+from studio import cli_floor
+from studio import cli_notify
+from studio import cli_idea
+from studio import cli_accounts
 from studio.cli_common import CliError, Out, Parser
 
 log = logging.getLogger("studio.cli")
@@ -121,6 +125,10 @@ def build_parser() -> Parser:
     cli_setup.add_parsers(sub, _leaf)
     cli_channels.add_parsers(sub, _leaf)
     cli_ops.add_parsers(sub, _leaf)
+    cli_posts.add_parsers(sub, _leaf)
+    cli_notify.add_parsers(sub, _leaf)
+    cli_idea.add_parsers(sub, _leaf)
+    cli_accounts.add_parsers(sub, _leaf)
 
     _leaf(sub, "migrate", cmd_migrate, "Apply database migrations", "Run by the stack's migrate service.")
     _leaf(sub, "health", cmd_health, "Container healthcheck (heartbeat fresh?)", "Used by compose.")
@@ -146,6 +154,7 @@ def build_parser() -> Parser:
                  "Every video's status in a browser: up next, in production, ready, scheduled, live.")
     dash.add_argument("--host", default="0.0.0.0", help="address to listen on (default 0.0.0.0, in the container)")
     dash.add_argument("--port", type=int, default=4020, help="port (default 4020)")
+    cli_floor.add_parsers(sub, _leaf)       # needs, video, budget, view; story/topics extras
     cli_help.add_parsers(sub, _leaf)
     return p
 

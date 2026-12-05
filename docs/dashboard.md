@@ -1,4 +1,4 @@
-# Status dashboard
+# Dashboard
 
 One page in the browser that shows the factory: each channel is a production line, each pipeline stage
 is a station, and every video sits at the station it is at now. It shows what is being made right now,
@@ -10,38 +10,77 @@ Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.s
 > It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
 > login, VPN or tunnel in front of it.
 
-It is view-only: you can pick a channel, a stage or a video, play a video and download it.
-Nothing on the page changes anything.
+The page is read-write. Everything it changes, it changes through the same functions and `./studio.sh`
+commands as the command line, so the page and the CLI always agree. Schedule changes made on the page are
+logged with `by='you'` and can be undone (`./studio.sh post changes`, `post undo`).
 
-## The layout
+## Security
 
-| Part | What it shows |
+There is no login, so the page protects its writes itself:
+
+- **This machine only.** Compose publishes it on `127.0.0.1`. Every request must name a local Host
+  (`localhost`, `127.0.0.1`, `[::1]` or `*.localhost`), which keeps out DNS rebinding. `DASHBOARD_HOSTS`
+  (comma-separated) adds names, for example the one your own tunnel uses.
+- **A token on every write.** The server makes a new token each time it starts. The page reads it from
+  `/api/hello` (no CORS, so other sites can't) and sends it as `X-Studio-Token` on every POST, together with
+  a `SameSite=Strict`, `HttpOnly` cookie holding the same token. A POST from another Origin is refused.
+- **Only listed commands.** `/api/run` runs one command from a fixed list (`RUNNABLE` in
+  `studio/dashboard/server.py`) in the page's own process; anything else is refused.
+- PUT and DELETE are refused. The Content-Security-Policy allows scripts and forms from the page only.
+
+## The screens
+
+| Screen | What it does |
 |---|---|
-| **Top bar** | Autopilot on or off (how many lines are running), whether each worker role, Kokoro and Postiz is up, today's spend against `limits.daily_budget_usd`, and the clock. |
-| **Factory floor** | A grid: one row per channel (its production line), five columns: Up next, Making, Ready, Scheduled and Posted (last 24 h). Making holds every video still in the pipeline, and its card says which step it is at (script, review, voice, render or publish) and whether it is working or queued. Each column header has its count; Making says "working now", with a moving stripe, when a job runs. A running card has a moving stripe; a stopped one or one with a failed post is red. Every card whose script is written has a "Read the script" button that opens the video with the script open. A stopped line with nothing on it is one banner with the command that turns it on. The row header shows the line running or stopped and made today against the pace. Up next shows the ideas left and the next one, or for a series the next episode of the season; click it for the whole list. Click a row to see only that line. Above the grid: on the line, ready, scheduled and needs-you counts, and the problems that belong to no video (a stalled queue, a channel out of topics). |
-| **Factory log** (right) | Job events of the last 24 hours: a stage started, done and how long it took, or failed and why. |
-| **Video panel** | Click a card or a log line: the player (or cover) and a timeline: when it started, how long each step waited for a free worker and how long it worked, its cost, and what it made: the script to read, the review notes, the voice to listen to (`/media/<id>/voice.mp3`), the render skill and the publish result. Then slot, platforms and caption, download buttons. Esc closes it. |
+| **Sidebar** | Factory floor (with the needs-you count), Publishing calendar, Connections, Settings, and one link per channel with its state (off, review, few ideas). |
+| **Top bar** | Each worker role, Kokoro and the publisher, up or down, and the clock. |
+| **Factory floor** | Top figures: lines on, made today against the plan, spend today against the daily limit, needs you. "Rocco says" sums up the floor in one line. Four tabs. **Lines**: one row per channel, Up next, Making, Ready, Scheduled, Posted (24 h); turn a line on or off, stop a video (`story stop`, shows what was spent first), book a ready video. **Needs you**: every case that waits for a person (below), each with its buttons. **Up next**: the idea queue of every line in the order they get made; drag to reorder (`topics move`), add, cancel, bring back, write the script first. **Table**: every video with filters. |
+| **Publishing calendar** | Month, Week and Day; By status; Table; Ready, no slot. Filters (channel, type, platform, status, when, search) and saved views (`view save`). Free posting times show as free slots. Drag a post to another day or slot to move it (`post move`), with Undo in the toast; the menu on each post has Open, Move… (a dialog with the next free times), Post now, Unschedule and Copy links; press M on a focused post to move it. **Fill free slots** books Ready videos into free times (`post fill`, dry run first). Banners say when publishing is off or a platform is signed out. |
+| **Side peek** | Click a post or a video. Properties, the player, the timeline of each step, the script. For a post: pick a cover from frames of the video or upload one (`post frames`, `post cover`), write the caption, one for every platform or one each (`post caption`), and Move, Post now, Unschedule. Esc closes it, ↑/↓ steps to the next one, "Open as full page" gives it its own link. |
+| **Channel page** | `#/channel/<slug>`: on or off, the accounts it posts to, posting times (`channel slots`), auto or hold (`channel posting`), review, daily limit. Controls whose command is missing in this build are disabled with a note. |
+| **Settings** | General, Connections (connect, pause, reconnect or disconnect accounts; Postiz; Telegram), Channels, Notifications, Budget, Workers. |
+| **Phone** | Under 600 px the calendar is a list by day and the sidebar becomes a top bar. |
 
-Links: `#/channel/<slug>` opens one channel, `#/video/<id>` one video.
+The first visit shows a short welcome and a Getting started list (turn a line on, watch your first video,
+book a post, connect an account). The page remembers it in the `ui_state` table.
+
+Links: `#/floor`, `#/calendar`, `#/channel/<slug>`, `#/video/<id>`, `#/post/<id>`, `#/settings/<tab>`.
+
+## Needs you
+
+`./studio.sh needs list --json` gives the same list as the page (`studio/needs.py`).
+
+| Case | Buttons |
+|---|---|
+| Held for your review (channel `review.human: true`) | Watch and approve (`story approve <id>`), Redo it with a note (`story redo <id> --notes "..."`) |
+| A video failed or gave up (last 7 days) | Try again (`story retry`) or Redo it, Skip this video (`story stop`), See the error |
+| A post failed on a platform | Retry, Skip (`post retry` / `post skip`, when the build has them), Open the post |
+| An account is signed out | Reconnect, Post without it (`account pause`) |
+| A season plan waits | Read the plan, Approve (`season approve <slug> <n>`) |
+| Spend reached the daily limit | Raise the limit (`budget set --daily N [--channel slug]`), Wait for tomorrow |
+| Claude hit its usage limit | Use an API key (`auth key`), Wait |
+| A line is low on ideas | Find 20 more, Add my own |
+
+### The review gate
+
+With `review.human: true` in a channel, a finished video is not published until a person approves it:
+the publish step waits (it checks again every day) and the video shows under Needs you. `story approve`
+lets it go on. `story redo --notes` throws away the script and everything after it and writes the script
+again with your notes added to the review notes.
 
 ## How it runs
 
 - The `dashboard` service in `compose.yaml`: the same `reel-studio:local` image, command `studio dashboard`.
-  No new image and no new database.
-- It uses the same `DATABASE_URL`, storage, `studio.yaml` and `channels/` as the other services, and opens
-  the database **read-only** for everything it shows. Its writes are all in the Up next list: **Cancel** on an idea
-  (it is never made and the refill won't suggest it again) and **Bring back** under Cancelled, the same as
-  `./studio.sh topics cancel` / `topics restore` (table `cancelled_topics`); and **Write the script**, which
-  writes that idea's script now (one Claude call, after an inline "Write it?") so someone can read and check
-  it before the video is made. It is a preview story (`meta.script_only`) that runs only the pipeline's
-  leading writing steps (script, review) on the stack's workers, is never posted and counts for no limit.
-  When it is done the idea shows **Read the script**; when the idea later goes on the line, its video starts
-  from that same script and review (`pipeline.adopt_script`), so what was checked is what gets made. Those POSTs are refused unless they
-  come from the page itself (same Origin, an `X-Studio` header, a localhost or IP Host).
-- Covers and videos come from storage (the `studio-data` volume, or the bucket when `STORAGE_PROVIDER=s3`).
+  No new image. Migration `010_ui.sql` adds `saved_views`, `ui_state`, `topic_order` and `stories.source`.
+- It uses the same `DATABASE_URL`, storage, `studio.yaml` and `channels/` as the other services.
+- Writes that change a yaml file (`budget set`, `channel slots`, `channel posting`) need write access to
+  `studio.yaml` and `channels/`. Compose mounts them read-only, so in the stack the page answers with the
+  command to run in a terminal instead.
+- Covers, frames and videos come from storage (the `studio-data` volume, or the bucket when `STORAGE_PROVIDER=s3`).
+  Picked covers are saved as `cover.jpg` (the rendered one stays as `cover.render.jpg`), captions as
+  `post.txt` or, one per platform, `captions.json`, next to the video.
 - Same healthcheck (`studio health`) and limits (0.5 CPU, 512 MB) as the other light services.
-- The page refreshes itself every 5 seconds while the tab is visible; no reload needed.
-  `channels/*/topics.txt` is re-read on each refresh, so topic edits show without a restart.
+- The page refreshes itself every 15 seconds while the tab is visible (the calendar reloads after each change).
 
 ## The buckets
 
@@ -83,23 +122,16 @@ platform on its own: queued, published (with the link when Postiz has it) or fai
 |---|---|---|
 | `DASHBOARD_BIND` | `127.0.0.1` | Host address the port is published on. `0.0.0.0` opens it to your network: only behind your own login. |
 | `DASHBOARD_PORT` | `4020` | Port on the host. |
+| `DASHBOARD_HOSTS` | (none) | More Host names the page answers to, comma-separated (your own tunnel or proxy). |
 | `DASHBOARD_POSTIZ_REFRESH` | `300` | Seconds between Postiz checks (at least 60). |
 
 Run `docker compose up -d dashboard` after a change. Outside Docker: `studio dashboard [--host 0.0.0.0] [--port 4020]`.
-
-## Phase 2 (not built yet)
-
-Buttons, after a login is added: start a video from Up next, retry a failed job, un-park a story, run a waiting
-job now, remake from a stage, cancel a video, move or remove a slot (removing needs a Postiz delete), and pause
-or resume a channel. They will live in one module (`studio/actions.py`) used by both the page and new CLI
-commands, write only through the functions the CLI and workers already use, and ask "are you sure?" before
-anything that cannot be undone.
 
 ## Decisions
 
 Made 2026-12-02:
 
-1. Phase 1 is view-only. Buttons wait for phase 2, which needs a login first.
+1. Phase 1 was view-only. Since the redesign (2026-12) the page is read-write without a login, protected by the local Host check and a per-run token (see Security).
 2. No users and no passwords in phase 1. It binds to `127.0.0.1:4020`; anything wider is the user's own choice and risk.
 3. The real post state comes from Postiz in phase 1, within its rate limit.
 4. Up next is shown, using the orchestrator's own rules, so the first rows are what starts next.

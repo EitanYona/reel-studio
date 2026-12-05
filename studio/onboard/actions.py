@@ -1,13 +1,13 @@
 """What the setup chat may run. Each action checks its parameters and builds one fixed command line
-(`./studio.sh ... --json`), or is a small host-side function (the Claude sign-in, the skill list).
-Anything else is refused with ValueError, so nothing from the page reaches a shell."""
+(`./studio.sh ... --json`), or is a small host-side function (a key typed in the Terminal, opening
+Claude Code in a Terminal). Anything else is refused with ValueError, so nothing from the page
+reaches a shell. No Claude token is ever captured: the user logs in to their own `claude`, and
+`auth claude-code` only reports whether that login works."""
 from __future__ import annotations
 
 import json
 import os
-import pty
 import re
-import select
 import shlex
 import shutil
 import subprocess
@@ -25,11 +25,15 @@ PREVIEW_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")         # a designed-voice pre
 LANGUAGE = re.compile(r"^[a-z]{2}(-[A-Za-z]{2,4})?$")    # what `channel create --language` accepts
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook", "x", "linkedin", "threads", "pinterest")
 TELLINGS = {"narrator", "dialogue", "both"}
-TOKEN = re.compile(r"(sk-ant-oat\d\d-[A-Za-z0-9_-]+)")
-TOKEN_CONT = re.compile(r"^[\s│┃|]*([A-Za-z0-9_-]{8,})[\s│┃|]*$")
-ESC = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\r")
+ACCOUNT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")        # an account id or a pending sign-in from `account ...`
+REMOTE_ID = re.compile(r"^[A-Za-z0-9_@][A-Za-z0-9_.:@-]{0,127}$")      # a YouTube channel / Page / IG account id to pick
+SITE = re.compile(r"^https?://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?(/[\w./%~+-]*)?$")
+CONNECT_PLATFORMS = ("youtube", "instagram", "facebook", "tiktok")
+ENDINGS = {"follow", "link", "product", "none"}
+ENDING_MODES = {"voice+screen", "screen"}
+REFINE_STYLES = {"clearer", "shorter", "punchier", "detail", "spelling"}
+ROLES = ("hook", "picture", "who", "rehook", "how", "turn", "cliffhanger", "payoff", "loop")
 WORDS_PER_SECOND = 2.6
-LOGIN_TIMEOUT = 600.0
 
 
 @dataclass
@@ -109,103 +113,68 @@ def make_slug(niche: str, root: Path) -> str:
 
 # ---- results the chat reads -------------------------------------------------------------------
 
+def clock(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def role_of(beat: str) -> str:
+    """A line's job in the story model, from its beat name when `topics sample` gave no role."""
+    b = (beat or "").lower()
+    for key, role in (("rehook", "rehook"), ("hook", "hook"), ("picture", "picture"), ("who", "who"),
+                      ("how", "how"), ("turn", "turn"), ("cliff", "cliffhanger"), ("payoff", "payoff"),
+                      ("loop", "loop")):
+        if key in b:
+            return role
+    return "picture"
+
+
 def sample_rows(data: Dict[str, Any]) -> Dict[str, Any]:
+    """`topics sample --json` -> rows the page shows as they are: each line with its role (hook,
+    picture, who, rehook, how, turn, cliffhanger, payoff, loop), its start time and a clock label.
+    Uses the command's own `rows` (with `role`, and `start`/`at` when given) and `checks`; for an
+    older studio without them, rows come from `script.lines`, timed by word count."""
     script = data.get("script") or {}
+    given = data.get("rows") if isinstance(data.get("rows"), list) else None
+    lines = given if given else (script.get("lines") or [])
     rows, t = [], 0.0
-    for line in script.get("lines") or []:
-        say = str(line.get("say") or "")
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        say = str(line.get("say") or line.get("text") or "")
         dur = max(1.0, len(say.split()) / WORDS_PER_SECOND)
-        rows.append({"beat": line.get("beat") or "", "say": say, "screen": line.get("screen") or "",
-                     "time": f"{int(t)}–{int(t + dur)} s"})
-        t += dur
+        start = line.get("start", line.get("at"))
+        start = float(start) if isinstance(start, (int, float)) else t
+        role = str(line.get("role") or "")
+        rows.append({"role": role if role in ROLES else role_of(str(line.get("beat") or role)),
+                     "beat": str(line.get("beat") or ""), "say": say, "screen": str(line.get("screen") or ""),
+                     "at": int(start), "time": clock(start)})
+        t = start + dur
     data["rows"] = rows
-    data["seconds"] = int(t)
+    data["seconds"] = int(data.get("seconds") or t)
+    if not isinstance(data.get("checks"), dict):
+        data["checks"] = None
     return data
 
 
 # ---- host-side jobs ----------------------------------------------------------------------------
 
-def claude_login(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
-    """`claude setup-token` in a pseudo-terminal (it needs one): Claude Code opens the browser, the
-    person approves, and the token it prints is saved with `auth claude --from-env`. The token is
-    never logged, returned or written to disk here."""
+def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Open a Terminal window running the user's own `claude`, so they can log in there (macOS).
+    reel-studio never sees, reads or stores a Claude token: `auth claude-code` only asks whether
+    the login works (owner decision 2026-12-05)."""
     def run(note: Callable[[str], None]) -> Dict[str, Any]:
-        exe = shutil.which("claude")
-        if not exe:
+        if not shutil.which("claude"):
             return {"ok": False, "error": "Claude Code is not installed on this Mac",
-                    "hint": "use an API key instead, or install Claude Code and try again"}
-        note("Opening Claude in your browser. Approve it there, then come back.")
-        master, slave = pty.openpty()
-        proc = subprocess.Popen([exe, "setup-token"], stdin=slave, stdout=slave, stderr=slave,
-                                cwd=str(root), close_fds=True, start_new_session=True)
-        os.close(slave)
-        buf, token, deadline = "", None, time.time() + LOGIN_TIMEOUT
-        try:
-            while time.time() < deadline:
-                r, _, _ = select.select([master], [], [], 0.5)
-                if r:
-                    try:
-                        chunk = os.read(master, 65536)
-                    except OSError:
-                        chunk = b""
-                    if not chunk:
-                        break
-                    buf += chunk.decode("utf-8", "replace")
-                    token = find_token(buf) or token
-                elif proc.poll() is not None:
-                    break
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            os.close(master)
-        token = find_token(buf) or token
-        buf = ""
-        if not token:
-            return {"ok": False, "error": "I didn't get a sign-in from Claude",
-                    "hint": "try again, or use an API key"}
-        env = dict(os.environ, STUDIO_SECRET=token)
-        out = subprocess.run(studio("auth", "claude", "--from-env", "STUDIO_SECRET"), cwd=str(root), env=env,
-                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        token = None
-        if out.returncode != 0:
-            return {"ok": False, "error": "signed in, but could not save it",
-                    "hint": "try again, or run ./studio.sh auth claude in a terminal"}
-        return {"ok": True, "how": "plan"}
-    return run
-
-
-def find_token(raw: str) -> Optional[str]:
-    lines = ESC.sub("", raw).split("\n")
-    found = None
-    for i, line in enumerate(lines):
-        m = TOKEN.search(line)
-        if not m:
-            continue
-        tok = m.group(1)
-        for nxt in lines[i + 1:]:
-            c = TOKEN_CONT.match(nxt)
-            if not c:
-                break
-            tok += c.group(1)
-        found = tok
-    return found if found and len(found) >= 60 else None
-
-
-def local_skills(_root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
-    def run(_note: Callable[[str], None]) -> Dict[str, Any]:
-        home = Path.home() / ".claude" / "skills"
-        skills = []
-        try:
-            for d in sorted(home.iterdir()):
-                if (d / "SKILL.md").is_file() and "video" in (d / "SKILL.md").read_text(errors="ignore")[:4000].lower():
-                    skills.append({"name": d.name, "path": str(d.resolve())})
-        except OSError:
-            pass
-        return {"ok": True, "skills": skills[:12]}
+                    "hint": "install it from claude.com/claude-code, or use an API key"}
+        if sys.platform != "darwin" or not shutil.which("osascript"):
+            return {"ok": False, "error": "I can't open a Terminal here", "command": "claude"}
+        cmd = f"cd {shlex.quote(str(root))} && clear && claude"
+        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                        "-e", 'tell application "Terminal" to activate'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        note("Opened Claude Code in a Terminal window")
+        return {"ok": True, "opened": True}
     return run
 
 
@@ -232,6 +201,7 @@ TERMINAL_AUTH = {
     "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
     "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),
+    "telegram": (["auth", "telegram"], "TELEGRAM_BOT_TOKEN", "Telegram bot token"),
 }
 TERMINAL_WAIT = 15 * 60        # seconds the chat waits for a key typed in a new Terminal window
 _terminal_lock = threading.Lock()
@@ -274,7 +244,10 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
                 rc = subprocess.run(argv, cwd=str(root), check=False).returncode
                 sys.stderr.write("=== Back to the browser. ===\n\n")
             if rc != 0:
-                return {"ok": False, "error": f"the {words} was not saved; the Terminal says why. Try again."}
+                # The command's own words (e.g. Anthropic's "invalid x-api-key") are in the Terminal: its
+                # output can't be captured without taking the terminal away from the hidden prompt.
+                return {"ok": False, "refused": True, "error": f"the {words} was not saved",
+                        "hint": "the Terminal says why. Copy the whole key again and try once more."}
             return {"ok": True, "where": "this terminal"}
         if sys.platform != "darwin" or not shutil.which("osascript"):
             return {"ok": False, "error": "no terminal to ask in", "command": " ".join(argv)}
@@ -304,10 +277,73 @@ def _secret_set(root: Path, var: str) -> bool:
         return False
 
 
+# ---- more checked parameters ---------------------------------------------------------------------
+
+def site_url(params: Dict[str, Any], key: str = "url") -> str:
+    """A public website the way people type it (strangehistory.co, or with https://)."""
+    v = str(params.get(key) or "").strip()
+    if v and not re.match(r"^https?://", v, re.I):
+        v = "https://" + v
+    if len(v) > 300 or not SITE.match(v):
+        raise ValueError("that is not a web address")
+    return v
+
+
+def account_id(params: Dict[str, Any], key: str = "id") -> str:
+    v = str(params.get(key) or "")
+    if not ACCOUNT_ID.match(v):
+        raise ValueError(f"bad {key}")
+    return v
+
+
+def slugs(params: Dict[str, Any]) -> List[str]:
+    v = params.get("slugs")
+    if not isinstance(v, list) or not 1 <= len(v) <= 20 or any(not isinstance(x, str) or not SLUG.match(x) for x in v):
+        raise ValueError("bad channel list")
+    return list(dict.fromkeys(v))
+
+
+def turns(params: Dict[str, Any]) -> str:
+    """The side chat so far, as the JSON `idea chat --turns` takes: [{role: user|claude, text}]."""
+    v = params.get("turns")
+    if not isinstance(v, list) or not 1 <= len(v) <= 30:
+        raise ValueError("bad chat turns")
+    out = []
+    for t in v:
+        if not isinstance(t, dict) or t.get("role") not in ("user", "claude"):
+            raise ValueError("bad chat turn")
+        out.append({"role": t["role"], "text": text(t, "text", 2000)})
+    if out[-1]["role"] != "user":
+        raise ValueError("the last turn must be yours")
+    return json.dumps(out, ensure_ascii=False)
+
+
+def onoff(params: Dict[str, Any], key: str) -> List[str]:
+    v = params.get(key)
+    if v is None:
+        return []
+    if not isinstance(v, bool):
+        raise ValueError(f"{key} must be true or false")
+    return [f"--{key}", "on" if v else "off"]
+
+
+def ending_flags(p: Dict[str, Any]) -> List[str]:
+    kind = choice(p, "kind", ENDINGS)
+    argv = ["--ending", kind]
+    if kind != "none":
+        argv += ["--ending-mode", choice(p, "mode", ENDING_MODES)]
+        if p.get("line"):
+            argv += ["--ending-line", text(p, "line", 200)]
+        if p.get("url"):
+            argv += ["--ending-url", site_url(p)]
+    return argv
+
+
 # ---- the table -------------------------------------------------------------------------------
 
 def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     p = params if isinstance(params, dict) else {}
+    # -- the machine and Claude
     if name == "detect":
         return Spec(studio("detect"))
     if name == "auth_status":
@@ -315,8 +351,10 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "init":
         llm = choice(p, "llm", {"claude-code", "anthropic"})
         return Spec(studio("init", "--llm", llm, "--tts", "kokoro", "--publish", "none", "--no-start"))
-    if name == "claude_login":
-        return Spec(func=claude_login(root))
+    if name == "claude_check":          # is the user's own `claude` login usable? (no token is read)
+        return Spec(studio("auth", "claude-code"))
+    if name == "open_claude":
+        return Spec(func=open_claude(root))
     if name == "key_in_terminal":
         which = choice(p, "which", set(TERMINAL_AUTH))
         extra: List[str] = []
@@ -329,14 +367,32 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             extra = ["--url", web_url(p)]
         return Spec(func=terminal_auth(root, which, extra))
     if name == "up":
-        return Spec(studio("up"))
+        return Spec(studio("up", "--onboarded"))
+    if name == "status":
+        return Spec(studio("status"))
+    # -- the channel description (screen 03)
+    if name == "channel_parse":
+        return Spec(studio("channel", "parse", "--text", text(p, "text", 2000)))
+    if name == "idea_refine":
+        return Spec(studio("idea", "refine", "--text", text(p, "text", 2000), "--style", choice(p, "style", REFINE_STYLES)))
+    if name == "idea_chat":
+        return Spec(studio("idea", "chat", "--turns", turns(p)))
+    if name == "channel_website":
+        argv = ["channel", "website", slug(p), site_url(p)]
+        if p.get("no_promote"):
+            argv.append("--no-promote")
+        return Spec(studio(*argv))
+    if name == "channel_ending":
+        return Spec(studio("channel", "ending", slug(p), *ending_flags(p)))
+    # -- the video skill and looks (05/06)
     if name == "looks":
         return Spec(studio("looks", "list"))
-    if name == "skills":
-        return Spec(func=local_skills(root))
+    if name == "skills_list":
+        return Spec(studio("skills", "list"))
     if name == "skill_check":
         src = skill_source(text(p, "skill", 400))
-        return Spec(func=lambda _note: {"ok": True, "skill": src})
+        return Spec(studio("channel", "skill-check", src, "--format", choice(p, "format", {"shorts", "long"})))
+    # -- the voice (07-09)
     if name == "voices":
         return Spec(studio("voices", "list"))
     if name == "voice_sample":
@@ -354,6 +410,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         if not PREVIEW_ID.match(vid):
             raise ValueError("bad voice preview id")
         return Spec(studio("voices", "save", vid, "--name", text(p, "name", 60), "--describe", describe(p)))
+    # -- making and changing the channel (every screen that changes it runs this again, with --update)
     if name == "channel_create":
         niche = text(p, "niche")
         again = str(p.get("slug") or "")
@@ -394,12 +451,13 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
                 raise ValueError("bad voice")
             argv += ["--voice", v]
         if p.get("idea"):
-            argv += ["--idea", text(p, "idea", 300)]
+            argv += ["--idea", text(p, "idea", 2000)]
         return Spec(studio(*argv))
+    # -- the first story (10/10b) and the sample (11/11b)
     if name == "research":
         return Spec(studio("topics", "research", slug(p)))
     if name == "propose":
-        count = choice(p, "count", {1, 3, 7})
+        count = choice(p, "count", {1, 3, 4, 7})
         argv = ["topics", "propose", slug(p), "--count", str(count)]
         if p.get("add"):
             argv.append("--add")
@@ -424,6 +482,21 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("topics", "sample", slug(p), text(p, "topic", 600)), parse=sample_rows)
     if name == "channel_on":
         return Spec(studio("channel", "on", slug(p)))
+    # -- go live (12): accounts connected directly, or Postiz while publishing is not direct
+    if name == "account_list":
+        return Spec(studio("account", "list"))
+    if name == "account_connect":
+        argv = ["account", "connect", choice(p, "platform", set(CONNECT_PLATFORMS))]
+        if p.get("slug"):
+            argv += ["--channel", slug(p)]
+        return Spec(studio(*argv))
+    if name == "account_pick":
+        rid = str(p.get("remote_id") or "")
+        if not REMOTE_ID.match(rid):
+            raise ValueError("bad remote_id")
+        return Spec(studio("account", "pick", account_id(p, "pending"), rid))
+    if name == "account_assign":
+        return Spec(studio("account", "assign", account_id(p), *slugs(p)))
     if name == "postiz_bundled":
         return Spec(studio("publish", "connect", "--bundled"))
     if name == "postiz_start":
@@ -433,4 +506,14 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
                      "up", "-d"])
     if name == "postiz_own":      # the address only; the key goes in through key_in_terminal
         return Spec(studio("publish", "connect", "--url", web_url(p)))
+    # -- updates on Telegram (12b); the bot token goes in through key_in_terminal which=telegram
+    if name == "notify_status":
+        return Spec(studio("notify", "status"))
+    if name == "notify_events":
+        argv = onoff(p, "made") + onoff(p, "posted") + onoff(p, "problem")
+        return Spec(studio("notify", "events", *argv))
+    if name == "telegram_link":
+        return Spec(studio("notify", "telegram", "link", "--start"))
+    if name == "telegram_wait":
+        return Spec(studio("notify", "telegram", "link", "--wait", "--timeout", "600"))
     raise ValueError(f"unknown action {name!r}")

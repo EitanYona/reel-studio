@@ -1,7 +1,10 @@
 """Claude through the Claude Code CLI (`claude -p`), on the user's Claude subscription.
 
-No API key: the CLI uses its own login. Locally that is your normal `claude` login; in a
-container set CLAUDE_CODE_OAUTH_TOKEN (create it once with `claude setup-token`).
+No API key: the CLI uses its own login. Locally that is your normal `claude` login. In the stack's
+containers, without CLAUDE_CODE_OAUTH_TOKEN, the jobs go to the Claude bridge on the host
+(studio/claudehost.py, started by ./studio.sh up; CLAUDE_BRIDGE_URL/CLAUDE_BRIDGE_TOKEN), which runs
+`claude -p` there with the user's own login: reel-studio never reads or stores a Claude token. An
+existing CLAUDE_CODE_OAUTH_TOKEN still works as before.
 Runs with no tools, no MCP servers and a short system prompt, inside a private folder of the
 job's own temp workspace, so only the prompt and the schema reach the model. The process gets
 only the environment it needs (an allowlist): no database URL, storage keys or other tokens,
@@ -50,19 +53,63 @@ class ClaudeCodeLLM:
         self.binary = binary or conf.get("claude_binary") or "claude"
         self.timeout = float(conf.get("timeout_seconds", timeout))
 
+    def _bridge(self) -> tuple[str, str] | None:
+        """(url, token) of the host's Claude bridge when the jobs go there (no token in the env)."""
+        url = os.environ.get("CLAUDE_BRIDGE_URL", "").strip().rstrip("/")
+        if not url or any(os.environ.get(v) for v in TOKEN_VARS):
+            return None
+        return url, os.environ.get("CLAUDE_BRIDGE_TOKEN", "")
+
+    def _via_bridge(self, bridge: tuple[str, str], *, system: str, prompt: str, schema: dict[str, Any],
+                    model: str, effort: str, web: bool, timeout: float) -> LLMResult:
+        import httpx
+        url, token = bridge
+        body = {"system": system, "prompt": prompt, "schema": json.dumps(strict_schema(schema)),
+                "model": model, "effort": effort, "web": web, "timeout": timeout}
+        try:
+            r = httpx.post(f"{url}/v1/complete", json=body, headers={"X-Bridge-Token": token},
+                           timeout=timeout + 60)
+        except httpx.HTTPError as e:
+            raise ProviderError(f"the Claude bridge on this computer did not answer ({type(e).__name__});"
+                                " ./studio.sh up starts it", retryable=True) from e
+        if r.status_code == 401:
+            raise ProviderError("the Claude bridge refused the token; run ./studio.sh up again", retryable=False)
+        if r.status_code != 200:
+            raise ProviderError(f"Claude bridge {r.status_code}: {r.text[:200]}", retryable=r.status_code >= 500)
+        out = r.json()
+        return parse_result(out.get("stdout") or "", out.get("stderr") or "", int(out.get("returncode") or 0), model)
+
     def check(self) -> str:
+        bridge = self._bridge()
+        if bridge:
+            import httpx
+            try:
+                r = httpx.get(f"{bridge[0]}/health", headers={"X-Bridge-Token": bridge[1]}, timeout=10)
+            except httpx.HTTPError as e:
+                raise ProviderError(f"the Claude bridge at {bridge[0]} does not answer ({type(e).__name__});"
+                                    " run ./studio.sh up", retryable=True) from e
+            if r.status_code != 200 or not (r.json() or {}).get("claude"):
+                raise ProviderError("the Claude bridge answers, but Claude Code is not on this computer"
+                                    if r.status_code == 200 else f"the Claude bridge answered {r.status_code}",
+                                    retryable=False)
+            return f"your own claude login on the host, through the Claude bridge ({bridge[0]})"
         path = shutil.which(self.binary)
         if not path:
             raise ProviderError(f"'{self.binary}' not found on PATH (install Claude Code)", retryable=False)
         if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
             return f"{path}, token in CLAUDE_CODE_OAUTH_TOKEN"
         if os.path.exists("/.dockerenv"):  # a container has no claude login of its own
-            raise ProviderError("set CLAUDE_CODE_OAUTH_TOKEN in .env (create it with `claude setup-token`)",
+            raise ProviderError("no Claude bridge: log in with `claude` on this computer and run ./studio.sh up"
+                                " (it starts the bridge), or use an API key: ./studio.sh auth key",
                                 retryable=False)
         return f"{path}, using this machine's claude login (no token in the environment)"
 
     def complete_json(self, *, system: str, prompt: str, schema: dict[str, Any],
                       model: str, effort: str, workdir: Any = None) -> LLMResult:
+        bridge = self._bridge()
+        if bridge:
+            return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
+                                    effort=effort, web=False, timeout=self.timeout)
         args = [self.binary, "-p", "--output-format", "json",
                 "--tools", "", "--strict-mcp-config",
                 "--model", model, "--effort", effort,
@@ -91,6 +138,12 @@ class ClaudeCodeLLM:
                       progress: Callable[[str], None] | None = None) -> LLMResult:
         """Like complete_json, with WebSearch and WebFetch allowed (and nothing else). With
         `progress`, the run is streamed and each search and page read is reported as it happens."""
+        bridge = self._bridge()
+        if bridge:
+            if progress:
+                progress("Claude is searching the web")
+            return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
+                                    effort=effort, web=True, timeout=float(timeout or self.timeout))
         web = "WebSearch,WebFetch"
         args = [self.binary, "-p", "--output-format", "stream-json" if progress else "json",
                 *(["--verbose"] if progress else []),

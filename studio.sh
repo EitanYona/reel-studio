@@ -22,9 +22,9 @@ cd "$(dirname "$0")"
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list"
-STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design"
-HOST="up down detect"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:posting notify budget:set"
+STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
+HOST="up down detect skills channel:skill-check auth:claude-code"
 
 JSON=0
 for a in "$@"; do [ "$a" = "--json" ] && JSON=1; done
@@ -44,7 +44,7 @@ fail() { # fail "message" "hint": one JSON object with --json, else text on stde
 }
 
 transport_of() { # transport_of CMD [SUB]
-  if in_list "$1" "$HOST"; then echo host
+  if in_list "$1" "$HOST" || in_list "$1:${2:-}" "$HOST"; then echo host
   elif in_list "$1:${2:-}" "$PLAIN" || in_list "$1" "$PLAIN"; then echo plain
   elif in_list "$1:${2:-}" "$STACK_WRITE" || in_list "$1" "$STACK_WRITE"; then echo stack-write
   else echo stack; fi
@@ -99,6 +99,7 @@ compose_tty() { # -T unless interactive and not capturing the output (CAPTURE=1)
 
 run_stack_write() {
   need_env
+  claude_bridge_env
   mkdir -p channels previews     # created by you, not by Docker as root
   local t; t="$(compose_tty)"
   mkdir -p "${OUT_DIR:-previews}"
@@ -121,6 +122,7 @@ cmd_export() { run_out previews export "$@"; } # export ID [--out DIR]
 
 run_stack() {
   need_env
+  claude_bridge_env
   local t; t="$(compose_tty)"
   docker compose run --rm ${t:+"$t"} orchestrator "$@"
 }
@@ -305,6 +307,70 @@ cmd_channel_create() {
   run_plain channel create "$@" --skill-from "$(basename "$SKILL_STAGE")/src"
 }
 
+# ---------- Claude bridge (studio/claudehost.py): Claude Code with your own login ----------
+# reel-studio never signs in to Claude and never stores a Claude token. With LLM_PROVIDER=claude-code
+# and no CLAUDE_CODE_OAUTH_TOKEN in .env, up starts a small helper here (python3, stdlib only; the
+# same address rules as the GPU helper; a token on every request) that runs `claude -p` with your own
+# login for the stack's LLM jobs. STUDIO_CLAUDE_PORT (default 4032) moves it.
+BRIDGE_DIR=".claude-bridge"
+BRIDGE_PORT="${STUDIO_CLAUDE_PORT:-4032}"
+
+bridge_wanted() {
+  [ -f .env ] && grep -qE '^LLM_PROVIDER=["'"'"']?claude-code' .env && ! grep -qE '^CLAUDE_CODE_OAUTH_TOKEN=["'"'"']?[^"'"'"'[:space:]]' .env
+}
+
+bridge_pid() {
+  local p
+  p="$(cat "$BRIDGE_DIR/server.pid" 2>/dev/null || true)"
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null && printf '%s' "$p"
+}
+
+claude_bridge_env() { # export CLAUDE_BRIDGE_URL/TOKEN for compose when the bridge runs
+  if bridge_pid >/dev/null && [ -s "$BRIDGE_DIR/token" ]; then
+    export CLAUDE_BRIDGE_URL="http://host.docker.internal:$BRIDGE_PORT"
+    CLAUDE_BRIDGE_TOKEN="$(cat "$BRIDGE_DIR/token")"; export CLAUDE_BRIDGE_TOKEN
+  fi
+}
+
+claude_bridge_stop() {
+  local p
+  p="$(bridge_pid || true)"
+  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  rm -f "$BRIDGE_DIR/server.pid"
+}
+
+claude_bridge_up() {
+  bridge_wanted || { claude_bridge_stop; return 0; }
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v claude >/dev/null 2>&1; then
+    say "Claude: needs python3 and Claude Code (claude) on this computer, or ./studio.sh auth key"; return 0
+  fi
+  mkdir -p "$BRIDGE_DIR" && chmod 700 "$BRIDGE_DIR"
+  if [ ! -s "$BRIDGE_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$BRIDGE_DIR/token"); fi
+  claude_bridge_stop
+  local bind i
+  bind="$(gpu_bind)"
+  nohup python3 -m studio.claudehost serve --port "$BRIDGE_PORT" --bind "$bind" --token-file "$BRIDGE_DIR/token" \
+    >"$BRIDGE_DIR/server.log" 2>&1 </dev/null &
+  echo $! >"$BRIDGE_DIR/server.pid"
+  disown 2>/dev/null || true
+  for i in $(seq 1 20); do
+    if curl -fsS --max-time 3 -H "X-Bridge-Token: $(cat "$BRIDGE_DIR/token")" "http://$bind:$BRIDGE_PORT/health" >/dev/null 2>&1; then
+      claude_bridge_env
+      say "Claude: using your own Claude Code login on this computer ($bind:$BRIDGE_PORT)"
+      return 0
+    fi
+    sleep 0.5
+  done
+  say "Claude: the bridge did not start (see $BRIDGE_DIR/server.log)"
+  claude_bridge_stop
+}
+
+host_python() { # commands that need this computer: python3 -m studio.hostcli
+  command -v python3 >/dev/null 2>&1 || fail "python3 is needed on this computer for '$1'" "install Python 3.9 or newer"
+  local repo="$PWD"
+  (cd "$ORIG_PWD" && PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}" python3 -m studio.hostcli "$@")
+}
+
 # ---------- host verbs ----------
 
 host_detect() {
@@ -354,16 +420,29 @@ dashboard_url() {
 ensure_install_id() {
   grep -q '^STUDIO_INSTALL_ID=[0-9a-f]\{32\}' .env 2>/dev/null && return 0
   local id
-  id="$(tr -dc '0-9a-f' < .studio-id 2>/dev/null | head -c 32)"
+  id="$(cat .studio-id 2>/dev/null | tr -dc '0-9a-f' | head -c 32)"   # a missing file is fine: a new id is made below
   [ "${#id}" = 32 ] || id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   [ -z "$(tail -c 1 .env)" ] || echo >> .env      # don't glue it onto a last line with no newline
   printf 'STUDIO_INSTALL_ID=%s\n' "$id" >> .env
 }
 
+# first run: the setup chat (./setup.sh) comes before the stack, so a new install always gets
+# onboarded. Done = a .setup-done marker, or a channel other than the shipped demo already exists.
+onboarded_before() {
+  [ -f .setup-done ] && return 0
+  ls channels/*/channel.yaml 2>/dev/null | grep -qv '^channels/demo/'
+}
+
 host_up() {
+  # checked before need_env, so a new install is sent to setup instead of "run init first"
+  if ! has_flag --onboarded "$@" && ! onboarded_before; then
+    fail "first run: set up your first channel with ./setup.sh (it opens the setup chat)" \
+      "to start without it on purpose: ./studio.sh up --onboarded"
+  fi
   need_env
   ensure_install_id
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
+  claude_bridge_up
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
     with_agent_compose
@@ -387,6 +466,7 @@ host_up() {
   else grep -E '^(OK|FAIL|WARN|      fix)' "$tmp" | sed 's/^/  /' || cat "$tmp"; fi
   rm -f "$tmp"
   if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; echo "Dashboard: $(dashboard_url)"; fi
+  if [ "$rc" = 0 ] && has_flag --onboarded "$@"; then touch .setup-done; fi   # setup ran: later plain ups are allowed
   return "$rc"
 }
 
@@ -395,6 +475,7 @@ host_down() {
   if uses_skill || agent_running; then with_agent_compose; fi
   docker compose down 1>&2
   gpu_stop
+  claude_bridge_stop
   if [ "$JSON" = 1 ]; then echo '{"ok": true}'; else echo "stopped (volumes kept)"; fi
 }
 
@@ -431,6 +512,15 @@ cmd_auth() {
   fi
 }
 
+cmd_notify() { # linking or unlinking Telegram changes .env: the running stack picks it up
+  run_plain notify "$@" || return $?
+  case "${1:-}:${2:-}:${3:-}" in telegram:link:--wait|telegram:unlink:*) ;; *) return 0 ;; esac
+  if stack_running; then
+    say "applying the new settings to the running stack (docker compose up -d)"
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+  fi
+}
+
 cmd_preview() { # preview in the stack, then export final.mp4 to previews/ as your user
   local out="" rc=0 id file exp="" erc=0
   out="$(CAPTURE=1 run_stack preview "$@" | tr -d '\r')" || rc=$?
@@ -460,13 +550,15 @@ case "$(transport_of "$1" "${2:-}")" in
   host)
     case "$1" in
       detect) host_detect ;;
-      up) host_up ;;
+      up) host_up "$@" ;;
       down) host_down ;;
+      *) host_python "$@" ;;
     esac ;;
   plain)
     case "$1" in
       init) shift; cmd_init "$@" ;;
       auth) shift; cmd_auth "$@" ;;
+      notify) shift; cmd_notify "$@" ;;
       channel) if [ "${2:-}" = create ]; then shift 2; cmd_channel_create "$@"; else run_plain "$@"; fi ;;
       *) run_plain "$@" ;;
     esac ;;

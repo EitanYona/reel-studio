@@ -1,75 +1,73 @@
 # Setup in the browser
 
 `./setup.sh` starts a small local server (`python3 -m studio.onboard`, Python 3.9 or newer, standard
-library only) and opens a chat with Rocco the raccoon at http://localhost:4019. Every step runs a
+library only) and opens the setup with Rocco the raccoon at http://localhost:4019. It asks one
+question per screen, with the stages on top (Claude, Channel, Video, Voice, Story, Go live) and, on the
+right, a phone that shows the channel taking shape as you answer. Every step runs a
 `./studio.sh ... --json` command, the same ones you can run by hand ([cli.md](cli.md)).
 
 ```sh
-./setup.sh                          # the chat (default in a terminal with python3 >= 3.9)
+./setup.sh                          # the setup (default in a terminal with python3 >= 3.9)
 ./setup.sh --terminal               # the old terminal menus
-python3 -m studio.onboard --port 4019 --no-open   # start the chat yourself, without opening a browser
-python3 -m studio.onboard --fake    # a demo: the same chat, installs and saves nothing
+python3 -m studio.onboard --port 4019 --no-open   # start it yourself, without opening a browser
+python3 -m studio.onboard --fake    # a demo: the same screens, installs and saves nothing
 ```
 
 `SETUP_PORT` also sets the port. Any option other than `--gui` (`--yes`, `--llm`, `--services`, ...)
 makes `setup.sh` use the terminal.
 
-## What the chat asks, in order
+## The screens, in order
 
-1. **Machine check**: Docker, Compose, disk, Claude Code (`./studio.sh detect`).
-2. **Connect Claude**: sign in with your Claude plan (`claude setup-token`; the chat picks up the
-   token) or an Anthropic API key, which you paste in the Terminal (see Keys below).
-3. **Channel idea**: what the channel is about, in your own words (saved as the channel's niche and
-   its `--idea`).
-4. **Audience**: who it is for.
-5. **Language**: English, Hebrew, Spanish or another one (`--language`). The free Kokoro voice speaks
-   English only, so any other language goes to ElevenLabs at the voice step.
-6. **Series or standalone videos**: a series made season by season, or standalone videos.
-7. **Who tells it**: a narrator, the characters talking, or both (`--telling`).
-8. **How many**: for a series, the season length (6, 10, 20 or 30 episodes) and episodes a day. For
-   standalone videos: Reels only, Reels and long videos, or long videos only (`--format
-   shorts|both|long`; both costs more), then Reels a day and long videos a week.
-9. **Where to post**: all of YouTube, TikTok, Instagram and Facebook, YouTube only, or TikTok and
-   Instagram (`--platforms`; not asked for long videos only, which go to YouTube). Posting times are
-   the channel's defaults.
-10. **Look**: a built-in look, or your own Claude Code skill (Lemo-Opuscar is suggested; it is not
-   bundled, you install it yourself).
-11. **Narrator voice**: for English, first a plain choice: **the free narrator** (Kokoro, on this Mac) or
-   **ElevenLabs** (paid, your own account). Free: a Kokoro voice, each with a play button (`./studio.sh voices sample`, files in
-   `previews/voices/`, served by the chat at `/voice/<name>.mp3`). ElevenLabs (the
-   only way for a language other than English, which skips the choice): paste the ElevenLabs API key in the Terminal (`auth elevenlabs`), describe the voice, listen to the voices ElevenLabs makes (`voices design`), and pick
-   one (`voices save`); its id becomes the channel's voice. Saving the key changes `.env`, so **Start
-   making videos** starts the stack again before switching the channel on.
-12. **Ideas**: Claude researches what is trending in the niche and proposes 3 ideas. Swap one, or ask
-   for 3 others.
-13. **Season bible** (series only): approve it, ask for changes, or have Claude write another.
-14. **Sample script**: one script shown as a table, in the structure every video follows.
-15. **Done**: a summary card, optional Postiz publishing, and **Start making videos**, which starts the
-    stack, switches the channel on and opens the dashboard at http://localhost:4020.
+| Screen | What you do | What runs |
+|---|---|---|
+| 01 Hello | Rocco says hi; three checks under the button | `detect` (and `auth status` when `.env` exists) |
+| 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page says to run `claude` in a Terminal and log in (it can open one for you) and checks again every 15 s |
+| 02b / 02c API key | Paste the key in the Terminal window the page opened; a refused key shows why and that nothing was saved | `init --llm anthropic`, `auth key` (hidden prompt, in the Terminal) |
+| 03 Your channel | One box: topic, audience, tone, what to avoid. Rephrase it, work it out with Claude in a side chat, add a website, then check "I read it as" | `idea refine --style …`, `idea chat --turns …`, `channel parse --text …`, `channel create`, `channel website <slug> <url> [--no-promote]` |
+| 04 The plan | Series or standalone, episodes, per day, told by, posts to | `channel create --update …` |
+| 4b The ending | Follow, your link, your product or none; voice + on screen or on screen only; your own line | `channel ending <slug> --ending … --ending-mode … [--ending-line] [--ending-url]` |
+| 05 / 06 Your video skill | A Claude Code skill found on this Mac or pasted (folder or GitHub link), checked; or a built-in look | `skills list`, `looks list`, `channel skill-check <src> --format shorts`, `channel create --update --skill …` |
+| 07 The voice | ElevenLabs (any language, paid) or the free Kokoro narrator (English only) | `voices list`, `voices sample` for Kokoro |
+| 08 ElevenLabs key | Create a key with Text to Speech, Voices (read) and Voice Generation on; paste it in the Terminal | `auth elevenlabs` (hidden prompt) |
+| 09 Make the narrator | Describe it, hear three takes (three more if you like), keep one | `voices design`, `voices save`, `channel create --update --voice …` |
+| 10 / 10b First story | Series: pick one of three stories (or write your own). Standalone: tick several ideas | `topics propose`, `topics add`, `season draft` (series) |
+| 11 / 11b The sample | Episode one line by line, each line's job (hook, rehook, cliffhanger or payoff + loop, ...), a timeline and the checks | `topics sample --json` (`rows[].role`, `checks`), `season approve` (series), `season revise` for "Change something" |
+| 12 Go live | Connect YouTube, Instagram, Facebook, TikTok, or skip | `account list`, `account connect <platform> --channel <slug>`, `account pick`, `account assign`. Without direct publishing: the built-in Postiz (`publish connect --bundled`) or your own (`publish connect --url`, `auth postiz`) |
+| 12b Telegram | Optional: three switches (video made, posted, needs you), a bot of your own from @BotFather, then scan the QR code and press Start | `notify status`, `auth telegram` (hidden prompt), `notify telegram link --start`, `notify telegram link --wait`, `notify events` |
+| 13 Congrats | Confetti; what you built and what happens next | `up --onboarded`, `channel on`, `status` |
 
-**Changing an answer.** Each answer about the channel (steps about to voice above) has an **Edit**
-button beside it while Rocco waits for an answer. It goes back to that question: your answer and
-everything after it leave the thread, the answers before it stay, and the question is asked again
-(a typed answer comes back in the text box), so the rest follows from the new answer. If the channel
-was already made, going through the questions again updates it. Connecting Claude, the ideas and the
-season bible ran real work and have no Edit; **Start over** redoes everything.
+The studio starts in the background as soon as Claude is connected; if a key saved later changes
+`.env` (ElevenLabs, Telegram), it is started again at the end.
+
+**Back** goes to the screen before. **Finish later** keeps your answers in this browser (never a key:
+there are none in the page); run `./setup.sh` again and press **Pick up where you left off**. Each
+screen that changes the channel runs `channel create --update` again, so going back and changing an
+answer updates the channel.
+
+## Adding another channel
+
+`http://localhost:4019/?mode=channel` is the same setup for a second channel: no machine check, no
+Claude or key steps (they are done), and Go live lists the accounts already connected, ticked for the
+new channel (`account assign`). The new channel stays off until you switch it on. **Cancel** goes back
+to the dashboard.
 
 ## Security
 
 - The server listens on 127.0.0.1 only and refuses requests whose Host header is not localhost.
 - Each run makes a new token; every POST must carry it (`X-Setup-Token`).
-- The page can only start a fixed list of actions (`studio/onboard/actions.py`); nothing from the page
-  reaches a shell.
-- **Keys are never typed in the page.** When the chat needs an Anthropic, ElevenLabs or Postiz key, the
-  Terminal that runs `./setup.sh` asks for it with `./studio.sh auth key` / `auth elevenlabs` / `auth postiz`
-  and their own hidden prompt (the chat brings that window to the front); the page only waits until it is
-  saved. Without a terminal attached (macOS), it opens a new Terminal window with the same command and waits
-  until `.env` has the key (15 minutes at most). Browser extensions and the page itself never see a key.
-- The Claude plan sign-in has no key to paste: the token from `claude setup-token` is captured on this
-  machine and passed to `./studio.sh auth claude --from-env` in the environment, never sent to the page.
+- The page can only start a fixed list of actions (`studio/onboard/actions.py`), each checked before
+  it builds a fixed command line; nothing from the page reaches a shell.
+- **Keys are never typed in the page.** The Anthropic, ElevenLabs, Postiz and Telegram bot keys are asked
+  by `./studio.sh auth key` / `auth elevenlabs` / `auth postiz` / `auth telegram` with their own hidden
+  prompt, in the Terminal that runs `./setup.sh` (the page brings it to the front), or, with no terminal
+  attached (macOS), in a new Terminal window; the page only waits until the key is saved (15 minutes at most).
+- **No Claude token is captured or stored.** With "Use my Claude Code", you log in to your own `claude`
+  yourself; reel-studio only asks `auth claude-code` whether that login works.
 
 ## Fake mode
 
-`--fake` runs the whole chat with canned answers. It installs nothing, writes no `.env`, starts no
-stack and needs no Claude or ElevenLabs account. The only files it writes are silent stand-in
-voice samples in a temp folder, so the play buttons work. Use it to see the flow or to work on the page.
+`--fake` runs every screen with canned answers in the same shape as the real `--json` output. It
+installs nothing, writes no `.env`, starts no stack and needs no Claude, ElevenLabs or Telegram account.
+The only files it writes are in a temp folder: silent stand-in voice samples (so the play buttons work)
+and two stand-in skill folders (so the skill check passes). The first Claude Code check answers "not
+signed in" so the waiting screen can be seen.

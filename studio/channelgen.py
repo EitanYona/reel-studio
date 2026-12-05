@@ -142,6 +142,29 @@ def _series_data(spec: dict[str, Any], bible: bool | None = True) -> dict[str, A
     }
 
 
+def _keep_slots(formats: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
+    """--update keeps posting times set with `channel slots` while the pace stays the same."""
+    if not isinstance(formats, dict) or not prev:
+        return formats
+    out = dict(formats)
+    for fmt, spec in formats.items():
+        spec = dict(spec or {})
+        if spec.get("slots"):
+            continue
+        if fmt == SERIES:
+            pub = prev.get("publish") or {}
+            same = prev.get("series") and (spec.get("per_day") or 1) == prev.get("max_per_day", 1)
+        else:
+            block = (prev.get("formats") or {}).get(fmt) or {}
+            pub = block.get("publish") or {}
+            same = block and spec.get("per_day") == block.get("per_day") and spec.get("per_week") == block.get("per_week")
+        if same and pub.get("slots"):
+            from studio.slots import parse_time
+            spec["slots"] = [parse_time(t).strftime("%H:%M") for t in pub["slots"]]
+            out[fmt] = spec
+    return out
+
+
 def skill_render(skill_source: str | None) -> dict[str, Any]:
     """The render stage: the built-in renderer, or the channel's own skill on agent workers."""
     if not skill_source:
@@ -152,7 +175,9 @@ def skill_render(skill_source: str | None) -> dict[str, Any]:
 def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any], look: str = "midnight",
                 name: str | None = None, language: str = "en", timezone: str = "UTC",
                 voice: str | None = None, skill_source: str | None = None, idea: str | None = None,
-                bible: bool | None = True, skill_style: str | None = None, telling: str | None = None) -> str:
+                bible: bool | None = True, skill_style: str | None = None, telling: str | None = None,
+                ending: dict[str, Any] | None = None, website: dict[str, Any] | None = None,
+                publish_auto: bool | None = None, publish_days: list[str] | None = None) -> str:
     """The channel.yaml text for these answers (deterministic, so re-runs can be compared).
     bible: series.bible for a series channel (None leaves it out: an older channel without bibles).
     telling: the top-level `telling` of a Reels/long channel (None leaves it out: narrator); a
@@ -190,7 +215,17 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         "topics_file": "topics.txt",
         "stories_in_flight": 1,            # a series keeps 1, so episodes are written in order
     }
+    if ending is not None:
+        from studio.ending import check as check_ending
+        data["ending"] = check_ending(ending)
+    if website is not None:
+        data["website"] = dict(website)
     publish: dict[str, Any] = {"timezone": timezone, "days_ahead": 7}
+    if publish_auto is not None:
+        publish["auto"] = bool(publish_auto)
+    if publish_days:
+        from studio.config import check_days
+        publish["days"] = check_days(publish_days)
     if series:
         data.update(series=series["series"], max_per_day=series["max_per_day"], video=series["video"])
         publish.update(slots=series["slots"], platforms=series["platforms"])
@@ -217,7 +252,8 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
                    dest_root: str | Path | None = None, update: bool = False,
                    skill_source: str | None = None, skill_from: str | Path | None = None,
                    skill_style: str | None = None,
-                   no_skill: bool = False, idea: str | None = None, telling: str | None = None) -> Path:
+                   no_skill: bool = False, idea: str | None = None, telling: str | None = None,
+                   ending: dict[str, Any] | None = None, website: dict[str, Any] | None = None) -> Path:
     """Write channels/<slug>/ (channel.yaml, prompts, empty topics.txt). Returns the folder.
 
     Same answers as the existing channel.yaml: no-op. Different answers: ValueError unless
@@ -262,9 +298,18 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         prev_voice = (yaml.safe_load(old) or {}).get("voice")
         if isinstance(prev_voice, dict) and prev_voice.get("name"):
             voice = str(prev_voice["name"])
+    prev_data = (yaml.safe_load(old) or {}) if old is not None else {}
+    if ending is None and isinstance(prev_data.get("ending"), dict):     # --update keeps these
+        ending = prev_data["ending"]
+    if website is None and isinstance(prev_data.get("website"), dict):
+        website = prev_data["website"]
+    prev_pub = prev_data.get("publish") if isinstance(prev_data.get("publish"), dict) else {}
+    formats = _keep_slots(formats, prev_data)
     text = render_yaml(slug, niche=niche, audience=audience, formats=formats, look=look, name=name,
                        language=language, timezone=timezone, voice=voice, skill_source=skill_source,
-                       idea=idea, bible=bible, telling=telling, skill_style=skill_style)
+                       idea=idea, bible=bible, telling=telling, skill_style=skill_style,
+                       ending=ending, website=website, publish_auto=prev_pub.get("auto"),
+                       publish_days=prev_pub.get("days"))
     src = Path(settings["templates_dir"]) / TEMPLATE / "prompts"
     if not src.is_dir():
         raise ValueError(f"template prompts not found: {src}")
@@ -316,3 +361,48 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
     if no_skill and skill_dir.exists():
         shutil.rmtree(skill_dir, ignore_errors=True)
     return dest
+
+
+# ---------- small edits of an existing channel.yaml (channel ending, website, slots, posting) ----------
+
+def edit_channel(file: str | Path, change) -> tuple[dict[str, Any], bool]:
+    """Apply change(data) to channel.yaml's mapping, write it back (the comment lines at its top and
+    every other key kept), validate it with load_channel and put the old text back when that fails.
+    Returns (the loaded channel, whether the file changed). Raises ValueError."""
+    file = Path(file)
+    old = file.read_text()
+    data = yaml.safe_load(old) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{file}: must be a mapping of keys")
+    change(data)
+    head = "".join(l for l in old.splitlines(keepends=True)[:20] if l.startswith("#"))
+    if head and not old.startswith("#"):
+        head = ""
+    text = head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+    if yaml.safe_load(text) == yaml.safe_load(old):
+        return load_channel(file), False
+    try:
+        file.write_text(text)
+    except OSError as e:
+        raise ValueError(f"cannot write {file}: {e.strerror or e}") from None
+    try:
+        return load_channel(file), True
+    except Exception:
+        file.write_text(old)
+        raise
+
+
+def slot_blocks(data: dict[str, Any], fmt: str | None = None) -> tuple[str, dict[str, Any]]:
+    """(label, the publish mapping that holds the posting times) of a channel.yaml mapping:
+    formats.<fmt>.publish (fmt default: shorts, else the first format), or the top-level publish."""
+    formats = data.get("formats") or {}
+    if formats:
+        name = fmt or ("shorts" if "shorts" in formats else next(iter(formats)))
+        if name not in formats:
+            raise ValueError(f"no format {name!r} (has: {', '.join(formats)})")
+        block = formats[name] if isinstance(formats[name], dict) else {}
+        formats[name] = block
+        return name, block.setdefault("publish", {})
+    if fmt:
+        raise ValueError(f"this channel has no formats: block; drop --format")
+    return "default", data.setdefault("publish", {})

@@ -295,8 +295,15 @@ def post(port, path, body, page=True):
     import http.client
     data = json.dumps(body).encode()
     headers = {"Content-Type": "application/json", "Content-Length": str(len(data))}
-    if page:
-        headers.update({"X-Studio": "1", "Origin": f"http://127.0.0.1:{port}"})
+    if page:  # the page's own token (GET /api/hello) as header and cookie, from its own origin
+        h = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            h.request("GET", "/api/hello")
+            token = json.loads(h.getresponse().read())["token"]
+        finally:
+            h.close()
+        headers.update({"X-Studio-Token": token, "Cookie": f"rs_token={token}",
+                        "Origin": f"http://127.0.0.1:{port}"})
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         c.request("POST", path, body=data, headers=headers)

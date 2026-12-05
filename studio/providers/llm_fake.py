@@ -85,6 +85,10 @@ class FakeLLM:
                 beats = ["Hook", "The picture", "How it worked", "Rehook", "The turn", "Payoff"]
                 for i, ln in enumerate(data["lines"]):
                     ln["beat"] = "Payoff" if i == len(data["lines"]) - 1 else beats[min(i, len(beats) - 2)]
+            if "role" in line_props:                   # the sample's roles (studio/topics.py ROLES)
+                roles = ["hook", "picture", "how", "rehook", "turn", "payoff"]
+                for i, ln in enumerate(data["lines"]):
+                    ln["role"] = "payoff" if i == len(data["lines"]) - 1 else roles[min(i, len(roles) - 2)]
             if "speaker" in _line_props(schema):       # told in dialogue (or both)
                 who = _speakers(prompt)
                 for i, line in enumerate(data["lines"]):
@@ -96,7 +100,7 @@ class FakeLLM:
             data = {"series_title": t[:60], "logline": f"A short series about {t}.",
                     "episodes": [{"title": f"Part {i + 1}", "summary": f"Part {i + 1} of the story about {t}."}
                                  for i in range(n)]}
-        elif "brief" in props:             # studio/topics.py research
+        elif "brief" in props and "suggested_ending" not in props:   # studio/topics.py research
             niche = re.search(r"^Niche:\s*(.+)$", prompt, re.MULTILINE)
             niche = niche.group(1).strip() if niche else "the channel"
             data = {"brief": f"- What works in {niche}: real stories with a turn.\n- Overdone: listicles.",
@@ -119,6 +123,26 @@ class FakeLLM:
             have = re.search(r"already has (\d+) existing topics", prompt)
             start = int(have.group(1)) + 1 if have else 1
             data = {"topics": [f"{niche}: idea {i}" for i in range(start, start + n)]}
+        elif "suggested_ending" in props:  # studio/website.py: the brief from the pages
+            urls = re.findall(r"<(https?://[^>\s]+)>", prompt)
+            link = next((u for u in urls if "news" in u or "shop" in u), urls[0] if urls else "")
+            data = {"summary": {"topic": "a fake site", "audience": "everyone", "tone": "plain",
+                                "avoid": "prices", "promote": ["the newsletter"],
+                                "links": [{"url": link, "label": "Newsletter"}] if link else []},
+                    "suggested_ending": {"kind": "link" if link else "follow",
+                                         "line": "The whole story is in my newsletter.", "url": link},
+                    "brief": "## What it promotes\n- The newsletter."}
+        elif "read_as" in props:           # studio/ideas.py parse
+            text = prompt.split("\n\n", 1)[-1].strip()
+            data = {"niche": text[:60], "audience": "curious adults", "tone": "dry", "avoid": "",
+                    "language": "en", "idea": text[:200], "read_as": ["true stories", "for grown-ups"]}
+        elif "reply" in props:             # studio/ideas.py chat
+            n = prompt.count("Them:")
+            data = {"reply": "Who is it for?" if n < 2 else "Here is my proposal.",
+                    "draft": "" if n < 2 else "True history stories for grown-ups, told dry."}
+        elif set(props) == {"text"}:       # studio/ideas.py refine
+            text = prompt.split("The text:\n\n", 1)[-1].strip()
+            data = {"text": text.upper() if "Fix spelling" not in prompt else text}
         elif "passed" in props:
             data = {"passed": True, "notes": []}
         else:

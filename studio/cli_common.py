@@ -18,11 +18,16 @@ TRANSPORTS = {
     "channel create": "plain", "channel new": "plain", "channel templates": "plain",
     "channel show": "plain", "channel telling": "plain", "topics add": "plain", "topics list": "plain",
     "publish connect": "plain", "season show": "plain", "season list": "plain",
+    "notify": "plain",
     "topics generate": "stack-write", "topics research": "stack-write", "topics propose": "stack-write",
     "topics sample": "stack-write", "export": "stack-write",
     "voices sample": "stack-write", "voices design": "stack-write", "voices save": "stack",
     "season draft": "stack-write", "season revise": "stack-write", "season approve": "stack-write",
     "up": "host", "down": "host", "detect": "host",
+    "channel ending": "plain", "channel slots": "plain", "channel posting": "plain",
+    "channel website": "stack-write", "channel parse": "stack-write", "idea": "stack-write",
+    "skills": "host", "channel skill-check": "host", "auth claude-code": "host",
+    "budget set": "plain",
 }
 
 

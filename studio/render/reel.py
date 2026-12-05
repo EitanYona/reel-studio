@@ -74,16 +74,17 @@ def _wrap(text: str, size: int, max_w: float, lay: "Layout | None" = None) -> li
     f = font(size, lay.font_path) if lay else font(size)
     tk = lay.tk if lay else {}
     lines: list[str] = []
-    cur = ""
-    for w in text.split():
-        trial = f"{cur} {w}".strip()
-        if not cur or f.getlength(trial, **tk) <= max_w:
-            cur = trial
-        else:
+    for para in (text.split("\n") if "\n" in text else [text]):   # an end card: line, then the address
+        cur = ""
+        for w in para.split():
+            trial = f"{cur} {w}".strip()
+            if not cur or f.getlength(trial, **tk) <= max_w:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = w
+        if cur:
             lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
     return lines
 
 
@@ -473,7 +474,8 @@ class Painter:
 # ---------- main entry ----------
 
 def _build_scenes(lay: Layout, script: Script, words: list[Word], total: float,
-                  narration: float) -> list[Scene]:
+                  narration: float, end_text: str = "") -> list[Scene]:
+    """end_text: the channel's ending (studio/ending.py card_text) on the end card instead of the title."""
     lines = script.get("lines") or [{"say": script.get("hook", ""), "screen": script.get("title", "")}]
     starts = scene_starts([l.get("say", "") for l in lines], words, narration)
     end_card_at = max(0.0, total - END_CARD)
@@ -486,9 +488,10 @@ def _build_scenes(lay: Layout, script: Script, words: list[Word], total: float,
         layer, xy = _headline_layer(lay, line.get("screen", "") or " ", 150, accent_bar=True)
         scenes.append(Scene(start=st, end=0.0, bg=bg, layer=layer, layer_xy=xy,
                             shapes=_shapes(lay, bg, i)))
-    # end card
+    # end card: the channel's ending when it shows on screen, else the title
     bg = lay.palette[0]
-    layer, xy = _headline_layer(lay, script.get("title", "") or " ", 140, accent_bar=True)
+    layer, xy = _headline_layer(lay, end_text or script.get("title", "") or " ", 110 if end_text else 140,
+                                accent_bar=True)
     scenes.append(Scene(start=end_card_at, end=total, bg=bg, layer=layer, layer_xy=xy,
                         shapes=_shapes(lay, bg, 99)))
     # drop scenes of zero length (two lines starting at the same word)
@@ -572,7 +575,8 @@ def render_reel(*, script: Script, audio: Path, words: list[Word], out_dir: Path
     lay = Layout(w, h, video, script_language(script, video))
     words = sorted((dict(x) for x in words), key=lambda x: float(x["start"]))  # type: ignore[misc]
     words = [x for x in words if float(x["start"]) < total]
-    scenes = _build_scenes(lay, script, words, total, narration)  # type: ignore[arg-type]
+    scenes = _build_scenes(lay, script, words, total, narration,  # type: ignore[arg-type]
+                           end_text=str(video.get("end_card") or "").strip())
     chunks = caption_chunks(words, [s.start for s in scenes[1:]])  # type: ignore[arg-type]
     if video.get("captions") is False:      # channel captions: false (studio/stages.py sets it)
         chunks = []

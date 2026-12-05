@@ -58,8 +58,8 @@ def test_init_writes_private_env_and_reports_missing(repo, capsys):
     assert env["DATABASE_URL"] == f"postgresql://studio:{env['POSTGRES_PASSWORD']}@postgres:5432/studio"
     assert env["COMPOSE_PROFILES"] == "db" and env["LLM_PROVIDER"] == "claude-code"
     assert env["TTS_PROVIDER"] == "kokoro" and env["PUBLISH_PROVIDER"] == "none"
-    assert [m["key"] for m in data["missing"]] == ["CLAUDE_CODE_OAUTH_TOKEN"]
-    assert data["next"] == "./studio.sh auth claude"
+    assert data["missing"] == []          # claude-code: the user's own `claude` login, no token (WP2)
+    assert data["next"] == "./studio.sh up"
     assert env["POSTGRES_PASSWORD"] not in json.dumps(data)
 
 
@@ -114,6 +114,7 @@ def test_auth_from_env_sets_secret_and_provider(repo, capsys, monkeypatch):
 
 
 def test_auth_key_switches_llm(repo, capsys, monkeypatch):
+    monkeypatch.setattr(cli_setup, "verify_anthropic_key", lambda key, transport=None: (True, ""))
     run(capsys, "init")
     monkeypatch.setenv("K", API_KEY)
     assert run(capsys, "auth", "key", "--from-env", "K")[0] == 0
@@ -137,7 +138,7 @@ def test_auth_telegram_postiz_openai_s3(repo, capsys, monkeypatch):
     run(capsys, "init", "--llm", "fake")
     monkeypatch.setenv("T", BOT_TOKEN)
     rc, data, _ = run(capsys, "auth", "telegram", "--from-env", "T", "--json")
-    assert rc == 1 and "--chat-id" in data["error"]
+    assert rc == 0 and data["next"] == "./studio.sh notify telegram link --start"   # chat id optional now
     (repo / ".env").write_text((repo / ".env").read_text() + "NOTIFY_PROVIDERS=email\n")
     assert run(capsys, "auth", "telegram", "--from-env", "T", "--chat-id", "123456789")[0] == 0
     monkeypatch.setenv("P", "postiz-key-" + "x" * 20)

@@ -8,8 +8,10 @@ from tests.test_queue import SETTINGS, URL, conn, make_channel, providers  # noq
 
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
+# handoff_minutes: hand every booked post to the publisher at once (these tests are about publishing;
+# tests/test_scheduler.py covers waiting for the time)
 PUBLISH = {"timezone": "UTC", "slots": ["00:00", "06:00", "12:00", "18:00"], "days_ahead": 2,
-           "lead_minutes": 0, "platforms": [{"platform": "youtube"}]}
+           "lead_minutes": 0, "handoff_minutes": 10 ** 6, "platforms": [{"platform": "youtube"}]}
 
 
 class StubPublisher:

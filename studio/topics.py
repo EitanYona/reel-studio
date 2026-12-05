@@ -149,14 +149,79 @@ BEAT_NOTE = (
     " name the job the line does in the structure, in one to three words, using the names of the"
     " shape you followed: for example Hook, The picture, Who and how much, How it worked, The question,"
     " The turn, Payoff; Rehook for a line whose job is to win back attention mid-video with a new open"
-    " question or promise; Recap and Cliffhanger in a series episode.")
+    " question or promise; Recap and Cliffhanger in a series episode."
+    " In each line's `role`, pick the one job from this list that fits it best: hook (the opening that"
+    " stops the scroll), picture (the impossible or vivid image), who (the person and the number),"
+    " rehook (wins attention back mid-video with a new open question or promise), how (how it worked),"
+    " turn (the twist), cliffhanger (a series episode's open ending), payoff (the answer that pays the"
+    " hook off), loop (the last line that leads back to the start).")
+ROLES = ("hook", "picture", "who", "rehook", "how", "turn", "cliffhanger", "payoff", "loop")
+ATTENTION = ("hook", "rehook", "turn", "cliffhanger", "payoff", "loop")   # lines that win attention
+HOOK_MAX_S, GAP_MAX_S = 4.0, 12.0
+_BEAT_ROLES = (("cliff", "cliffhanger"), ("rehook", "rehook"), ("hook", "hook"), ("question", "rehook"),
+               ("picture", "picture"), ("image", "picture"), ("who", "who"), ("character", "who"),
+               ("number", "who"), ("how", "how"), ("mechanism", "how"), ("detail", "how"), ("recap", "how"),
+               ("twist", "turn"), ("turn", "turn"), ("payoff", "payoff"), ("answer", "payoff"),
+               ("loop", "loop"))
+
+
+def role_of(line: dict[str, Any], i: int, n: int) -> str:
+    """The line's role: what the writer said, else read from its beat, else from where it stands."""
+    r = str(line.get("role") or "").strip().lower()
+    if r in ROLES:
+        return r
+    beat = str(line.get("beat") or "").lower()
+    for word, role in _BEAT_ROLES:
+        if word in beat:
+            return role
+    return "hook" if i == 0 else ("payoff" if i == n - 1 else "how")
+
+
+def sample_rows(result: dict[str, Any], language: Any = None) -> list[dict[str, Any]]:
+    """The sample's lines with role and timing (from the words, at the language's speaking pace):
+    [{n, beat, role, say, screen, speaker, start, end, time}]."""
+    from studio.languages import words_per_second
+    wps = words_per_second(language)
+    lines = [ln for ln in (result.get("script") or {}).get("lines") or [] if isinstance(ln, dict)]
+    rows, t = [], 0.0
+    for i, ln in enumerate(lines):
+        say = str(ln.get("say") or "")
+        dur = max(1.0, len(say.split()) / wps)
+        rows.append({"n": i + 1, "beat": str(ln.get("beat") or ""), "role": role_of(ln, i, len(lines)),
+                     "say": say, "screen": str(ln.get("screen") or ""), "speaker": ln.get("speaker"),
+                     "start": round(t, 1), "end": round(t + dur, 1), "time": f"{int(t)}–{int(t + dur)} s"})
+        t += dur
+    return rows
+
+
+def sample_checks(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The checks the setup screen shows, from the rows' roles and times:
+    hook_s (when the hook is over), rehooks (when each rehook starts), longest_gap_s (the longest
+    stretch without a line that wins attention, the end included), ending (cliffhanger, payoff_loop
+    or none) and ok (hook within 4 s, no gap over 12 s, a real ending)."""
+    if not rows:
+        return {"hook_s": None, "rehooks": [], "longest_gap_s": None, "ending": "none", "seconds": 0, "ok": False}
+    total = rows[-1]["end"]
+    hook = next((r for r in rows if r["role"] == "hook"), None)
+    hook_s = round(hook["end"], 1) if hook else None
+    rehooks = [r["start"] for r in rows if r["role"] == "rehook"]
+    marks = sorted({0.0, *[r["start"] for r in rows if r["role"] in ATTENTION and r["role"] != "hook"], total})
+    gap = round(max((b - a for a, b in zip(marks, marks[1:])), default=total), 1)
+    last = rows[-1]["role"]
+    tail = {r["role"] for r in rows[-2:]}
+    ending = ("cliffhanger" if last == "cliffhanger"
+              else "payoff_loop" if last in ("payoff", "loop") or tail & {"payoff", "loop"} else "none")
+    ok = hook_s is not None and hook_s <= HOOK_MAX_S and gap <= GAP_MAX_S and ending != "none"
+    return {"hook_s": hook_s, "rehooks": rehooks, "longest_gap_s": gap, "ending": ending,
+            "seconds": round(total, 1), "ok": ok}
 
 
 def _with_beats(schema: dict[str, Any]) -> dict[str, Any]:
     """`schema` with a required `beat` on every line."""
     item = schema["properties"]["lines"]["items"]
-    item = {**item, "required": [*item["required"], "beat"],
-            "properties": {**item["properties"], "beat": {"type": "string"}}}
+    item = {**item, "required": [*item["required"], "beat", "role"],
+            "properties": {**item["properties"], "beat": {"type": "string"},
+                           "role": {"type": "string", "enum": list(ROLES)}}}
     lines = {**schema["properties"]["lines"], "items": item}
     return {**schema, "properties": {**schema["properties"], "lines": lines}}
 RESEARCH_TIMEOUT = 240.0      # seconds a web research may take before topics come without it
@@ -401,7 +466,11 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
         _say(progress, {"outline": "Claude is outlining the episodes",
                         "review": "Claude is checking the script"}.get(str(e.get("stage") or e.get("role")),
                                                                        "Claude is writing the script"))
-        prompt = stages.fill((Path(channel["dir"]) / e["prompt"]).read_text(), values) + extra
+        raw = (Path(channel["dir"]) / e["prompt"]).read_text()
+        prompt = stages.fill(raw, values)
+        if "lines" in (schema.get("properties") or {}):      # the script: how it ends, the website
+            prompt = ending.append_blocks(raw, prompt, values)
+        prompt += extra
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
                                  effort=e.get("effort") or (conf.get("effort") or {}).get(key, "medium")).data
@@ -412,6 +481,8 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
               "min_lines": lo, "max_lines": hi, "niche": channel.get("niche") or "",
               "audience": channel.get("audience") or "", "idea": channel.get("idea") or "not given",
               "format": view.get("format") or ""}
+    from studio import ending
+    values.update(ending.prompt_values(channel))
     outline = None
     values["bible"] = "none"
     o = find("outline")

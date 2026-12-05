@@ -144,13 +144,34 @@ def cmd_channel_create(args, out: Out) -> int:
         raise CliError("--skill and --no-skill together", "pick one")
     if args.skill_from and not skill:
         raise CliError("--skill-from needs --skill")
+    prev = {}
+    yaml_file = Path(settings["channels_dir"]) / args.slug / "channel.yaml"
+    if existed:
+        prev = yaml.safe_load(yaml_file.read_text()) or {}
+    new_ending = _ending_from_flags(args, prev.get("ending") if isinstance(prev.get("ending"), dict) else None)
+    site = None
+    if getattr(args, "website", None):
+        from studio import website as web
+        try:
+            url = web.check_url(args.website)
+        except web.WebsiteError as e:
+            raise CliError(f"--website: {e}", e.hint) from None
+        old_site = prev.get("website") if isinstance(prev.get("website"), dict) else {}
+        site = {"url": url, **({"brief": old_site["brief"]} if old_site.get("url") == url and old_site.get("brief") else {}),
+                "promote": not args.no_promote}
+    elif getattr(args, "no_promote", False):
+        old_site = prev.get("website") if isinstance(prev.get("website"), dict) else None
+        if not old_site:
+            raise CliError("--no-promote needs --website (or a channel that has one)")
+        site = {**old_site, "promote": False}
     try:
         dest = channelgen.create_channel(settings, args.slug, niche=args.niche.strip(),
                                          audience=args.audience.strip(), formats=formats, look=args.look,
                                          name=args.name, language=args.language, timezone=args.timezone,
                                          voice=(args.voice or "").strip() or None, update=args.update, skill_source=skill, skill_from=args.skill_from,
                                          no_skill=args.no_skill, idea=args.idea, skill_style=style,
-                                         telling=None if args.format == "series" else getattr(args, "telling", None))
+                                         telling=None if args.format == "series" else getattr(args, "telling", None),
+                                         ending=new_ending, website=site)
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
     look = config.load_channel(dest / "channel.yaml").get("look")
@@ -164,7 +185,10 @@ def cmd_channel_create(args, out: Out) -> int:
         out.say(f"videos are made by the skill {skills.skill_name(dest / look['skill'])!r}"
                 f" ({rel(dest / look['skill'])}, from {look.get('source')}) on agent workers;"
                 " ./studio.sh up starts them")
-    nxt = [f"./studio.sh topics generate {args.slug} --count 20",
+    if site and not site.get("brief"):
+        out.say(f"website {site['url']} noted; read it with ./studio.sh channel website {args.slug} {site['url']}")
+    nxt = ([f"./studio.sh channel website {args.slug} {site['url']}"] if site and not site.get("brief") else []) + [
+           f"./studio.sh topics generate {args.slug} --count 20",
            f"./studio.sh preview {args.slug}", f"./studio.sh channel on {args.slug}"]
     out.set(next=nxt)
     out.say("next: " + "; then ".join(nxt))
@@ -385,6 +409,214 @@ def cmd_looks(args, out: Out) -> int:
     return 0
 
 
+# ---------- channel ending, website, slots, posting, skill-check; skills list ----------
+
+ENDING_KINDS = ("follow", "link", "product", "none")
+ENDING_MODES = ("voice+screen", "screen")
+
+
+def _write_hint(slug: str, cmd: str) -> str:
+    return (f"channels/ is read-only inside the stack; run it as ./studio.sh channel {cmd} {slug} ..."
+            " (it edits the file on your machine)")
+
+
+def _edit(ch: dict[str, Any], change, cmd: str) -> tuple[dict[str, Any], bool]:
+    from studio import channelgen
+    file = Path(ch["dir"]) / "channel.yaml"
+    try:
+        return channelgen.edit_channel(file, change)
+    except ValueError as e:
+        if "cannot write" in str(e):
+            raise CliError(str(e), _write_hint(ch["slug"], cmd)) from None
+        raise CliError(f"{rel(file)}: {e}") from None
+
+
+def ending_flags(args) -> dict[str, Any]:
+    return {"kind": getattr(args, "ending", None), "line": getattr(args, "ending_line", None),
+            "mode": getattr(args, "ending_mode", None), "url": getattr(args, "ending_url", None)}
+
+
+def _ending_from_flags(args, old: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The ending the flags ask for over `old`, or None when no --ending* flag was given."""
+    from studio import ending
+    flags = ending_flags(args)
+    if all(v is None for v in flags.values()):
+        return None
+    try:
+        return ending.build(flags["kind"], flags["line"], flags["mode"], flags["url"], old)
+    except ValueError as e:
+        raise CliError(str(e).replace("ending.url", "--ending-url").replace("ending.line", "--ending-line"),
+                       "e.g. --ending link --ending-url https://example.com/newsletter") from None
+
+
+def cmd_channel_ending(args, out: Out) -> int:
+    """Show or set how every video of a channel ends (channel.yaml ending:)."""
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    old = ch.get("ending")
+    new = _ending_from_flags(args, old)
+    changed = False
+    if new is not None:
+        def change(data: dict[str, Any]) -> None:
+            data["ending"] = new
+        ch, changed = _edit(ch, change, "ending")
+    e = ch.get("ending") or {"kind": "none", "line": "", "mode": "voice+screen", "url": ""}
+    out.set(channel=args.slug, ending=e, changed=changed)
+    if e["kind"] == "none":
+        out.say(f"{args.slug}: videos end with the story (no ending line)")
+    else:
+        out.say(f"{args.slug}: every video ends with {e['kind']}: \"{e['line']}\" ({e['mode']})"
+                + (f" -> {e['url']}" if e.get("url") else ""))
+    return 0
+
+
+def cmd_channel_website(args, out: Out) -> int:
+    """Read the channel's website, write website.md, keep website: in channel.yaml."""
+    from studio import website
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    try:
+        res = website.read_site(settings, Path(ch["dir"]), args.url, pages=args.pages,
+                                language=ch.get("language"), progress=_progress)
+    except website.WebsiteError as e:
+        raise CliError(str(e), e.hint) from None
+    promote = not args.no_promote
+
+    def change(data: dict[str, Any]) -> None:
+        data["website"] = {"url": res["url"], "brief": website.BRIEF_FILE, "promote": promote}
+    ch, changed = _edit(ch, change, "website")
+    out.set(channel=args.slug, url=res["url"], pages_read=res["pages_read"], brief_file=rel(res["brief_file"]),
+            promote=promote, summary=res["summary"], suggested_ending=res["suggested_ending"])
+    s = res["summary"]
+    out.say(f"read {len(res['pages_read'])} page(s) of {res['url']} -> {rel(res['brief_file'])}")
+    out.say(f"  I read it as: {s['topic']} · for {s['audience']} · {s['tone']}")
+    for p in s["promote"]:
+        out.say(f"  promotes: {p}")
+    for l in s["links"]:
+        out.say(f"  link: {l['label']} {l['url']}")
+    e = res["suggested_ending"]
+    out.say(f"  suggested ending: {e['kind']} \"{e['line']}\"" + (f" -> {e['url']}" if e['url'] else ""))
+    out.say(f"  use it: ./studio.sh channel ending {args.slug} --ending {e['kind']} --ending-line \"{e['line']}\""
+            + (f" --ending-url {e['url']}" if e["url"] else ""))
+    if not promote:
+        out.say("  the writers won't promote it (--no-promote); the brief is kept")
+    return 0
+
+
+def _hhmm_list(values: list[str] | None, flag: str) -> list[str]:
+    from studio.slots import parse_time
+    out = []
+    for raw in values or []:
+        for v in str(raw).split(","):
+            if v.strip():
+                try:
+                    out.append(parse_time(v.strip()).strftime("%H:%M"))
+                except ValueError:
+                    raise CliError(f"{flag}: {v.strip()!r} is not a time", "use HH:MM, e.g. 14:30") from None
+    return out
+
+
+def cmd_channel_slots(args, out: Out) -> int:
+    """Show or change a channel's posting times."""
+    from studio import channelgen
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    add, remove = _hhmm_list(args.add, "--add"), _hhmm_list(args.remove, "--remove")
+    put = _hhmm_list([args.set], "--set") if args.set is not None else None
+    if args.set is not None and not put:
+        raise CliError("--set needs at least one time", 'e.g. --set "10:30,14:00"')
+    fmt = getattr(args, "format", None)
+    label = None
+    if put is not None or add or remove:
+        def change(data: dict[str, Any]) -> None:
+            nonlocal label
+            label, pub = channelgen.slot_blocks(data, fmt)
+            from studio.slots import parse_time
+            cur = [parse_time(t).strftime("%H:%M") for t in (pub.get("slots") or [])]
+            if not cur and label == "default":
+                cur = config._publish_block(data.get("publish"), "channel.yaml")["slots"]
+            new = list(put) if put is not None else cur
+            new = [t for t in new if t not in remove] + [t for t in add if t not in new]
+            missing = [t for t in remove if t not in cur]
+            if missing and put is None:
+                raise ValueError(f"--remove: {', '.join(missing)} is not a posting time of this channel")
+            if not new:
+                raise ValueError("a channel needs at least one posting time")
+            pub["slots"] = sorted(set(new))
+        ch, changed = _edit(ch, change, "slots")
+    else:
+        changed = False
+    view = _view(ch, fmt or ((("shorts" if "shorts" in _formats_of(ch) else next(iter(_formats_of(ch))))
+                              if _formats_of(ch) else None)))
+    pub = view.get("publish") or {}
+    out.set(channel=args.slug, slots=pub.get("slots") or [], timezone=pub.get("timezone"),
+            format=view.get("format"), changed=changed)
+    out.say(f"{args.slug}{' ' + view['format'] if view.get('format') else ''}: posts at "
+            f"{', '.join(pub.get('slots') or [])} ({pub.get('timezone')})")
+    return 0
+
+
+def cmd_channel_posting(args, out: Out) -> int:
+    """Post by itself (auto) or hold every video for you, and on which days."""
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    days = None
+    if args.days is not None:
+        try:
+            days = config.check_days(args.days, "--days")
+        except ValueError as e:
+            raise CliError(str(e), "e.g. --days mon,tue,wed,thu,fri") from None
+    want_auto = True if args.auto else (False if args.hold else None)
+
+    def change(data: dict[str, Any]) -> None:
+        pub = data.setdefault("publish", {})
+        if want_auto is not None:
+            pub["auto"] = want_auto
+        if days is not None:
+            if len(days) == len(config.DAYS):
+                pub.pop("days", None)              # every day: the key is left out
+            else:
+                pub["days"] = days
+    changed = False
+    if want_auto is not None or days is not None:
+        ch, changed = _edit(ch, change, "posting")
+    pub = ch.get("publish") or {}
+    auto = pub.get("auto", True) is not False
+    shown_days = pub.get("days") or list(config.DAYS)
+    out.set(channel=args.slug, auto=auto, days=shown_days, changed=changed)
+    out.say(f"{args.slug}: {'posts by itself' if auto else 'holds every video for you'}"
+            f" on {', '.join(shown_days) if len(shown_days) < 7 else 'every day'}")
+    return 0
+
+
+def cmd_skill_check(args, out: Out) -> int:
+    from studio import skills
+    try:
+        res = skills.check(args.source, args.format)
+    except skills.SkillError as e:
+        raise CliError(str(e), e.hint) from None
+    out.set(**res)
+    for c in res["checks"]:
+        mark = "OK  " if c["ok"] else ("FAIL" if c["required"] else "NOTE")
+        out.say(f"{mark} {c['name']:<15} {c['detail']}")
+        if not c["ok"] and c.get("fix"):
+            out.say(f"     fix: {c['fix']}")
+    out.say("ready to use" if res["passed"] else "not ready: fix the FAIL lines")
+    return 0
+
+
+def cmd_skills(args, out: Out) -> int:
+    from studio import skills
+    found = skills.list_local(video_only=not args.all)
+    out.set(skills=found)
+    for s in found:
+        out.say(f"  {s['name']:<24} {s['description'][:70]}")
+        out.say(f"  {'':<24} {s['path']}")
+    if not found:
+        out.say("no video skills in ~/.claude/skills (--all lists every skill)")
+    return 0
+
+
 # ---------- topics ----------
 
 def unused_topics(conn, ch: dict[str, Any], fmt: str | None) -> list[str]:
@@ -474,8 +706,14 @@ def cmd_topics(args, out: Out) -> int:
         text = topics.sample_text(topic, result)
         path = topics.path(ch).parent / topics.SAMPLE_FILE
         path.write_text(text)
-        out.set(channel=ch["slug"], file=rel(path), **result)
+        rows = topics.sample_rows(result, ch.get("language"))
+        checks = topics.sample_checks(rows)
+        out.set(channel=ch["slug"], file=rel(path), **result, rows=rows, checks=checks,
+                seconds=int(checks["seconds"] or 0))
         out.say(text.rstrip())
+        out.say(f"checks: hook {checks['hook_s']} s, rehooks at {checks['rehooks'] or '-'},"
+                f" longest gap {checks['longest_gap_s']} s, ending {checks['ending']}"
+                f" -> {'ok' if checks['ok'] else 'needs work'}")
         return 0
     if args.topics_cmd in ("cancel", "restore"):
         from studio import refill
@@ -778,10 +1016,23 @@ def cmd_export(args, out: Out) -> int:
     return 0
 
 
+def _ending_args(p) -> None:
+    p.add_argument("--ending", choices=list(ENDING_KINDS),
+                   help="how every video ends: follow, link, product or none (--update keeps it unless given)")
+    p.add_argument("--ending-line", metavar="TEXT", help="what the narrator says (or the card shows) last")
+    p.add_argument("--ending-mode", choices=list(ENDING_MODES), help="voice+screen (default) or screen only")
+    p.add_argument("--ending-url", metavar="URL", help="link or product: where viewers go (caption and end card)")
+
+
+def cmd_channel_parse(args, out: Out) -> int:
+    from studio.cli_idea import cmd_channel_parse as run
+    return run(args, out)
+
+
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,telling,list,on,off,new,templates}")
+                             metavar="{create,show,telling,ending,website,parse,slots,posting,skill-check,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
@@ -824,6 +1075,10 @@ def add_parsers(sub, leaf) -> None:
                         " video. A GitHub Pages link to a style page sets it by itself")
     p.add_argument("--no-skill", action="store_true", help="with --update: drop the channel's skill, back to the built-in look")
     p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
+    _ending_args(p)
+    p.add_argument("--website", metavar="URL", help="the creator's website (noted in channel.yaml; read it with "
+                   "`channel website`, after which the writers may point viewers to it)")
+    p.add_argument("--no-promote", action="store_true", help="keep the website's brief but don't promote it")
     p = leaf(csub, "show", cmd_channel_show, "A channel's config summary (+ produced counts when the DB is reachable)",
              "Formats, limits, slots, platforms, look and topic count. With the database: also the topics "
              "the stack's refill added and the unused topics per format.")
@@ -835,6 +1090,52 @@ def add_parsers(sub, leaf) -> None:
              "Without a style it prints the current one. New scripts follow it; finished videos stay.")
     p.add_argument("slug", help="channel")
     p.add_argument("style", nargs="?", choices=list(TELLINGS), help="narrator, dialogue or both")
+    p = leaf(csub, "ending", cmd_channel_ending, "Show or set how every video of a channel ends",
+             "channel.yaml ending: {kind, line, mode, url}. follow (ask to follow), link (send viewers to "
+             "--ending-url), product (point to a product at --ending-url) or none. voice+screen: the narrator "
+             "says the line last and an end card shows it; screen: the card only. The caption gets the URL. "
+             "New scripts follow it; finished videos stay. "
+             '--json: {"ending": {kind, line, mode, url}}.')
+    p.add_argument("slug", help="channel")
+    _ending_args(p)
+    p = leaf(csub, "website", cmd_channel_website, "Read the channel's website; write website.md for the writers",
+             "Reads robots.txt and the sitemap first, then at most --pages pages of the site, one at a time "
+             "(public http(s) sites only, HTML only). One Claude call writes channels/<slug>/website.md (what "
+             "it promotes, links worth sending people to, tone, what not to say) and suggests an ending. "
+             "channel.yaml gets website: {url, brief, promote}. "
+             '--json: {"pages_read", "brief_file", "summary": {topic, audience, tone, avoid, promote, links}, '
+             '"suggested_ending": {kind, line, url}}.')
+    p.add_argument("slug", help="channel")
+    p.add_argument("url", help="the website, e.g. https://example.com")
+    p.add_argument("--pages", type=int, default=6, help="pages to read, 1 to 20 (default 6)")
+    p.add_argument("--no-promote", action="store_true", help="keep the brief, but the writers don't promote it")
+    p = leaf(csub, "parse", cmd_channel_parse, "Split a free-text channel idea into niche, audience, tone, avoid",
+             "One Claude call; nothing is written. "
+             '--json: {"niche", "audience", "tone", "avoid", "language", "idea", "read_as": "a · b · c", "chips"}.')
+    p.add_argument("--text", required=True, help="the idea in the creator's words")
+    p = leaf(csub, "slots", cmd_channel_slots, "Show or change a channel's posting times",
+             "Edits publish.slots in channel.yaml (of --format, default shorts or the first format); the rest "
+             'of the file stays. --json: {"slots", "timezone"}.')
+    p.add_argument("slug", help="channel")
+    p.add_argument("--add", action="append", metavar="HH:MM", help="add a posting time (repeatable)")
+    p.add_argument("--remove", action="append", metavar="HH:MM", help="remove a posting time (repeatable)")
+    p.add_argument("--set", metavar='"HH:MM,HH:MM"', help="replace all posting times")
+    p.add_argument("--format", choices=list(FORMATS), help="which format's times (channels with formats)")
+    p = leaf(csub, "posting", cmd_channel_posting, "Post by itself or hold every video for you; which days",
+             "Writes publish.auto (--auto: videos are scheduled by themselves; --hold: each waits for you) "
+             "and publish.days (the days the channel posts; all seven: the key is left out). "
+             '--json: {"auto", "days"}.')
+    p.add_argument("slug", help="channel")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--auto", action="store_true", help="schedule finished videos by themselves")
+    g.add_argument("--hold", action="store_true", help="hold every video until you approve it")
+    p.add_argument("--days", help="days it posts, e.g. mon,tue,wed,thu,fri (default: every day)")
+    p = leaf(csub, "skill-check", cmd_skill_check, "Check a video skill before a channel uses it (host)",
+             "Runs on your computer. Checks: skill_md (SKILL.md readable), agent_workers (Docker can run "
+             "them), format (the skill speaks of the format's shape), follows_folder (whether later edits "
+             'reach the next video). --json: {"passed", "skill", "checks": [{name, ok, detail, fix, required}]}.')
+    p.add_argument("source", help="a folder with SKILL.md or a git URL (URL#subdir)")
+    p.add_argument("--format", choices=["shorts", "long", "series"], default="shorts", help="the channel's format")
     leaf(csub, "list", cmd_channel, "Channels and whether they are on", "Needs the database.")
     p = leaf(csub, "on", cmd_channel, "Switch a channel on (it starts making videos)", "Needs the database.")
     p.add_argument("slug", help="channel")
@@ -846,6 +1147,13 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--from", dest="template", required=True, help="template (see `channel templates`)")
     p.add_argument("--dir", help="channels folder (default: channels_dir from studio.yaml)")
     leaf(csub, "templates", cmd_channel, "List channel templates", "Folders in templates/.")
+
+    sk = sub.add_parser("skills", help="Video skills on this computer (host)")
+    sksub = sk.add_subparsers(dest="skills_cmd", required=True, metavar="{list}")
+    p = leaf(sksub, "list", cmd_skills, "List the Claude Code video skills in ~/.claude/skills (host)",
+             "Runs on your computer. Skills whose SKILL.md talks about video, reels or animation; --all lists "
+             'every one. --json: {"skills": [{name, path, description}]}.')
+    p.add_argument("--all", action="store_true", help="every skill, not only video ones")
 
     lk = sub.add_parser("looks", help="Built-in color looks for videos")
     lsub = lk.add_subparsers(dest="looks_cmd", required=True, metavar="{list,preview}")

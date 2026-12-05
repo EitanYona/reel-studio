@@ -1,4 +1,8 @@
-"""Claude via the Anthropic SDK. Credentials come from the environment only."""
+"""Claude via the Anthropic SDK. Credentials come from the environment only.
+
+The SDK (anthropic >= 2) sends ANTHROPIC_API_KEY as `Authorization: Bearer <key>` (the primary
+header; `x-api-key` is the legacy fallback), with `anthropic-version`; ANTHROPIC_AUTH_TOKEN the same
+way. `./studio.sh auth key` checks a key with GET /v1/models?limit=1 before saving it."""
 from __future__ import annotations
 
 import copy

@@ -19,7 +19,8 @@ POSTIZ_LOCAL_URL = "http://host.docker.internal:4007/api"
 SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
                "ELEVENLABS_API_KEY",
                "POSTIZ_API_KEY", "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
-               "POSTGRES_PASSWORD", "DATABASE_URL")
+               "POSTGRES_PASSWORD", "DATABASE_URL",
+               "ACCOUNTS_KEY", "YOUTUBE_CLIENT_SECRET", "META_APP_SECRET", "TIKTOK_CLIENT_SECRET")
 
 
 def missing(env: dict[str, str]) -> list[dict[str, str]]:
@@ -34,8 +35,7 @@ def missing(env: dict[str, str]) -> list[dict[str, str]]:
     need("POSTGRES_PASSWORD", "./studio.sh init", "compose needs it even with your own Postgres")
     llm = env.get("LLM_PROVIDER") or "anthropic"
     if llm == "claude-code":
-        need("CLAUDE_CODE_OAUTH_TOKEN", "./studio.sh auth claude",
-             "Claude subscription token: create it with `claude setup-token`")
+        pass        # the user's own `claude` login on this computer (./studio.sh auth claude-code checks it)
     elif llm == "anthropic" and not envfile.is_set(env, "ANTHROPIC_AUTH_TOKEN"):
         need("ANTHROPIC_API_KEY", "./studio.sh auth key", "Anthropic API key")
     if env.get("TTS_PROVIDER") == "openai":
@@ -46,8 +46,8 @@ def missing(env: dict[str, str]) -> list[dict[str, str]]:
         need("POSTIZ_API_KEY", "./studio.sh auth postiz", "Postiz Settings > Developers > Public API")
         need("POSTIZ_URL", "./studio.sh auth postiz --url URL", "Postiz backend URL including /api")
     if "telegram" in (env.get("NOTIFY_PROVIDERS") or ""):
-        need("TELEGRAM_BOT_TOKEN", "./studio.sh auth telegram --chat-id ID", "bot token from @BotFather")
-        need("TELEGRAM_CHAT_ID", "./studio.sh auth telegram --chat-id ID", "your chat id")
+        need("TELEGRAM_BOT_TOKEN", "./studio.sh auth telegram", "bot token from @BotFather")
+        need("TELEGRAM_CHAT_ID", "./studio.sh notify telegram link --start", "your chat (press Start on the link)")
     if env.get("STORAGE_PROVIDER") == "s3":
         need("S3_BUCKET", "./studio.sh auth s3 --bucket NAME --access-key-id ID", "bucket name")
         need("S3_ACCESS_KEY_ID", "./studio.sh auth s3 --bucket NAME --access-key-id ID", "access key id")
@@ -267,6 +267,92 @@ def _check_key(args, out: Out, env: dict[str, str]) -> int:
     return 0
 
 
+ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def verify_anthropic_key(key: str, transport=None) -> tuple[bool | None, str]:
+    """Ask Anthropic whether the key works (GET /v1/models?limit=1, free). (True, ""): accepted;
+    (False, Anthropic's message): refused; (None, why): could not be checked now."""
+    import httpx
+    try:
+        with httpx.Client(transport=transport, timeout=20) as client:
+            r = client.get(ANTHROPIC_MODELS_URL, headers={"Authorization": f"Bearer {key}",
+                                                          "anthropic-version": ANTHROPIC_VERSION})
+    except httpx.HTTPError as e:
+        return None, f"could not reach Anthropic ({type(e).__name__})"
+    if r.status_code == 200:
+        return True, ""
+    try:
+        msg = ((r.json() or {}).get("error") or {}).get("message") or ""
+    except ValueError:
+        msg = ""
+    msg = msg or r.text[:200] or f"HTTP {r.status_code}"
+    if r.status_code in (401, 403):
+        return False, msg
+    if r.status_code == 429 or r.status_code >= 500:
+        return None, f"Anthropic is busy ({r.status_code}: {msg})"
+    return False, msg
+
+
+def _read_anthropic_key(args, out: Out) -> str:
+    """The key from the hidden prompt, checked with Anthropic before anything is saved. A refused key
+    in a terminal asks again (three tries); elsewhere it is an error. Nothing is saved on a refusal."""
+    tries = 1 if getattr(args, "from_env", None) or not sys.stdin.isatty() else 3
+    for i in range(tries):
+        key = read_secret(args, "Anthropic API key (https://console.anthropic.com/settings/keys)")
+        if key.startswith("sk-ant-oat"):
+            out.warn("this looks like a subscription token, not an API key")
+        elif not key.startswith("sk-ant-api"):
+            out.warn("this doesn't look like an Anthropic API key (sk-ant-api...)")
+        ok, msg = verify_anthropic_key(key, getattr(args, "_transport", None))
+        if ok:
+            out.say("Anthropic accepted the key")
+            return key
+        if ok is None:
+            out.set(valid=None, reason="unreachable")
+            raise CliError(f"could not check the key now: {msg}. Nothing was saved.",
+                           "check the connection, then run ./studio.sh auth key again", code=CHECK_UNREACHABLE)
+        out.set(valid=False, reason="rejected", provider_error=msg)
+        if i + 1 < tries:
+            print(f"Anthropic refused this key: {msg}. Nothing was saved; paste it again.", file=sys.stderr, flush=True)
+    raise CliError(f"Anthropic refused the key: {msg}. Nothing was saved.",
+                   "retry: create a key at https://console.anthropic.com/settings/keys and run ./studio.sh auth key",
+                   code=CHECK_REJECTED)
+
+
+def _check_anthropic(args, out: Out, env: dict[str, str]) -> int:
+    out.set(provider="anthropic")
+    key = (env.get("ANTHROPIC_API_KEY") or "").strip()
+    if not key:
+        out.set(valid=False, reason="missing")
+        raise CliError("no Anthropic API key in .env", "./studio.sh auth key", code=CHECK_REJECTED)
+    ok, msg = verify_anthropic_key(key, getattr(args, "_transport", None))
+    if ok is None:
+        out.set(valid=None, reason="unreachable")
+        raise CliError(f"could not check the key now: {msg}", "retry: check the connection and try again",
+                       code=CHECK_UNREACHABLE)
+    if not ok:
+        out.set(valid=False, reason="rejected", provider_error=msg)
+        raise CliError(f"Anthropic refused the key: {msg}",
+                       "retry: ./studio.sh auth key with a new key from https://console.anthropic.com/settings/keys",
+                       code=CHECK_REJECTED)
+    out.set(valid=True)
+    out.say("Anthropic accepted the key")
+    return 0
+
+
+def cmd_auth_claude_code(args, out: Out) -> int:
+    """Is the user's own `claude` login usable here? Runs one tiny `claude -p`; reads no token."""
+    from studio import claudehost
+    r = claudehost.check()
+    out.set(**r)
+    out.say(("signed in: " if r["signed_in"] else "not signed in: ") + r["detail"])
+    if r.get("fix"):
+        out.say("next: " + r["fix"])
+    return 0
+
+
 def _unset_key(args, out: Out, path, env: dict[str, str]) -> int:
     """Blank a provider's key in .env (the line stays, empty), e.g. after a rejected key."""
     keys = UNSET_KEYS[args.provider]
@@ -300,6 +386,8 @@ def cmd_auth(args, out: Out) -> int:
 
     env = _need_env(path)
     if which == "check":
+        if args.provider == "anthropic":
+            return _check_anthropic(args, out, env)
         return _check_key(args, out, env)
     if which == "unset":
         return _unset_key(args, out, path, env)
@@ -312,11 +400,8 @@ def cmd_auth(args, out: Out) -> int:
         return _save(out, path, {"CLAUDE_CODE_OAUTH_TOKEN": tok, "LLM_PROVIDER": "claude-code"},
                      ("CLAUDE_CODE_OAUTH_TOKEN",))
     if which == "key":
-        key = read_secret(args, "Anthropic API key (https://console.anthropic.com/settings/keys)")
-        if key.startswith("sk-ant-oat"):
-            out.warn("this looks like a subscription token: use ./studio.sh auth claude")
-        elif not key.startswith("sk-ant-api"):
-            out.warn("this doesn't look like an Anthropic API key (sk-ant-api...)")
+        key = _read_anthropic_key(args, out)
+        out.set(valid=True)
         return _save(out, path, {"ANTHROPIC_API_KEY": key, "LLM_PROVIDER": "anthropic"}, ("ANTHROPIC_API_KEY",))
     if which == "openai":
         values = {"TTS_PROVIDER": "openai"}
@@ -354,18 +439,24 @@ def cmd_auth(args, out: Out) -> int:
             out.warn("this key looks short; check it if `./studio.sh publish status` fails")
         return _save(out, path, {"POSTIZ_API_KEY": key, **values}, ("POSTIZ_API_KEY",))
     if which == "telegram":
-        chat = (args.chat_id or env.get("TELEGRAM_CHAT_ID") or "").strip()
-        if not re.fullmatch(r"-?\d{3,20}|@[A-Za-z0-9_]{4,}", chat):
-            raise CliError("--chat-id is needed: a number like 123456789 (or -100... for a group)",
-                           "message your bot, then ask @userinfobot for your id (docs/providers/notifications.md)")
+        chat = (args.chat_id or "").strip()   # optional: `notify telegram link` finds the chat itself
+        if chat and not re.fullmatch(r"-?\d{3,20}|@[A-Za-z0-9_]{4,}", chat):
+            raise CliError("--chat-id is a number like 123456789 (or -100... for a group)",
+                           "leave it out and link with ./studio.sh notify telegram link --start")
         tok = read_secret(args, "Telegram bot token (from @BotFather)")
         if not re.fullmatch(r"\d+:[A-Za-z0-9_-]{30,}", tok):
             out.warn("this doesn't look like a bot token (123456:ABC...); check it if doctor fails")
-        names = [n.strip() for n in (env.get("NOTIFY_PROVIDERS") or "").split(",") if n.strip()]
-        if "telegram" not in names:
-            names.append("telegram")
-        return _save(out, path, {"TELEGRAM_BOT_TOKEN": tok, "TELEGRAM_CHAT_ID": chat,
-                                 "NOTIFY_PROVIDERS": ",".join(names)}, ("TELEGRAM_BOT_TOKEN",))
+        values = {"TELEGRAM_BOT_TOKEN": tok}
+        if chat:
+            names = [n.strip() for n in (env.get("NOTIFY_PROVIDERS") or "").split(",") if n.strip()]
+            if "telegram" not in names:
+                names.append("telegram")
+            values.update(TELEGRAM_CHAT_ID=chat, NOTIFY_PROVIDERS=",".join(names))
+        rc = _save(out, path, values, ("TELEGRAM_BOT_TOKEN",))
+        if not chat and not envfile.is_set(envfile.read(path), "TELEGRAM_CHAT_ID"):
+            out.set(next="./studio.sh notify telegram link --start")
+            out.say("next: ./studio.sh notify telegram link --start (open the link, press Start)")
+        return rc
     if which == "s3":
         values = {"STORAGE_PROVIDER": "s3"}
         for flag, key in (("bucket", "S3_BUCKET"), ("access_key_id", "S3_ACCESS_KEY_ID")):
@@ -551,7 +642,7 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude,key,openai,elevenlabs,postiz,telegram,s3,status,check,unset}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,key,claude,openai,elevenlabs,postiz,telegram,s3,status,check,unset}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
@@ -561,10 +652,16 @@ def add_parsers(sub, leaf) -> None:
                            "variable instead of a prompt (scripts, CI)")
         return a
 
-    auth_leaf("claude", "Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code",
-              "Make the token with `claude setup-token` on a machine where you are logged in to Claude Code.")
+    auth_leaf("claude", "Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code",
+              "Kept for installs that already use a token. New installs need none: log in with `claude` on "
+              "this computer (./studio.sh auth claude-code checks it) and ./studio.sh up runs Claude Code here.")
     auth_leaf("key", "Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic",
-              "Create a key at https://console.anthropic.com/settings/keys.")
+              "Create a key at https://console.anthropic.com/settings/keys. The key is checked with Anthropic "
+              "(GET /v1/models) before it is saved; a refused key is not saved (in a terminal it asks again).")
+    a = leaf(asub, "claude-code", cmd_auth_claude_code, "Is your own Claude Code login usable here? (host)",
+             "Runs on your computer: one tiny `claude -p` with your own login. reel-studio never reads or "
+             "stores a Claude token. With LLM_PROVIDER=claude-code, ./studio.sh up then runs the stack's "
+             'Claude jobs through Claude Code on this computer. --json: {"signed_in", "detail", "fix"}.')
     a = auth_leaf("openai", "OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai",
                   "Any OpenAI-compatible speech API (docs/providers/tts.md).")
     a.add_argument("--base-url", help="API base URL (default https://api.openai.com/v1)")
@@ -577,9 +674,10 @@ def add_parsers(sub, leaf) -> None:
     a = auth_leaf("postiz", "Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz",
                   "The key is in Postiz under Settings > Developers > Public API. See `publish connect`.")
     a.add_argument("--url", help=f"Postiz backend URL including /api (default when unset: {POSTIZ_LOCAL_URL})")
-    a = auth_leaf("telegram", "Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram",
-                  "Create a bot with @BotFather; the chat id is given in plain text.")
-    a.add_argument("--chat-id", help="your Telegram chat id (needed unless already in .env)")
+    a = auth_leaf("telegram", "Telegram bot token (hidden); then `notify telegram link` finds your chat",
+                  "Create a bot with @BotFather (/newbot) and paste its token. Then run "
+                  "./studio.sh notify telegram link --start and press Start: no chat id to copy.")
+    a.add_argument("--chat-id", help="optional: your Telegram chat id, if you already know it")
     a = auth_leaf("s3", "S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3",
                   "Any S3-compatible bucket (docs/providers/s3.md).")
     a.add_argument("--bucket", help="bucket name")
@@ -591,7 +689,7 @@ def add_parsers(sub, leaf) -> None:
     a = auth_leaf("check", "Ask the provider whether the saved key works (never prints it)",
                   "Exit 0: accepted. Exit 3: missing or rejected. Exit 4: could not be checked now "
                   "(network, busy). setup.sh uses it to fall back to Kokoro on a bad ElevenLabs key.")
-    a.add_argument("provider", choices=("elevenlabs",), help="the provider whose key to check")
+    a.add_argument("provider", choices=("elevenlabs", "anthropic"), help="the provider whose key to check")
     a = auth_leaf("unset", "Remove a provider's key from .env",
                   "Blanks the key's line; the provider choice is changed with ./studio.sh init --force.")
     a.add_argument("provider", choices=tuple(UNSET_KEYS), help="the provider whose key to remove")

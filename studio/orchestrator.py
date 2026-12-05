@@ -22,8 +22,12 @@ def sync_channels(conn: psycopg.Connection, channels: dict[str, dict[str, Any]])
 
 def read_topics(channel: dict[str, Any], conn: psycopg.Connection | None = None) -> list[str]:
     """The channel's topic bank: topics.txt lines first, then (with a connection) the topics the
-    stack added by itself (studio/refill.py), deduped."""
-    return refill.bank(conn, channel)
+    stack added by itself (studio/refill.py), deduped; in the Up next order when one was set."""
+    bank = refill.bank(conn, channel)
+    if conn is None:
+        return bank
+    from studio import cli_floor  # late: cli_floor imports the CLI helpers
+    return cli_floor.apply_order(conn, channel, bank)
 
 
 def fill_channel(conn: psycopg.Connection, channel: dict[str, Any],
@@ -67,8 +71,8 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
           settings: dict[str, Any], channels: dict[str, dict[str, Any]]) -> list[int]:
     slug = channel["slug"]
     name = f"{slug}/{fmt}" if fmt else slug
-    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'",
-                          (slug, fmt)).fetchone()["n"]
+    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'"
+                          f"{BOOKED}", (slug, fmt)).fetchone()["n"]
     want = int(view.get("stories_in_flight", 1)) - active
     if want <= 0:
         return []
@@ -98,6 +102,8 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
 
 
 SEASON_KEY = "(meta->>'season')::int"
+# a booked video waiting for its posting time (studio/scheduler.py) is no longer in flight
+BOOKED = " and not exists (select 1 from posts p where p.story_id = stories.id)"
 
 
 def _notice_once(conn: psycopg.Connection, slug: str, season: int, kind: str) -> bool:
@@ -163,12 +169,12 @@ def _start_season(conn: psycopg.Connection, channel: dict[str, Any], view: dict[
                   season: dict[str, Any]) -> list[int]:
     slug, n = channel["slug"], int(season["season"])
     busy = conn.execute(f"select count(*) as n from stories where channel = %s and meta ? 'season'"
-                        f" and {SEASON_KEY} < %s and status = 'active'", (slug, n)).fetchone()["n"]
+                        f" and {SEASON_KEY} < %s and status = 'active'{BOOKED}", (slug, n)).fetchone()["n"]
     if busy:
         log.debug("channel %s: season %s waits for the previous season's episodes", slug, n)
         return []
-    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'",
-                          (slug, fmt)).fetchone()["n"]
+    active = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'"
+                          f"{BOOKED}", (slug, fmt)).fetchone()["n"]
     if active >= max(1, int(view.get("stories_in_flight", 1))):
         return []
     room, why = _room(conn, channel, view, fmt, settings)

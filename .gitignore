@@ -11,4 +11,5 @@ postiz.env
 previews/
 .setup-logs/
 .gpu-render/
+.claude-bridge/
 .studio-id

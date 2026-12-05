@@ -193,3 +193,160 @@ def channel_skills(ch: dict[str, Any]) -> list[str]:
                                          for f in (ch.get("formats") or {}).values()]
     out = [entry_skill(e) for p in pipes for e in p if entry_skill(e)]
     return list(dict.fromkeys(out))
+
+
+# ---------- skills on this computer and the checks before a channel uses one ----------
+# Stdlib only: ./studio.sh runs these on the host (python3 -m studio.hostcli), where the user's
+# ~/.claude/skills and folders are; `studio skills list` / `channel skill-check` call the same code.
+
+FORMAT_WORDS = {
+    "shorts": ("9:16", "vertical", "portrait", "1080x1920", "1080 x 1920", "reel", "short", "tiktok"),
+    "series": ("9:16", "vertical", "portrait", "1080x1920", "1080 x 1920", "reel", "short", "tiktok"),
+    "long": ("16:9", "landscape", "1920x1080", "1920 x 1080", "widescreen", "youtube video"),
+}
+LIST_LIMIT = 40
+
+
+def front_matter(folder: Path) -> dict[str, str]:
+    """name: and description: of SKILL.md's front matter (one-line values)."""
+    try:
+        text = (Path(folder) / "SKILL.md").read_text(errors="replace")
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    if text.startswith("---"):
+        for line in text.split("\n")[1:]:
+            if line.strip() == "---":
+                break
+            m = re.match(r"^(name|description):\s*(.*)$", line)
+            if m:
+                out[m.group(1)] = m.group(2).strip().strip("'\"")
+    return out
+
+
+def describe(folder: Path) -> str:
+    """The front matter's description, else the first plain line of SKILL.md (at most 200 chars)."""
+    desc = front_matter(folder).get("description", "")
+    if not desc:
+        try:
+            body = (Path(folder) / "SKILL.md").read_text(errors="replace")
+        except OSError:
+            body = ""
+        if body.startswith("---"):
+            body = body.split("\n---", 2)[-1]
+        desc = next((l.strip() for l in body.splitlines() if l.strip() and not l.lstrip().startswith(("#", "---"))), "")
+    desc = " ".join(desc.split())
+    return desc if len(desc) <= 200 else desc[:197].rstrip() + "..."
+
+
+def list_local(roots: list[Path] | None = None, video_only: bool = True) -> list[dict[str, str]]:
+    """Skills in ~/.claude/skills (and the given roots): [{name, path, description}]. video_only
+    keeps those whose SKILL.md talks about video (what a channel can use)."""
+    if roots is None:
+        roots = [Path.home() / ".claude" / "skills"]
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for root in roots:
+        try:
+            dirs = sorted(Path(root).iterdir())
+        except OSError:
+            continue
+        for d in dirs:
+            md = d / "SKILL.md"
+            try:
+                if not md.is_file():
+                    continue
+                head = md.read_text(errors="ignore")[:4000].lower()
+            except OSError:
+                continue
+            if video_only and "video" not in head and "reel" not in head and "animation" not in head:
+                continue
+            path = str(d.resolve())
+            if path in seen:
+                continue
+            seen.add(path)
+            out.append({"name": front_matter(d).get("name") or d.name, "path": path, "description": describe(d)})
+            if len(out) >= LIST_LIMIT:
+                return out
+    return out
+
+
+def _docker_status() -> tuple[bool, str]:
+    """Can this computer run the agent workers (Docker running)? (ok, detail)."""
+    exe = shutil.which("docker")
+    if not exe:
+        return False, "Docker is not installed"
+    try:
+        proc = subprocess.run([exe, "info", "--format", "{{.ServerVersion}}"], capture_output=True,
+                              text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "Docker did not answer"
+    if proc.returncode != 0:
+        return False, "Docker is installed but not running"
+    try:
+        ps = subprocess.run([exe, "ps", "-q", "--filter", "label=com.docker.compose.service=worker-agent"],
+                            capture_output=True, text=True, timeout=20)
+        running = bool(ps.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        running = False
+    return True, ("agent workers are running" if running
+                  else "Docker is ready; ./studio.sh up starts the agent workers")
+
+
+def check(source: str, fmt: str = "shorts", docker: Any = None, fetched: Path | None = None) -> dict[str, Any]:
+    """The checks before a channel makes its videos with this skill:
+    skill_md (SKILL.md readable), agent_workers (Docker can run them), format (the skill speaks of
+    the format's shape), follows_folder (whether later edits of the source reach the next video).
+    Returns {passed, skill: {name, path, description} | None, checks: [{name, ok, detail, fix, required}]}."""
+    if fmt not in FORMAT_WORDS:
+        raise SkillError(f"unknown format {fmt!r}", "shorts, long or series")
+    source = (source or "").strip()
+    if not source:
+        raise SkillError("give the skill: a folder with SKILL.md or a git URL")
+    source, _style = resolve_pages(source)
+    checks: list[dict[str, Any]] = []
+    folder: Path | None = None
+    skill = None
+    with tempfile.TemporaryDirectory(prefix="skill-check-") as tmp:
+        try:
+            _, _, sub = parse_source(source)
+            root = Path(fetched) if fetched else fetch(source, Path(tmp) / "src")
+            folder = pick(root, sub, source)
+            text = (folder / "SKILL.md").read_text(errors="replace")
+            if not text.strip():
+                raise SkillError(f"{folder / 'SKILL.md'} is empty")
+            skill = {"name": skill_name(folder), "path": str(folder) if not is_url(source) else source,
+                     "description": describe(folder)}
+            checks.append({"name": "skill_md", "ok": True, "required": True,
+                           "detail": f"SKILL.md of {skill['name']!r} is readable", "fix": ""})
+        except (SkillError, OSError) as e:
+            text = ""
+            checks.append({"name": "skill_md", "ok": False, "required": True, "detail": str(e),
+                           "fix": getattr(e, "hint", "") or "give the folder that holds SKILL.md, or its git URL"})
+        ok, detail = (docker or _docker_status)()
+        checks.append({"name": "agent_workers", "ok": ok, "required": True, "detail": detail,
+                       "fix": "" if ok else "install and start Docker Desktop, then run ./studio.sh up"})
+        low = text.lower()
+        words = [w for w in FORMAT_WORDS[fmt] if w in low]
+        other = [w for f, ws in FORMAT_WORDS.items() if f != fmt and not (f == "series" and fmt == "shorts")
+                 and not (f == "shorts" and fmt == "series") for w in ws if w in low]
+        shape = "9:16 (1080x1920), under 60 s" if fmt != "long" else "16:9 (1920x1080), several minutes"
+        if not text:
+            fok, fdetail = False, "can't tell without a SKILL.md"
+        elif words:
+            fok, fdetail = True, f"it mentions {words[0]}; reel-studio asks it for {shape}"
+        elif other:
+            fok, fdetail = False, f"it speaks of {other[0]}, not {shape}"
+        else:
+            fok, fdetail = True, f"it doesn't say which shape it makes; reel-studio asks it for {shape} on every video"
+        checks.append({"name": "format", "ok": fok, "required": False, "detail": fdetail,
+                       "fix": "" if fok else f"make one preview (./studio.sh preview <channel>) and check the shape"})
+        follows = not is_url(source)
+        checks.append({
+            "name": "follows_folder", "ok": False, "required": False,
+            "detail": ("reel-studio copies the skill into channels/<slug>/skill/ when the channel is made; "
+                       + ("later edits in this folder reach the next video after the update command"
+                          if follows else "later pushes to the repo reach the next video after the update command")),
+            "fix": "./studio.sh channel create <slug> ... --skill " + source + " --update"})
+    passed = all(c["ok"] for c in checks if c["required"])
+    return {"passed": passed, "skill": skill, "format": fmt, "checks": checks}

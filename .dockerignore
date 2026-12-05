@@ -21,3 +21,4 @@ compose*.yaml
 compose*.yml
 .DS_Store
 postiz.env
+.claude-bridge

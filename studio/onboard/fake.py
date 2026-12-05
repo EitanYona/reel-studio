@@ -1,7 +1,8 @@
 """Fake mode (`./setup.sh --fake` or SETUP_FAKE=1): the whole chat can be clicked through with no
 Docker, no Claude and no credits. Each action is still checked by actions.build, then, instead of
 running the command, a job waits a moment, prints a few log lines and returns a canned result in
-the same shape as the real `--json` output. The example channel is dinosaurs for kids."""
+the same shape as the real `--json` output (docs/plans/build-contracts.md for the commands other
+work packages add). The example channel is strange true stories from history."""
 from __future__ import annotations
 
 import hashlib
@@ -20,18 +21,27 @@ ROOT = Path(tempfile.gettempdir()) / "reel-studio-setup-fake"
 VOICE_DIR = "previews/voices"                    # where the voice samples go (served at /voice/<name>.mp3)
 
 SLOW = {"research": 3.0, "season_draft": 3.0, "season_revise": 3.0, "sample": 3.0, "up": 4.0,
-        "voice_sample": 2.5, "voice_design": 3.0}
+        "voice_sample": 2.5, "voice_design": 3.0, "channel_website": 2.5, "channel_parse": 1.2,
+        "idea_chat": 1.5, "idea_refine": 1.0, "account_connect": 3.0, "telegram_wait": 4.0,
+        "key_in_terminal": 2.0, "skill_check": 1.5}
 
 LOGS = {
     "detect": ["looking for Docker", "checking memory and CPUs", "looking for Claude Code"],
     "init": ["writing .env", "choosing Kokoro for the voice", "done"],
-    "claude_login": ["Opening Claude in your browser. Approve it there, then come back.",
-                     "got the sign-in", "saved it"],
+    "claude_check": ["asking your Claude Code for one word"],
+    "open_claude": ["Opened Claude Code in a Terminal window"],
     "up": ["building the image (cached)", "starting postgres, worker, dashboard", "waiting for health checks"],
     "looks": ["reading the looks"],
+    "skills_list": ["looking in ~/.claude/skills"],
+    "skill_check": ["reading SKILL.md", "checking the agent workers", "checking the format"],
     "voices": ["reading the Kokoro voices"],
+    "channel_parse": ["reading what you wrote"],
+    "idea_refine": ["rewriting it"],
+    "idea_chat": ["Claude is thinking"],
+    "channel_website": ["reading the home page", "reading five more pages", "writing the brief"],
+    "channel_ending": ["saving the ending"],
     "channel_create": ["writing channels/<slug>/channel.yaml", "checking the config"],
-    "research": ["searching the web for what is new", "reading three articles", "picking what kids would like"],
+    "research": ["searching the web for what is new", "reading three articles"],
     "propose": ["thinking of ideas", "dropping ones already in the bank"],
     "season_draft": ["writing the premise", "planning two arcs of five episodes", "checking the cliffhangers"],
     "season_revise": ["reading your notes", "rewriting the season", "checking the cliffhangers"],
@@ -40,19 +50,19 @@ LOGS = {
     "key_in_terminal": ["Waiting for your key in the Terminal", "saved in .env (fake: no prompt was shown)"],
     "voice_design": ["sending your description to ElevenLabs", "making three voices"],
     "voice_save": ["saving the voice in your ElevenLabs library"],
+    "account_connect": ["opened the sign-in page in your browser", "waiting for you to allow it"],
+    "telegram_wait": ["waiting for Start in Telegram"],
 }
 
 LOOKS = [
-    {"name": "paper", "description": "Light paper, ink cards, calm and friendly", "accent": "#e4572e",
-     "palette": ["#f6f1e7", "#1d1d1b", "#e4572e"]},
     {"name": "midnight", "description": "Dark navy with a bright lime accent", "accent": "#c6f432",
      "palette": ["#0d1321", "#f0f4f8", "#c6f432"]},
-    {"name": "ocean", "description": "Deep blues and soft aqua", "accent": "#3ddbd9",
-     "palette": ["#0b2545", "#eef4ed", "#3ddbd9"]},
-    {"name": "ember", "description": "Warm charcoal with orange glow", "accent": "#ff8c42",
-     "palette": ["#1f1a17", "#fff3e6", "#ff8c42"]},
-    {"name": "forest", "description": "Mossy greens and cream", "accent": "#a7c957",
-     "palette": ["#1b3a2b", "#f2e8cf", "#a7c957"]},
+    {"name": "archive", "description": "Old paper, ink and sepia photos", "accent": "#b5651d",
+     "palette": ["#efe6d2", "#2a2523", "#b5651d"]},
+    {"name": "paper", "description": "Light paper, ink cards, calm and friendly", "accent": "#e4572e",
+     "palette": ["#f6f1e7", "#1d1d1b", "#e4572e"]},
+    {"name": "neon", "description": "Black with pink and cyan glow", "accent": "#ff45a8",
+     "palette": ["#0b0b10", "#f5f5ff", "#ff45a8"]},
 ]
 
 VOICES = [
@@ -64,85 +74,116 @@ VOICES = [
     {"id": "am_puck", "name": "Puck", "description": "American man, playful"},
 ]
 
+SKILLS = [
+    {"name": "stickman-discovery", "path": "~/.claude/skills/stickman-discovery",
+     "description": "Flat 2D cast in lit 3D sets, narrated"},
+    {"name": "cartoon-3d-short", "path": "~/.claude/skills/cartoon-3d-short",
+     "description": "Cartoon characters in a colourful 3D town"},
+]
+
 TRENDING = [
-    {"what": "A new baby dinosaur found curled inside its egg",
-     "why": "kids love baby animals, and the picture is easy to draw",
-     "when": "this week", "url": "https://www.nhm.ac.uk/discover/news.html"},
-    {"what": "Scientists say some dinosaurs may have been warm-blooded",
-     "why": "it changes how kids picture them: fluffy and fast, not slow lizards",
-     "when": "last month", "url": "https://www.nature.com/subjects/palaeontology"},
-    {"what": "The biggest dinosaur footprints ever found in Australia",
-     "why": "a size kids can compare with their own bed",
-     "when": "two weeks ago", "url": "https://australian.museum/learn/dinosaurs/"},
+    {"what": "A shipwreck from 1840 found in Lake Michigan", "why": "a mystery with a picture",
+     "when": "this week", "url": "https://www.nps.gov/"},
 ]
 
 IDEAS = [
-    ("Mary Anning, the girl who found a sea dragon", "a real child hero, and the fossil is still in a museum"),
-    ("Why T. rex had tiny arms", "every kid asks it, and the answer surprises adults too"),
-    ("How big was the biggest dinosaur egg?", "easy to compare with a football"),
-    ("The dinosaur that had feathers like a chicken", "links dinosaurs to birds kids see every day"),
-    ("What did dinosaurs eat for breakfast?", "a funny question with a real science answer"),
-    ("The day the asteroid hit", "big, dramatic and true"),
-    ("How do we know what colour dinosaurs were?", "a detective story inside a fossil"),
-    ("Stegosaurus had a brain the size of a walnut", "a funny fact that sticks"),
-    ("The longest neck in history", "Argentinosaurus next to a school bus"),
-    ("Baby dinosaurs in nests", "parents and babies, an easy feeling to share"),
-    ("Could a dinosaur swim?", "the Spinosaurus surprise"),
-    ("The dinosaur named after a dragon from Harry Potter", "Dracorex, a name kids will repeat"),
-    ("Why we have no dinosaur bones from Antarctica... or do we?", "a twist at the end"),
-    ("How fossils are made, in one minute", "turns bones into stone with a simple picture"),
-    ("The fastest dinosaur ever", "a race with a cheetah"),
+    ("The Great Emu War", "1932. Soldiers with machine guns against 20,000 emus. The emus won."),
+    ("The Dancing Plague of 1518", "One woman starts dancing in Strasbourg. A month later, four hundred join her."),
+    ("The Boston Molasses Flood", "A tank bursts and a wave of syrup runs down the street at 35 miles an hour."),
+    ("The Pig War", "1859. Britain and America nearly go to war over one pig."),
+    ("Survived both bombs", "Tsutomu Yamaguchi was in Hiroshima, then took the train home to Nagasaki."),
+    ("The Great Stink", "London, 1858. The Thames smells so bad that Parliament finally acts."),
+    ("Truth or Consequences", "A town in New Mexico renamed itself after a radio quiz show."),
+    ("The man who sold the Eiffel Tower", "Twice. To scrap dealers who believed him."),
+    ("The cursed Hope diamond", "Every owner had bad luck, or did they?"),
+    ("The Kentucky meat shower", "1876. Flakes of meat fall from a clear sky."),
+    ("The war that lasted 38 minutes", "Britain against Zanzibar, 1896. Over before breakfast."),
+    ("Mike the headless chicken", "He lived eighteen months and went on tour."),
 ]
 
 BIBLE = {
-    "title": "The Fossil Girl",
-    "premise": "Young Mary Anning hunts fossils on the stormy cliffs of Lyme Regis to keep her poor "
-               "family fed, and finds creatures nobody has ever seen.",
-    "logline": "A twelve-year-old girl with a hammer finds a sea dragon, and the grown-up scientists "
-               "won't believe her.",
+    "title": "The Great Emu War",
+    "premise": "In 1932 the Australian army sends soldiers with machine guns to fight twenty thousand emus "
+               "eating the wheat of Western Australia, and loses.",
+    "logline": "In 1932, Australia declared war. On birds.",
     "cast": [
-        {"name": "Mary Anning", "role": "the hero, a brave and curious girl who sells fossils by the sea"},
-        {"name": "Joseph Anning", "role": "her older brother, who spots the first skull"},
-        {"name": "Elizabeth Philpot", "role": "a fossil collector who becomes Mary's friend and teacher"},
+        {"name": "Major Meredith", "role": "the officer sure it will take a week"},
+        {"name": "The farmers", "role": "veterans whose wheat is being eaten"},
+        {"name": "The emus", "role": "twenty thousand of them, fast and organised"},
     ],
-    "rules": ["Every episode ends on a question a kid wants answered",
-              "Only true events, told simply",
-              "No scary deaths on screen; danger is the storm and the cliffs"],
+    "rules": ["Only true events, told simply", "Dry humour, never mocking real people"],
     "arcs": [
-        {"title": "The Sea Dragon", "episodes": [
-            {"title": "The Cliff After the Storm", "cliffhanger": "Joseph finds a skull with a long, toothy snout."},
-            {"title": "A Crocodile in the Rock?", "cliffhanger": "The rest of the body is missing."},
-            {"title": "A Year of Digging", "cliffhanger": "Mary's hammer hits something huge."},
-            {"title": "The Ichthyosaur", "cliffhanger": "A rich man offers to buy it, but is it a fair price?"},
-            {"title": "Sold to the Museum", "cliffhanger": "Nobody writes Mary's name on the label."},
+        {"title": "The first campaign", "episodes": [
+            {"title": "War on birds", "cliffhanger": "So the army tried again. With more guns."},
+            {"title": "The ambush at the dam", "cliffhanger": "The guns jam at the worst moment."},
+            {"title": "The truck", "cliffhanger": "The emus are faster than the truck."},
+            {"title": "The count", "cliffhanger": "Parliament hears about it."},
+            {"title": "Retreat", "cliffhanger": "The farmers ask for help again."},
         ]},
-        {"title": "Nobody Believes Her", "episodes": [
-            {"title": "The Landslide", "cliffhanger": "Mary's dog Tray is caught under the falling rocks."},
-            {"title": "The Long Neck", "cliffhanger": "A famous scientist says her plesiosaur is fake."},
-            {"title": "The Letter from Paris", "cliffhanger": "The scientists meet to decide who is right."},
-            {"title": "Proved Right", "cliffhanger": "Mary finds bones with wings."},
-            {"title": "The Flying Dragon", "cliffhanger": "Will the world finally remember her name?"},
+        {"title": "The second campaign", "episodes": [
+            {"title": "Back in the field", "cliffhanger": "A new plan, the same birds."},
+            {"title": "The numbers", "cliffhanger": "Ten bullets per bird."},
+            {"title": "The newspapers", "cliffhanger": "The world is laughing."},
+            {"title": "The end of the war", "cliffhanger": "Who won?"},
+            {"title": "Fences", "cliffhanger": "What finally worked."},
         ]},
     ],
 }
 
-SCRIPT = {
-    "title": "Mary Anning, the girl who found a sea dragon",
-    "lines": [
-        {"beat": "Hook", "say": "Two hundred years ago, a twelve year old girl found a dragon in a cliff.",
-         "screen": "A small girl with a hammer looks up at a huge stormy cliff"},
-        {"beat": "The picture", "say": "Its skull was as long as she was tall, with rows of pointy teeth.",
-         "screen": "The skull pokes out of the rock next to Mary, same height"},
-        {"beat": "Who and how much", "say": "Her name was Mary Anning, and her family sold fossils to buy bread.",
-         "screen": "Mary at a little seaside table with shells and fossils for sale"},
-        {"beat": "Rehook", "say": "But this was no crocodile. Nobody had ever seen this animal before.",
-         "screen": "Grown-ups in top hats scratch their heads around the skeleton"},
-        {"beat": "The turn", "say": "It was an ichthyosaur, a giant fish lizard that swam in the sea with the dinosaurs.",
-         "screen": "The bones turn into a swimming ichthyosaur in a blue sea"},
-        {"beat": "Cliffhanger", "say": "So why did the scientists of London refuse to write her name down?",
-         "screen": "A museum label with an empty space where her name should be"},
+SAMPLE_SERIES = {
+    "title": "The Great Emu War, episode one",
+    "rows": [
+        {"role": "hook", "start": 0, "say": "In 1932, Australia declared war. On birds."},
+        {"role": "picture", "start": 4, "say": "Twenty thousand emus flatten the wheat fields."},
+        {"role": "who", "start": 11, "say": "Major Meredith arrives with two machine guns."},
+        {"role": "rehook", "start": 19, "say": "He thought it would take a week. He was very wrong."},
+        {"role": "how", "start": 24, "say": "The emus split up and run at thirty miles an hour."},
+        {"role": "turn", "start": 34, "say": "The guns jam. Thousands of rounds, a handful of birds."},
+        {"role": "rehook", "start": 42, "say": "And the emus? They came back the next morning."},
+        {"role": "cliffhanger", "start": 46, "say": "So the army tried again. With more guns."},
     ],
+    "seconds": 50,
+    "checks": {"hook_s": 0, "rehooks": [19, 42], "longest_gap_s": 23, "ending": "cliffhanger", "ok": True},
 }
+
+SAMPLE_STANDALONE = {
+    "title": "The Pig War",
+    "rows": [
+        {"role": "hook", "start": 0, "say": "In 1859, Britain and America nearly went to war. Over a pig."},
+        {"role": "picture", "start": 4, "say": "A pig wanders into a farmer's potato patch on San Juan Island."},
+        {"role": "who", "start": 10, "say": "Lyman Cutlar shoots it and offers the owner ten dollars."},
+        {"role": "rehook", "start": 17, "say": "The owner wanted a hundred. Then the warships came."},
+        {"role": "how", "start": 23, "say": "Both countries claim the island. Hundreds of soldiers face off."},
+        {"role": "turn", "start": 33, "say": "The commanders refuse to fire. The pig stays the only casualty."},
+        {"role": "payoff", "start": 40, "say": "Twelve years of standoff, one pig, and a patch of potatoes."},
+        {"role": "loop", "start": 45, "say": "And it started with a pig."},
+    ],
+    "seconds": 47,
+    "checks": {"hook_s": 0, "rehooks": [17], "longest_gap_s": 23, "ending": "payoff_loop", "ok": True},
+}
+
+QR_SIZE = 25
+
+
+def qr_svg(seed: str) -> str:
+    """A QR-looking picture (not a real code) so the Telegram screen can be clicked through."""
+    h = hashlib.sha256(seed.encode()).digest() * 20
+    cells = []
+    finders = ((0, 0), (QR_SIZE - 7, 0), (0, QR_SIZE - 7))
+    for y in range(QR_SIZE):
+        for x in range(QR_SIZE):
+            box = next(((x - x0, y - y0) for x0, y0 in finders if 0 <= x - x0 < 7 and 0 <= y - y0 < 7), None)
+            if box:
+                fx, fy = box
+                on = fx in (0, 6) or fy in (0, 6) or (2 <= fx <= 4 and 2 <= fy <= 4)
+            else:
+                on = (h[y * QR_SIZE + x] & 1) == 1
+            if on:
+                cells.append(f'<rect x="{x}" y="{y}" width="1" height="1"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 {QR_SIZE + 4} {QR_SIZE + 4}" '
+            f'shape-rendering="crispEdges"><rect x="-2" y="-2" width="{QR_SIZE + 4}" height="{QR_SIZE + 4}" '
+            f'fill="#fff"/><g fill="#000">{"".join(cells)}</g></svg>')
+
 
 def silent_mp3(seconds: float = 1.0) -> bytes:
     """A valid, silent MP3: MPEG-1 Layer III frames, 128 kb/s, 44.1 kHz, mono, all-zero data."""
@@ -160,33 +201,51 @@ def write_voice(name: str) -> str:
     return rel
 
 
+def fake_skill(name: str) -> str:
+    """A stand-in skill folder (with a SKILL.md) under the temp folder, so the real parameter checks
+    in actions.build accept the path the fake skill list gives."""
+    d = ROOT / "skills" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: a stand-in video skill\n---\n")
+    return str(d.resolve())
+
+
+_takes = itertools.count()
+
+
 def _design(describe: str) -> Dict[str, Any]:
-    tag = hashlib.sha1(describe.encode()).hexdigest()[:10]
+    tag = hashlib.sha1(describe.encode()).hexdigest()[:8] + str(next(_takes))
     previews = []
     for i, secs in enumerate((6.4, 7.1, 5.8)):
         pid = f"fake{tag}{i}"
         previews.append({"id": pid, "file": write_voice(f"design-{pid}"), "seconds": secs})
-    return {"ok": True, "text": "Once upon a time, in a little house at the edge of the woods, "
-                                "there lived a curious girl who loved to ask questions.",
+    return {"ok": True, "text": "Gather round. This one is true, and it is stranger than you think.",
             "previews": previews}
 
 
 _ideas = itertools.cycle(range(len(IDEAS)))
-_ideas_lock = threading.Lock()
+_lock = threading.Lock()
+_calls: Dict[str, int] = {}
+
+
+def _count(name: str) -> int:
+    with _lock:
+        _calls[name] = _calls.get(name, 0) + 1
+        return _calls[name]
 
 
 def _slug_from(argv: List[str]) -> str:
     try:
         return argv[argv.index("create") + 1]
     except (ValueError, IndexError):
-        return "dinosaurs-for-kids"
+        return "strange-history"
 
 
 def _propose(params: Dict[str, Any]) -> Dict[str, Any]:
     count = int(params.get("count") or 3)
     avoid = {str(a).strip().lower() for a in (params.get("avoid") or [])}
     ideas = []
-    with _ideas_lock:
+    with _lock:
         for _ in range(len(IDEAS)):
             if len(ideas) == count:
                 break
@@ -196,29 +255,92 @@ def _propose(params: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "ideas": ideas, "added": len(ideas) if params.get("add") else 0}
 
 
+def _parse(text: str) -> Dict[str, Any]:
+    low = text.lower()
+    avoid = "modern wars" if "war" in low else ""
+    return {"ok": True, "niche": "Strange true stories from history", "audience": "grown-ups who like a good yarn",
+            "tone": "dry, funny", "avoid": avoid, "language": "en", "idea": text[:600],
+            "read_as": " · ".join(x for x in ("true history stories", "for grown-ups", "dry, funny",
+                                              f"avoid {avoid}" if avoid else "") if x)}
+
+
+def _chat(turns: List[Dict[str, Any]]) -> Dict[str, Any]:
+    mine = [t for t in turns if t.get("role") == "user"]
+    if len(mine) == 1:
+        return {"ok": True, "reply": "Weird as in funny, or weird as in dark?", "draft": None}
+    if len(mine) == 2:
+        return {"ok": True, "reply": "Who is watching: kids, teens, or grown-ups?", "draft": None}
+    return {"ok": True, "reply": "Here's a draft for your channel:",
+            "draft": "Strange true stories from history that sound made up but aren't. For grown-ups who like "
+                     "a good yarn. Dry humour, never mocking real people. No wars after 1945."}
+
+
+REFINED = {
+    "clearer": "True stories from history that sound made up. For grown-ups. Dry humour, never mocking real "
+               "people. No wars after 1945.",
+    "shorter": "Strange true history, told dry. For grown-ups. No modern wars.",
+    "punchier": "History's strangest true stories. Dry, funny, never cruel. No modern wars.",
+    "detail": "Strange true stories from history that sound made up but aren't: odd laws, strange wars, "
+              "accidental inventions. For grown-ups who like a good yarn. Dry humour, never mocking real "
+              "people. No wars after 1945.",
+}
+
+
 def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, Any]:
     p = params if isinstance(params, dict) else {}
-    s = p.get("slug") or "dinosaurs-for-kids"
+    s = p.get("slug") or "strange-history"
     if name == "detect":
         return {"ok": True, "docker": True, "docker_running": True, "compose_version": "2.29.1",
                 "ram_gb": 8, "cpus": 8, "claude_on_path": True, "env_file": False, "image_built": False,
                 "stack_running": False}
     if name == "auth_status":
         return {"ok": True, "secrets": {}}
-    if name == "claude_login":
-        return {"ok": True, "how": "plan"}
+    if name == "claude_check":       # signed out the first time, so the waiting screen can be seen
+        signed = _count(name) > 1
+        return {"ok": True, "signed_in": signed,
+                "detail": "Claude Code answered" if signed else "claude is not logged in"}
+    if name == "open_claude":
+        return {"ok": True, "opened": True}
     if name == "up":
         return {"ok": True, "checks": []}
+    if name == "status":
+        return {"ok": True, "stories": [], "jobs": [], "failed": [], "next_posts": [], "channels": []}
     if name == "looks":
         return {"ok": True, "looks": LOOKS}
-    if name == "skills":
-        return {"ok": True, "skills": [{"name": "directing-stickman-videos",
-                                        "path": "~/.claude/skills/directing-stickman-videos"}]}
+    if name == "skills_list":
+        return {"ok": True, "skills": [dict(x, path=fake_skill(x["name"])) for x in SKILLS]}
+    if name == "skill_check":
+        return {"ok": True, "checks": [
+            {"name": "SKILL.md", "ok": True, "detail": "Found and readable", "fix": None},
+            {"name": "Runs on", "ok": True, "detail": "Agent workers, started with the studio", "fix": None},
+            {"name": "Format", "ok": True, "detail": "9:16, under 60 seconds", "fix": None},
+            {"name": "Updates", "ok": True, "detail": "Follows the folder: edit the skill, the next video uses it",
+             "fix": None}]}
     if name == "voices":
         return {"ok": True, "voices": VOICES}
+    if name == "channel_parse":
+        return _parse(str(p.get("text") or ""))
+    if name == "idea_refine":
+        style = p.get("style")
+        txt = str(p.get("text") or "")
+        return {"ok": True, "text": REFINED.get(style) or txt.replace(" dont ", " don't ").strip()}
+    if name == "idea_chat":
+        return _chat(p.get("turns") or [])
+    if name == "channel_website":
+        url = str(spec.argv[4]) if len(spec.argv) > 4 else "https://strangehistory.co"
+        host = url.split("//", 1)[-1].split("/", 1)[0]
+        return {"ok": True, "pages_read": 6, "brief_file": f"channels/{s}/website.md",
+                "summary": {"topic": "strange true history", "audience": "grown-ups", "tone": "dry",
+                            "avoid": "", "promote": ["a weekly newsletter", "a book"],
+                            "links": [f"https://{host}/newsletter"]},
+                "suggested_ending": {"kind": "link", "line": "The whole story is in my newsletter. Link in bio.",
+                                     "url": f"https://{host}/newsletter"}}
+    if name == "channel_ending":
+        return {"ok": True, "ending": {"kind": p.get("kind"), "line": p.get("line") or "",
+                                       "mode": p.get("mode") or "voice+screen", "url": p.get("url") or ""}}
     if name == "channel_create":
-        return {"ok": True, "channel": _slug_from(spec.argv), "created": True, "enabled": False,
-                "format": p.get("format"), "look": p.get("look") or "midnight"}
+        return {"ok": True, "channel": _slug_from(spec.argv), "created": "--update" not in spec.argv,
+                "enabled": False, "format": p.get("format"), "look": p.get("look") or "midnight"}
     if name == "research":
         return {"ok": True, "web": True, "trending": TRENDING}
     if name == "propose":
@@ -231,8 +353,9 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     if name == "season_approve":
         return {"ok": True, "channel": s, "season": 1, "approved": True}
     if name == "sample":
-        return {"ok": True, "channel": s, "script": {"title": SCRIPT["title"],
-                                                     "lines": [dict(x) for x in SCRIPT["lines"]]}}
+        base = SAMPLE_STANDALONE if p.get("standalone") else SAMPLE_SERIES    # the real command reads the channel
+        return {"ok": True, "channel": s, "script": {"title": base["title"]}, "seconds": base["seconds"],
+                "rows": [dict(r) for r in base["rows"]], "checks": dict(base["checks"])}
     if name == "channel_on":
         return {"ok": True, "channel": s, "enabled": True}
     if name == "voice_sample":
@@ -245,6 +368,33 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         return {"ok": True, "voice_id": vid, "name": p.get("name") or "My voice"}
     if name == "key_in_terminal":
         return {"ok": True, "where": "this terminal"}
+    if name == "account_list":
+        return {"ok": True, "accounts": [
+            {"id": "acc1", "platform": "youtube", "handle": "Strange History", "kind": "channel",
+             "status": "ok", "expires_at": None, "channels": []}]}
+    if name == "account_connect":
+        plat = p.get("platform")
+        if plat == "facebook":
+            return {"ok": True, "pending": "pend1", "candidates": [
+                {"id": "pg101", "name": "Strange History"}, {"id": "pg102", "name": "My other Page"}]}
+        handle = {"instagram": "@strange.history", "tiktok": "@strangehistory"}.get(plat, "Strange History")
+        return {"ok": True, "account": {"id": f"acc-{plat}", "platform": plat, "handle": handle,
+                                        "kind": "account", "status": "ok", "channels": [s] if p.get("slug") else []}}
+    if name == "account_pick":
+        return {"ok": True, "account": {"id": "acc-facebook", "platform": "facebook", "handle": "Strange History",
+                                        "kind": "page", "status": "ok", "channels": []}}
+    if name == "account_assign":
+        return {"ok": True, "channels": p.get("slugs") or []}
+    if name == "notify_status":
+        return {"ok": True, "telegram": {"linked": False, "chat": None, "bot": None},
+                "events": {"made": True, "posted": True, "problem": True}}
+    if name == "notify_events":
+        return {"ok": True, "events": {k: p.get(k, True) for k in ("made", "posted", "problem")}}
+    if name == "telegram_link":
+        return {"ok": True, "url": "https://t.me/my_studio_bot?start=FAKEcode123", "qr_svg": qr_svg("fake"),
+                "bot": "my_studio_bot", "expires_at": "2026-12-05T12:15:00Z"}
+    if name == "telegram_wait":
+        return {"ok": True, "linked": True, "chat": "Me"}
     return {"ok": True}          # init, postiz_*
 
 
@@ -252,7 +402,7 @@ def job(name: str, params: Dict[str, Any], spec: actions.Spec) -> Callable[[Call
     """The function a fake Job runs: wait, log a few lines, return the canned result."""
     def run(note: Callable[[str], None]) -> Dict[str, Any]:
         lines = LOGS.get(name) or ["working", "done"]
-        total = SLOW.get(name, 1.5) * SCALE
+        total = SLOW.get(name, 1.0) * SCALE
         for line in lines:
             time.sleep(total / len(lines))
             note(line.replace("<slug>", _slug_from(spec.argv)))

@@ -3,31 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set up Reel Studio</title>
+<title>Set up reel-studio</title>
 <link rel="icon" href="/static/rocco-head.png" type="image/png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,500&amp;display=swap">
 <link rel="stylesheet" href="/static/chat.css">
 <script src="/static/chat.js" defer></script>
 </head>
 <body>
 <div class="app">
   <header class="top">
-    <div class="brand"><img src="/static/rocco-head.png" alt="">Reel Studio setup</div>
-    <div class="bar" role="progressbar" aria-label="Setup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="fill" id="fill" style="width:0%"></div></div>
-    <button class="ghost" type="button" id="restart"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Start over</button>
+    <div class="logo"><img src="/static/rocco-head.png" alt="">reel-studio</div>
+    <nav class="prog" id="rail" aria-label="Setup stages"></nav>
+    <div class="later"><button class="link" type="button" id="later" hidden>Finish later</button></div>
   </header>
-  <main class="scroll" aria-live="polite">
-    <div class="thread" id="thread"></div>
-  </main>
-  <footer class="comp" id="comp" hidden>
-    <div class="cin">
-      <form class="inrow" id="form" autocomplete="off">
-        <label class="sr" for="say">Your answer</label>
-        <input id="say" type="text" placeholder="Or type your own answer">
-        <button class="send" type="submit" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-      </form>
-    </div>
-  </footer>
+  <div class="body solo" id="body">
+    <main class="main" id="main" aria-live="polite"></main>
+    <aside class="side" id="side" aria-label="Your channel so far"></aside>
+  </div>
 </div>
+<div id="drawer-root"></div>
 </body>
 </html>

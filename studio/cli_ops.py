@@ -11,6 +11,8 @@ from typing import Any
 from studio import config, envfile
 from studio.cli_common import CliError, Out, env_path
 
+# posts.status in words: booked here and still changeable, or given to the publisher (studio/scheduler.py)
+STATE_WORDS = {"ready": "ready (no time)", "scheduled": "booked", "handed": "scheduled"}
 POSTIZ_BUNDLED_URL = "http://host.docker.internal:4007/api"
 # Kokoro needs about 0.6 GB on top of what it holds idle while it speaks a line; below this much
 # free memory in Docker the kernel kills it mid-line ("Server disconnected without sending a response").
@@ -53,8 +55,8 @@ def cmd_status(args, out: Out) -> int:
         last = (f.pop("last_error") or "").strip().splitlines()
         f["error"] = last[-1] if last else ""
     posts = [dict(r) for r in conn.execute(
-        "select p.story_id, p.channel, p.slot_at, p.ref, s.topic from posts p"
-        " join stories s on s.id = p.story_id where p.slot_at > now() - interval '1 day'"
+        "select p.id as post_id, p.story_id, p.channel, p.slot_at, p.ref, p.status, s.topic from posts p"
+        " join stories s on s.id = p.story_id where p.slot_at > now() - interval '1 day' or p.slot_at is null"
         " order by p.slot_at limit 15")]
     total = float(conn.execute("select coalesce(sum(usd), 0) as usd from costs").fetchone()["usd"])
     today = float(pipeline.cost_today(conn))
@@ -74,7 +76,7 @@ def cmd_status(args, out: Out) -> int:
             counts = counts_fn(conn, ch, fmt) if counts_fn else {}
             produced.append({"channel": slug, "format": fmt, "produced": counts, "limits": limits})
     out.set(stories=stories, jobs=jobs, failed=failed,
-            next_posts=[dict(p, state="scheduled" if p["ref"] else "reserved") for p in posts],
+            next_posts=[dict(p, state=STATE_WORDS.get(p["status"], p["status"])) for p in posts],
             costs={"today_usd": round(today, 4), "total_usd": round(total, 4)}, channels=produced)
 
     out.say("stories:")
@@ -91,8 +93,9 @@ def cmd_status(args, out: Out) -> int:
         out.say(f"  job {r['id']} story {r['story_id']} {r['stage']}: {r['error']}")
     out.say("next posts:")
     for r in posts:
-        state = "scheduled" if r["ref"] else "reserved"
-        out.say(f"  {r['slot_at']:%Y-%m-%d %H:%M %Z} {r['channel']:<12} story {r['story_id']} {state}: {r['topic'][:40]}")
+        state = STATE_WORDS.get(r["status"], r["status"])
+        when = f"{r['slot_at']:%Y-%m-%d %H:%M %Z}" if r["slot_at"] else "no time yet"
+        out.say(f"  {when} {r['channel']:<12} post #{r['post_id']} story {r['story_id']} {state}: {r['topic'][:40]}")
     if produced and counts_fn:
         out.say("produced (today / last 7 days, limit):")
         for p in produced:

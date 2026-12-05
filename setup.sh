@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # reel-studio guided setup: a thin wrapper over ./studio.sh. It generates every password and URL
 # (./studio.sh init) and asks only for what it can't create: your Claude login or API key, and
-# the optional service keys. With Claude Code installed it signs you in through the browser and
-# picks up the token by itself (claude setup-token); otherwise you paste it.
+# the optional service keys. With Claude Code it uses your own `claude` login and stores no token.
 #
 #   ./setup.sh                 interactive: a chat in the browser (http://localhost:4019, SETUP_PORT)
 #   ./setup.sh --terminal      interactive, in this terminal (menus)
@@ -89,41 +88,24 @@ _auth_from_secret() { STUDIO_SECRET="$SECRET" ./studio.sh auth "$@" --from-env S
 
 # ---------- Claude ----------
 
-# claude_login -> TOKEN: runs `claude setup-token` in this terminal (you approve in the browser) and
-# reads the token from what it prints. Empty TOKEN when that did not work.
-claude_login() {
-  TOKEN=""
-  local log="$WORK/setup-token.log" rc=0
-  ui_note "Claude Code opens your browser. Approve access there and come back to this window."
-  printf '\n'
-  if script --version >/dev/null 2>&1; then            # util-linux (Linux)
-    script -q -e -c "claude setup-token" "$log" || rc=$?
-  else                                                  # BSD (macOS)
-    script -q "$log" claude setup-token || rc=$?
+# claude_code_signin: reel-studio uses your own Claude Code login and never reads or stores a Claude
+# token (owner decision 2026-12-05). This only checks that `claude` is installed and signed in.
+claude_code_signin() {
+  local out
+  if ! command -v claude >/dev/null 2>&1; then
+    ui_warn "Claude Code is not installed here."
+    ui_die "install Claude Code" "https://claude.com/claude-code, sign in with: claude, then run ./setup.sh again"
   fi
-  printf '\n'
-  [ -f "$log" ] || return 0
-  # Strip terminal escapes, then take the last sk-ant-oat token. A token wrapped over several lines
-  # is joined back: a following line that is only token characters continues it.
-  TOKEN="$(perl -e '
-    use utf8; binmode STDIN, ":utf8"; binmode STDOUT, ":utf8";
-    local $/; my $t = <STDIN>;
-    $t =~ s/\e\][^\a\e]*(?:\a|\e\\)//g;            # OSC
-    $t =~ s/\e\[[0-?]*[ -\/]*[@-~]//g;                # CSI, private ones (<=>?) too
-    $t =~ s/\e[()][A-Z0-9]//g; $t =~ s/\e[78=>]//g; $t =~ s/\r//g;
-    my $B = qr/[\s\x{2502}\x{2503}|]/;                 # spaces and box borders
-    my @l = split /\n/, $t; my $tok = "";
-    for (my $i = 0; $i < @l; $i++) {
-      next unless $l[$i] =~ /(sk-ant-oat\d\d-[A-Za-z0-9_-]+)$B*$/;
-      my $s = $1;
-      for (my $j = $i + 1; $j < @l; $j++) {
-        last unless $l[$j] =~ /^$B*([A-Za-z0-9_-]+)$B*$/; $s .= $1;
-      }
-      $tok = $s;
-    }
-    print $tok;' <"$log")"
-  rm -f "$log"
-  [ "${#TOKEN}" -ge 60 ] || TOKEN=""
+  out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
+  if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
+  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: claude   (sign in), then ./setup.sh again"
+  ui_note "Sign in to Claude Code: run  claude  in another terminal and follow its steps."
+  while :; do
+    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: claude, then ./setup.sh again"
+    out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
+    if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
+    ui_warn "still not signed in"
+  done
 }
 
 paste_secret() { # paste_secret LABEL PREFIX -> SECRET (asks again when the prefix is wrong)
@@ -147,6 +129,7 @@ llm_secret() { # make sure the chosen LLM has its secret
     save_secret "$cmd" "$STUDIO_LLM_TOKEN" || ui_die "could not save the token"
     ui_ok "$key saved from STUDIO_LLM_TOKEN"; return 0
   fi
+  if [ "$LLM" = claude-code ]; then claude_code_signin; return; fi
   if has_secret "$key" && [ "$FORCE" = 0 ]; then
     if [ "$TUI" = 0 ] || [ "$YES" = 1 ] || ! ui_confirm "Claude is already connected. Connect again?" n; then
       ui_ok "Claude already connected"; return 0
@@ -154,40 +137,11 @@ llm_secret() { # make sure the chosen LLM has its secret
   fi
   [ "$TUI" = 1 ] || ui_die "no $key" "set STUDIO_LLM_TOKEN, or run ./setup.sh in a terminal"
 
-  if [ "$LLM" = claude-code ]; then
-    if command -v claude >/dev/null 2>&1; then
-      ui_select choice "How do you want to connect Claude?" 1 \
-        "Sign in with the browser|recommended, automatic" \
-        "Paste a token|made with: claude setup-token"
-    else
-      ui_warn "Claude Code is not installed here, so sign-in can't run on this machine."
-      ui_note "Install it (https://claude.com/claude-code) and run ./setup.sh again, or run"
-      ui_note "  claude setup-token   on a computer where you use Claude Code, and paste the token."
-      choice=2
-    fi
-    if [ "$choice" = 1 ]; then
-      claude_login
-      # claude setup-token prints the token: wipe the screen and the scrollback so it isn't left there
-      printf '\033[H\033[2J\033[3J'; welcome; ui_step "Connect Claude"
-      ui_note "the screen was cleared so your token is not left on it"
-      if [ -n "$TOKEN" ]; then
-        ui_ok "signed in; token received from Claude Code"
-        SECRET="$TOKEN"; TOKEN=""
-      else
-        ui_warn "could not read a token from claude setup-token"
-        ui_note "run  claude setup-token  in another terminal, copy the token and paste it below"
-        paste_secret "Your Claude token (sk-ant-oat…)" "$prefix"
-      fi
-    else
-      paste_secret "Your Claude token (sk-ant-oat…)" "$prefix"
-    fi
-  else
-    ui_note "Create a key at https://console.anthropic.com/settings/keys"
-    if command -v open >/dev/null 2>&1 && ui_confirm "Open that page in your browser?" y; then
-      open "https://console.anthropic.com/settings/keys" >/dev/null 2>&1 || true
-    fi
-    paste_secret "Your Anthropic API key (sk-ant-api…)" "$prefix"
+  ui_note "Create a key at https://console.anthropic.com/settings/keys"
+  if command -v open >/dev/null 2>&1 && ui_confirm "Open that page in your browser?" y; then
+    open "https://console.anthropic.com/settings/keys" >/dev/null 2>&1 || true
   fi
+  paste_secret "Your Anthropic API key (sk-ant-api…)" "$prefix"
   ui_run "Saving to .env" "$LOGDIR/auth.log" _auth_from_secret "$cmd" \
     || ui_die "could not save it" "try: ./studio.sh auth $cmd"
   SECRET=""
@@ -1039,7 +993,7 @@ fi
 
 # ---------- start ----------
 if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start reel-studio now?" y; }; then
-  ui_bg "$LOGDIR/up.log" ./studio.sh up
+  ui_bg "$LOGDIR/up.log" ./studio.sh up --onboarded
   if [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
     ui_note "reel-studio is starting in the background while you set up your channel"
     channel_questions

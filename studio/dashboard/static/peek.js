@@ -1,0 +1,352 @@
+// The side peek (a post or a video beside the page; Esc closes, ↑/↓ step, open as full page), the
+// cover picker and captions, the channel page and Settings (Connections and the rest).
+"use strict";
+(() => {
+const { h, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, money, when, clock, len, tag, chName, STAGE_WORDS } = RS;
+const PLATFORMS = [["youtube", "YouTube", "Title, privacy"], ["instagram", "Instagram", "Own caption · share to feed"], ["facebook", "Facebook", "Page caption"], ["tiktok", "TikTok", "Own caption"]];
+const peek = document.getElementById("peek");
+let current = null;
+
+// ---------- the video panel (a story without a post yet) ----------
+function sec(title, ...kids) { return h("div", { class: "sec" }, h("h4", {}, title), ...kids); }
+function timeline(v) {
+  const items = (v.steps || []).filter((s) => !v.script_only || s.state !== "todo").map((s) => {
+    const cur = s.state === "current", stopped = cur && v.status !== "active", running = cur && v.job && v.job.status === "running";
+    const right = s.state === "done" ? (s.finished_at ? clock(s.finished_at) : "done") : running ? "working" : stopped ? "stopped here" : cur ? (v.job?.reason || "queued") : "";
+    return [h("li", { class: stopped ? "stop" : cur ? "cur" : s.state }, h("span", { class: "dot" }), h("span", {}, STAGE_WORDS[s.stage] || s.stage,
+      s.attempts > 1 ? h("span", { class: "dim small" }, ` · try ${s.attempts}`) : null), h("span", { class: "dim" }, right), h("span", { class: "dim small" }, s.cost ? money(s.cost) : "")),
+      s.error && (stopped || s.state !== "done") ? h("li", { class: "out" }, h("span"), h("span", { class: "err small" }, s.error)) : null];
+  });
+  return sec("Made", h("ol", { class: "steps" }, items));
+}
+function scriptBox(v) {
+  if (!v.script) return null;
+  return h("details", { class: "plat", "data-k": "script" }, h("summary", {}, `Read the script · ${v.script.lines.length} lines`),
+    h("div", {}, h("ol", { class: "script" }, v.script.lines.map((ln) => h("li", {}, ln.speaker ? h("b", {}, `${ln.speaker}: `) : null, ln.say, ln.screen ? h("span", { class: "scr" }, `On screen: ${ln.screen}`) : null)))));
+}
+function videoPanel(v, opts) {
+  const held = (RS.data?.needs || []).find((n) => n.story_id === v.id);
+  const box = h("div", { class: "peekbody" },
+    h("h2", {}, v.title),
+    h("div", { class: "props" }, h("span", {}, "Status"), h("span", {}, tag(held ? "needs_you" : v.bucket === "production" ? "making" : v.bucket === "attention" ? "needs_you" : v.bucket || "making")),
+      h("span", {}, "Channel"), h("span", {}, v.channel_name), v.episode ? [h("span", {}, "Episode"), h("span", {}, String(v.episode))] : null,
+      v.slot_at ? [h("span", {}, "Post time"), h("span", {}, when(v.slot_at))] : null, h("span", {}, "AI cost"), h("span", {}, money(v.cost))),
+    held ? h("div", { class: "note" }, h("b", {}, held.title), " ", held.what, h("div", { class: "row", style: "margin-top:8px" }, held.actions.map((a) => RS.actionButton(a.do === "open" && a.command ? { ...a, do: "run", open: null, label: "Approve" } : a, held)))) : null,
+    v.bucket === "attention" && !held ? h("div", { class: "alert" }, v.note || "Stopped") : null,
+    v.video ? h("div", { class: "player" }, h("video", { src: v.video, poster: v.cover || null, controls: true, preload: "metadata", autoplay: opts.play || null })) : null,
+    scriptBox(v), timeline(v),
+    v.caption ? sec("Caption", h("p", { style: "white-space:pre-wrap" }, v.caption)) : null,
+    h("div", { class: "peekfoot" }, v.video ? h("a", { class: "btn", href: `${v.video}?download=1`, download: true }, "Download") : null,
+      v.status === "active" ? h("button", { class: "btn", onclick: () => RS.stopVideo(v.id, v.title) }, "Stop making it") : null));
+  if (opts.focus === "script") setTimeout(() => { const d = box.querySelector("[data-k=script]"); if (d) { d.open = true; d.scrollIntoView({ block: "start" }); } }, 0);
+  return box;
+}
+
+// ---------- the post panel ----------
+function postPanel(p, opts) {
+  const fails = (p.targets || []).filter((t) => t.status === "failed");
+  const editable = p.can_move;
+  const v = p.video || {};
+  const status = p.targets?.length && fails.length ? `Failed on ${fails.length} of ${p.targets.length}` : null;
+  const player = h("video", { src: v.url, poster: v.cover ? `${v.cover}?v=${Date.now()}` : null, controls: true, preload: "metadata", autoplay: opts.play || null });
+  const strip = h("div", { class: "frames" }, h("span", { class: "dim small" }, "Loading frames…"));
+  const coverNote = h("p", { class: "faint small" }, "Pick a frame or upload your own. Used on YouTube, Instagram and Facebook; TikTok takes a frame of the video only.");
+  const loadFrames = async () => {
+    const res = await run(["post", "frames", String(p.id), "--count", "6"]).catch((e) => ({ error: e.message }));
+    if (res.error) { strip.replaceChildren(h("span", { class: "dim small" }, `No frames: ${res.error}`)); return; }
+    const chosen = (res.cover || {}).frame_s;
+    const upload = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", class: "hidden", onchange: async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const ok = await attempt(() => post(`/api/posts/${p.id}/cover-file`, null, f), "Cover saved. TikTok still takes a frame of the video.");
+      if (ok) { player.poster = `${v.cover || `/media/${p.story_id}/cover.jpg`}?v=${Date.now()}`; loadFrames(); }
+    } });
+    strip.replaceChildren(h("div", { style: "display:contents" }, res.frames.map((fr) => h("button", { class: Math.abs((chosen ?? -1) - fr.t) < 0.05 ? "on" : "", title: `Use the frame at ${fr.t} s`, disabled: !editable,
+      onclick: async () => { const ok = await attempt(() => run(["post", "cover", String(p.id), "--frame", String(fr.t)]), `Cover: the frame at ${fr.t} s.`);
+        if (ok) { player.poster = `/media/${p.story_id}/cover.jpg?v=${Date.now()}`; loadFrames(); } } },
+      h("img", { src: fr.url, alt: `Frame at ${fr.t} s`, loading: "lazy" }), h("span", {}, len(fr.t)))),
+      editable ? h("button", { class: "add", title: "Upload your own", onclick: () => upload.click() }, "+") : null, upload));
+  };
+  if (v.url) loadFrames(); else strip.replaceChildren(h("span", { class: "dim small" }, "No video yet."));
+
+  const saveCaption = (platform) => {
+    let t = null;
+    return (e) => { clearTimeout(t); const text = e.target.value; t = setTimeout(() => {
+      attempt(() => run(["post", "caption", String(p.id), "--text", text, ...(platform ? ["--platform", platform] : [])]), platform ? `Saved the ${platform} caption.` : "Caption saved.");
+    }, 900); };
+  };
+  const plats = (p.platforms || []).map((x) => x.platform);
+  const goes = PLATFORMS.filter(([k]) => !plats.length || plats.includes(k) || (k === "instagram" && plats.includes("instagram-standalone")));
+  const stateOf = (k) => (p.targets || []).find((t) => t.platform === k)?.status;
+  const tz = p.timezone || "UTC";
+  const hist = p.history || [];
+  const events = [v.made ? `${clock(v.made)} Made` : null, ...hist.slice(-4).map((x) => `${new Date(x.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ${x.by === "auto" ? "Rocco" : x.by === "claude" ? "Claude" : "You"}: ${x.action}${x.undone ? " (undone)" : ""}`)].filter(Boolean);
+  return h("div", { class: "peekbody" },
+    h("h2", {}, p.title),
+    h("div", { class: "props" },
+      h("span", {}, "Status"), h("span", {}, tag(p.state), status ? h("span", { class: "dim small" }, ` ${status}`) : null),
+      h("span", {}, "Channel"), h("span", {}, h("a", { href: `#/channel/${p.channel}` }, p.channel_name)),
+      p.episode ? [h("span", {}, "Season / episode"), h("span", {}, `${p.season ? `Season ${p.season} · ` : ""}episode ${p.episode}`)] : null,
+      h("span", {}, "Post time"), h("span", {}, p.local ? `${p.local} ${tz}` : "no time (Ready, no slot)"),
+      h("span", {}, "Posts to"), h("span", {}, (p.platforms || []).map((x, i) => [i ? " · " : "", `${RS.PLAT_NAME[x.short] || x.platform}${stateOf(x.platform) ? ` · ${stateOf(x.platform)}` : ""}`]) || "—"),
+      h("span", {}, "Video"), h("span", {}, [len(v.seconds), v.width && v.height ? `${v.width}×${v.height}` : null].filter(Boolean).join(" · "), " · ", h("a", { href: `${v.url}?download=1`, download: true }, "Download")),
+      h("span", {}, "Made"), h("span", {}, v.made ? `${when(v.made)} · ${(p.stages || []).filter((s) => s !== "publish").join(", ")}` : "—")),
+    fails.map((t) => h("div", { class: "alert" }, h("b", {}, `${t.platform} did not take it. `), t.error || "",
+      h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["post", "retry", String(p.id), "--platform", t.platform]), "Trying again.") }, `Retry ${t.platform}`),
+        h("button", { class: "btn", onclick: () => attempt(() => run(["post", "skip", String(p.id), "--platform", t.platform]), "Skipped.") }, `Skip ${t.platform}`)))),
+    h("div", { class: "player" }, player),
+    sec("Cover", strip, coverNote),
+    sec("Caption", h("p", { class: "faint small", style: "margin:0 0 6px" }, "One text for every platform. Open a platform below to write its own."),
+      h("textarea", { "aria-label": "Caption", disabled: !editable, oninput: saveCaption(null) }, p.caption?.text || ""),
+      goes.map(([k, name, what]) => h("details", { class: "plat" }, h("summary", {}, `${name} `, h("span", { class: "faint small" }, what)),
+        h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !editable, placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k) }, (p.caption?.platforms || {})[k] || ""))))),
+    h("div", { class: "peekfoot" },
+      editable ? [h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title).then(reopen) }, "Move to…"),
+        h("button", { class: "btn", onclick: () => RS.postNow(p).then(reopen) }, "Post now"),
+        p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p).then(reopen) }, "Unschedule") : null]
+        : h("span", { class: "dim small" }, "It was handed to the publisher: change it on the platform."),
+      h("span", { class: "sp" }), editable ? h("span", { class: "faint small" }, "Edits save as you type") : null),
+    h("div", { class: "events" }, events.join(" · ")));
+}
+const reopen = () => current && RS.openPeek(current);
+
+// ---------- open, close, step ----------
+async function content(ref) {
+  if (ref.post) {
+    const p = await api(`/api/posts/${ref.post}`);
+    return { el: postPanel(p, ref), title: p.title };
+  }
+  const v = await api(`/api/videos/${ref.video}`);
+  if (v.post_id) return content({ ...ref, post: v.post_id });
+  return { el: videoPanel(v, ref), title: v.title };
+}
+function bar(ref) {
+  const i = RS.peekList.findIndex((x) => (ref.post && x.post === ref.post) || (ref.video && x.video === ref.video));
+  const step = (n) => { const next = RS.peekList[i + n]; if (next) RS.openPeek(next); };
+  const full = ref.post ? `#/post/${ref.post}` : `#/video/${ref.video}`;
+  return h("div", { class: "peekbar" }, h("button", { title: "Close (Esc)", "aria-label": "Close", onclick: closePeek }, "»"),
+    h("button", { title: "Previous (↑)", "aria-label": "Previous", disabled: i <= 0, onclick: () => step(-1) }, "↑"),
+    h("button", { title: "Next (↓)", "aria-label": "Next", disabled: i < 0 || i >= RS.peekList.length - 1, onclick: () => step(1) }, "↓"),
+    h("span", { class: "sp" }), h("a", { href: full, onclick: () => closePeek() }, "Open as full page"));
+}
+RS.openPeek = async function (ref) {
+  closePops();
+  current = ref;
+  peek.hidden = false;
+  peek.replaceChildren(bar(ref), h("div", { class: "peekbody" }, h("p", { class: "dim" }, "Loading…")));
+  try {
+    const { el } = await content(ref);
+    if (current !== ref) return;
+    peek.replaceChildren(bar(ref), el);
+  } catch (e) { peek.replaceChildren(bar(ref), h("div", { class: "peekbody" }, h("div", { class: "alert" }, e.message))); }
+};
+function closePeek() { peek.hidden = true; peek.replaceChildren(); current = null; }
+document.addEventListener("keydown", (e) => {
+  if (peek.hidden || document.querySelector(".veil, .menu")) return;
+  if (e.target.closest && e.target.closest("input, textarea, select")) return;
+  if (e.key === "Escape") closePeek();
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    const i = RS.peekList.findIndex((x) => (current.post && x.post === current.post) || (current.video && x.video === current.video));
+    const next = RS.peekList[i + (e.key === "ArrowUp" ? -1 : 1)];
+    if (i >= 0 && next) { e.preventDefault(); RS.openPeek(next); }
+  }
+});
+RS.fullPage = async function (kind, id) {
+  closePeek();
+  const ref = kind === "post" ? { post: id } : { video: id };
+  try {
+    const { el } = await content(ref);
+    return h("div", {}, RS.topbarFor(kind === "post" ? "Publishing calendar / Post" : "Factory floor / Video"), h("div", { class: "peek full" }, h("div", { class: "page" }, el)));
+  } catch (e) { return h("div", { class: "page" }, h("div", { class: "alert" }, e.message)); }
+};
+
+// ---------- channel page ----------
+RS.channelPage = async function (slug) {
+  const c = await api(`/api/channels/${slug}`).catch((e) => ({ error: e.message }));
+  if (c.error) return h("div", { class: "page" }, h("div", { class: "alert" }, c.error));
+  const reload = () => RS.render();
+  const slotCmd = async (args, ok) => { const r = await attempt(() => run(["channel", "slots", slug, ...args]), ok); if (r) reload(); };
+  const addTime = async () => { const t = await promptBox({ title: "Add a posting time", text: `HH:MM, in ${c.timezone}.`, value: "12:00" }); if (t) slotCmd(["--add", t], `Added ${t}.`); };
+  const setPosting = async (auto) => { const r = await attempt(() => run(["channel", "posting", slug, auto ? "--auto" : "--hold"]), auto ? "Finished videos are booked by themselves." : "Finished videos wait for you."); if (r) reload(); };
+  const noCmd = (what) => h("p", { class: "faint small" }, `Changing ${what} here needs a newer reel-studio (the ${what === "posting times" ? "channel slots" : "channel posting"} command). For now: edit ${c.file}.`);
+  let accounts = null;
+  if (c.can.accounts) {
+    const res = await api("/api/accounts").catch(() => null);
+    accounts = (res?.accounts || []).filter((a) => (a.channels || []).includes(slug) || (a.channels || []).some((x) => x.slug === slug || x.channel === slug));
+  }
+  const fm = c.per_day ? `${c.per_day} a day` : "";
+  return h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
+    h("div", { class: "page" }, h("h1", { class: "title" }, c.name), c.niche ? h("p", { class: "lede" }, c.niche) : null,
+      h("div", { class: "props", style: "max-width:720px" },
+        h("span", {}, "Line"), h("span", {}, c.enabled ? "Running" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : "", " ",
+          h("button", { class: "btn sm", onclick: () => RS.lineOn(slug, !c.enabled).then(reload) }, c.enabled ? "Turn off" : "Turn on")),
+        h("span", {}, "Posts to"), h("span", {}, accounts ? (accounts.map((a) => `${a.platform} · ${a.handle}${a.status === "expired" ? " · signed out" : ""}`).join(" · ") || "no account yet")
+          : c.accounts.map((a) => RS.PLAT_NAME[{ youtube: "YT", instagram: "IG", facebook: "FB", tiktok: "TT" }[a.platform]] || a.platform).join(" · ") || "nothing", " ",
+          h("a", { href: "#/settings/connections", class: "small" }, "+ Add")),
+        h("span", {}, "Posting times"), h("span", {}, `${c.slots.join(" · ") || "none"} ${c.timezone}`),
+        h("span", {}, "Plans ahead"), h("span", {}, `${c.days_ahead} days`),
+        h("span", {}, "Finished videos"), h("span", {}, c.auto ? "Schedule automatically" : "Hold for me"),
+        h("span", {}, "Review"), h("span", {}, c.review_human ? "A person approves each video before it posts" : "Off"),
+        h("span", {}, "Daily limit"), h("span", {}, c.budget != null ? money(c.budget) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget(slug).then(reload) }, "Change"))),
+      h("h2", { class: "sub" }, "Where it posts"), h("p", { class: "dim small" }, "Turn an account off to stop posting there without disconnecting it."),
+      h("div", { class: "list", style: "max-width:720px" }, accounts ? (accounts.length ? accounts.map((a) => h("div", { class: "acct" }, h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()),
+          h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform}`)), a.status === "expired" ? h("span", { class: "tag red" }, "reconnect") : h("span"),
+          h("button", { class: `switch${a.status !== "paused" ? " on" : ""}`, role: "switch", "aria-checked": String(a.status !== "paused"), "aria-label": `Post to ${a.handle}`,
+            onclick: async () => { await attempt(() => post(`/api/accounts/${a.id}/${a.status === "paused" ? "resume" : "pause"}`, {})); reload(); } })))
+        : h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "No account posts for this channel yet."), h("span"), h("a", { class: "btn sm", href: "#/settings/connections" }, "Connect")))
+        : c.accounts.map((a) => h("div", { class: "acct" }, h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()), h("span", {}, a.name || a.platform, h("span", { class: "dim small" }, ` ${a.platform} (Postiz)`)), h("span"), h("span")))),
+      h("h2", { class: "sub" }, "Posting times"), h("p", { class: "dim small" }, "They show as free slots on the calendar. A finished video takes the next one."),
+      h("div", { class: "times" }, c.slots.map((t) => h("span", { class: "time" }, t, h("button", { "aria-label": `Remove ${t}`, disabled: !c.can.slots, onclick: () => slotCmd(["--remove", t], `Removed ${t}.`) }, "×"))),
+        h("button", { class: "btn sm", disabled: !c.can.slots, onclick: addTime }, "+ Add time")),
+      c.can.slots ? null : noCmd("posting times"),
+      h("h2", { class: "sub" }, "When a video is finished"),
+      h("div", { class: "radios" },
+        h("label", { class: c.auto ? "on" : "" }, h("input", { type: "radio", name: "posting", checked: c.auto, disabled: !c.can.posting, onchange: () => setPosting(true) }), h("b", {}, "Schedule automatically"),
+          h("small", {}, "It takes the next free time. You can still move it.")),
+        h("label", { class: c.auto ? "" : "on" }, h("input", { type: "radio", name: "posting", checked: !c.auto, disabled: !c.can.posting, onchange: () => setPosting(false) }), h("b", {}, "Hold for me"),
+          h("small", {}, "It waits under \"Ready, no slot\" until you place it."))),
+      c.can.posting ? null : noCmd("when it posts"),
+      h("p", { class: "foot" }, `Saved to ${c.file} as you edit, so the command line agrees.`)));
+};
+
+// ---------- Settings ----------
+const TABS = [["general", "General"], ["connections", "Connections"], ["channels", "Channels"], ["notifications", "Notifications"], ["budget", "Budget"], ["workers", "Workers"]];
+RS.settingsPage = async function (tab) {
+  const body = tab === "connections" ? await connections() : tab === "channels" ? channelsTab() : tab === "notifications" ? await notifications()
+    : tab === "budget" ? budgetTab() : tab === "workers" ? workersTab() : generalTab();
+  return h("div", {}, RS.topbarFor("Settings"), h("div", { class: "page" }, h("h1", { class: "title" }, TABS.find((t) => t[0] === tab)?.[1] || "Settings"),
+    h("div", { class: "tabs" }, h("span", { class: "dim", style: "padding:6px 10px 6px 0" }, "Studio"), TABS.map(([k, w]) => h("a", { href: `#/settings/${k}`, class: tab === k ? "on" : "" }, w))), body));
+};
+function generalTab() {
+  const d = RS.data || {};
+  return h("div", {}, h("div", { class: "props", style: "max-width:640px" }, h("span", {}, "Lines"), h("span", {}, `${d.figures?.lines_on} of ${d.figures?.lines} on`),
+    h("span", {}, "Publisher"), h("span", {}, d.postiz?.enabled ? `Postiz · ${d.postiz.ok === false ? "not answering" : "working"}` : "Your connected accounts"),
+    h("span", {}, "This page"), h("span", {}, "Only this computer can open it. Every change here is a ./studio.sh command too.")),
+    h("p", { class: "foot" }, "The rest of the settings live in studio.yaml and each channel's channel.yaml. ./studio.sh doctor checks them."),
+    h("button", { class: "btn", onclick: async () => { await post("/api/ui", { key: "getting_started_hidden", value: false }); RS.ui.getting_started_hidden = false; toast("Getting started is back on the Factory floor."); } }, "Show Getting started again"));
+}
+function channelsTab() {
+  return h("div", { class: "list" }, (RS.data?.channels || []).map((c, i) => h("a", { class: "acct", href: `#/channel/${c.slug}`, style: "text-decoration:none;color:inherit" },
+    h("span", { class: `cdot c${i % 8}`, style: "margin-left:10px" }), h("span", {}, c.name, h("span", { class: "dim small" }, ` ${c.niche || ""}`)), c.enabled ? h("span", { class: "tag green" }, "on") : h("span", { class: "tag gray" }, "off"), h("span", { class: "dim" }, "›"))),
+    h("div", { class: "acct" }, h("span"), h("a", { href: RS.setup, target: "_blank", rel: "noopener" }, "+ New channel (opens the setup chat)"), h("span"), h("span")));
+}
+function budgetTab() {
+  const f = RS.data?.figures || {};
+  return h("div", {}, h("div", { class: "props", style: "max-width:640px" }, h("span", {}, "Spent today"), h("span", {}, money(f.spend_today)),
+    h("span", {}, "Daily limit"), h("span", {}, f.budget_today != null ? money(f.budget_today) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget().then(RS.refresh) }, "Change"))),
+    h("h2", { class: "sub" }, "Per channel"), h("div", { class: "list", style: "max-width:640px" }, (RS.data?.channels || []).map((c) => h("div", { class: "acct" }, h("span"), h("span", {}, c.name, h("span", { class: "dim small" }, ` ${money(c.spend_week)} this week`)), h("span"),
+      h("button", { class: "btn sm", onclick: () => RS.setBudget(c.slug) }, "Set limit")))),
+    h("p", { class: "foot" }, "Same as ./studio.sh budget set --daily USD [--channel slug]. Inside the running stack the settings files are read-only; then run it in a terminal."));
+}
+function workersTab() {
+  return h("div", { class: "list", style: "max-width:640px" }, (RS.data?.services || []).map((s) => h("div", { class: "acct" }, h("span"), h("span", {}, s.name === "Postiz" ? "Publisher (Postiz)" : s.name, h("span", { class: "dim small" }, ` ${s.note}`)),
+    h("span", { class: `tag ${s.state === "ok" ? "green" : s.state === "warn" ? "yellow" : "red"}` }, s.state === "ok" ? "working" : s.state === "warn" ? "stuck" : "down"), h("span"))));
+}
+async function notifications() {
+  const c = await api("/api/connections").catch(() => ({}));
+  const t = c.telegram;
+  if (!t) return h("p", { class: "dim" }, "Telegram isn't set up. Run ./studio.sh notify telegram link --start in a terminal.");
+  const ev = t.events || {};
+  const toggle = (k, on) => attempt(() => run(["notify", "events", `--${k}`, on ? "on" : "off"]), "Saved.").then(() => RS.render());
+  return h("div", {}, h("p", {}, `Telegram · ${t.telegram?.linked ? (t.telegram.chat || "linked") : "not linked"}`),
+    h("div", { class: "list", style: "max-width:520px" }, [["made", "🎬 A video is made"], ["posted", "✅ A video went up"], ["problem", "⚠️ Something needs you"]].map(([k, w]) => h("div", { class: "acct" }, h("span"), h("span", {}, w), h("span"),
+      h("button", { class: `switch${ev[k] ? " on" : ""}`, role: "switch", "aria-checked": String(!!ev[k]), "aria-label": w, onclick: () => toggle(k, !ev[k]) })))),
+    h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["notify", "test"]), "Sent a test message.") }, "Send a test")));
+}
+// First "Connect" on a platform with no developer app yet: say why, list the steps, give the command,
+// then "I've done it, connect" tries again. (Self-hosted: each user brings their own app per platform.)
+const APP_GUIDE = {
+  youtube: { name: "YouTube", app: "a Google Cloud project", mins: "about 10 minutes", url: "https://console.cloud.google.com", steps: [
+    "Create a project and turn on YouTube Data API v3.",
+    "OAuth consent screen: choose External, add yourself as a test user, then press Publish app (in Testing, Google signs you out every 7 days).",
+    "Credentials → Create OAuth client ID → Desktop app. Keep the client ID and secret for the next step."] },
+  meta: { name: "Facebook and Instagram", app: "a Meta developer app (one app covers both)", mins: "about 10 minutes", url: "https://developers.facebook.com/apps", steps: [
+    "Create app → Other → Business, then add the Facebook Login product.",
+    "Facebook Login → Settings → Valid OAuth Redirect URIs: paste the address below. Leave the app in Development mode.",
+    "App settings → Basic: keep the App ID and App Secret for the next step.",
+    "Instagram must be a Professional account (Business or Creator) linked to a Facebook Page you manage."] },
+  tiktok: { name: "TikTok", app: "a TikTok developer app", mins: "about 15 minutes", url: "https://developers.tiktok.com/apps", steps: [
+    "Create an app, add Login Kit and Content Posting API (Direct Post).",
+    "Add the address below as a redirect URI.",
+    "Keep the Client key and Client secret for the next step. Until TikTok audits your app, posts stay private."] },
+};
+function appGuide(platform, info) {
+  const app = info.app || ({ instagram: "meta", facebook: "meta" }[platform] || platform);
+  const g = APP_GUIDE[app]; if (!g) { toast(info.error, { err: true }); return Promise.resolve(false); }
+  const cmd = `./studio.sh auth ${app}-app`;
+  const copy = (text) => h("button", { class: "btn sm", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy");
+  return dialog((box, close) => box.append(
+    h("h3", {}, `Set up ${g.name} first`),
+    h("p", {}, `reel-studio runs on your own computer, so it posts through your own app on each platform. Making ${g.app} is free and takes ${g.mins}. You do it once.`),
+    h("ol", { class: "guide" },
+      h("li", {}, "Open ", h("a", { href: g.url, target: "_blank", rel: "noopener" }, g.url.replace("https://", "")), "."),
+      g.steps.map((t) => h("li", {}, t)),
+      h("li", {}, "In a Terminal, in the reel-studio folder, run this and paste the two values when it asks (they stay hidden):",
+        h("div", { class: "row", style: "margin-top:6px" }, h("code", {}, cmd), copy(cmd)))),
+    info.redirect_uri ? h("p", { class: "small dim" }, "Redirect address: ", h("code", {}, info.redirect_uri), " ", copy(info.redirect_uri)) : null,
+    h("p", { class: "small dim" }, "The same steps in more detail: docs/providers/direct.md in the reel-studio folder."),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, "Later"),
+      h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "I've done it, connect"))));
+}
+async function connections() {
+  const c = await api("/api/connections").catch((e) => ({ error: e.message }));
+  if (c.error) return h("div", { class: "alert" }, c.error);
+  const accts = c.accounts;
+  const connect = async (platform) => {
+    let r = null;
+    try { r = await post("/api/accounts/connect", { platform }); }
+    catch (e) {
+      if (e.data?.kind === "no_app") { if (await appGuide(platform, e.data)) return connect(platform); return; }
+      toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
+    }
+    if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window. reel-studio never sees your password."); }
+  };
+  const acctMenu = (e, a) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left - 150, r.bottom + 4, [
+    { label: "Reconnect", do: () => accountDo(a, "reconnect") },
+    { label: a.status === "paused" ? "Resume posting here" : "Pause posting here", do: () => accountDo(a, a.status === "paused" ? "resume" : "pause") },
+    { label: "Choose channels…", do: () => chooseChannels(a) }, "-",
+    { label: "Disconnect…", do: () => disconnect(a) }]); };
+  const rows = accts === null ? h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Direct Connect isn't in this build. Posts go through Postiz."), h("span"), h("span"))
+    : accts.length ? accts.map((a) => h("div", { class: "acct" }, a.avatar_url ? h("img", { class: "av", src: a.avatar_url, alt: "" }) : h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()),
+      h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform} · Posts for ${(a.channels || []).map((x) => chName(x.slug || x.channel || x)).join(", ") || "no channel"}`)),
+      h("span", { class: `tag ${a.status === "connected" ? "green" : a.status === "paused" ? "gray" : "red"}` }, a.status === "expired" ? "signed out" : a.status),
+      h("span", { class: "row" }, a.status === "expired" ? h("button", { class: "btn sm primary", onclick: () => accountDo(a, "reconnect") }, "Reconnect") : null,
+        h("button", { class: "btn sm ghost", "aria-label": "More", onclick: (e) => acctMenu(e, a) }, "⋯"))))
+    : h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Nothing connected yet."), h("span"), h("span"));
+  const have = new Set((accts || []).map((a) => a.platform));
+  return h("div", {}, h("p", { class: "lede" }, "Social accounts your channels post to. Sign-in happens on each platform's own page; reel-studio never sees a password."),
+    accts !== null ? h("div", { class: "row", style: "margin-bottom:10px" }, ["youtube", "instagram", "facebook", "tiktok"].map((p) => h("button", { class: "btn", onclick: () => connect(p) }, `Connect ${{ youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok" }[p]}`))) : null,
+    h("h2", { class: "sub" }, `Connected${accts ? ` · ${accts.length}` : ""}`), h("div", { class: "list" }, rows),
+    c.accounts_error ? h("p", { class: "err small" }, c.accounts_error) : null,
+    h("h2", { class: "sub" }, "Publisher"), h("div", { class: "list" }, h("div", { class: "acct" }, h("span", { class: "av" }, "PZ"), h("span", {}, "Postiz", h("span", { class: "dim small" }, c.postiz?.enabled ? ` ${c.postiz.ok === false ? c.postiz.error || "not answering" : "working"}` : " not in use")),
+      c.postiz?.enabled ? h("span", { class: `tag ${c.postiz.ok === false ? "red" : "green"}` }, c.postiz.ok === false ? "down" : "on") : h("span", { class: "tag gray" }, "off"), h("span"))),
+    c.telegram ? [h("h2", { class: "sub" }, "Telegram"), h("div", { class: "list" }, h("div", { class: "acct" }, h("span", { class: "av" }, "TG"),
+      h("span", {}, `Telegram · ${c.telegram.telegram?.chat || "not linked"}`, h("span", { class: "dim small" }, ` · ${Object.values(c.telegram.events || {}).filter(Boolean).length} kinds on`)),
+      h("span"), h("a", { class: "btn sm", href: "#/settings/notifications" }, "Settings")))] : null,
+    accts !== null && !have.has("tiktok") ? h("p", { class: "foot" }, "TikTok posts stay private until your own TikTok app passes its audit.") : null);
+}
+async function accountDo(a, what) {
+  const r = await attempt(() => post(`/api/accounts/${a.id}/${what}`, {}), what === "pause" ? "Paused. Its posts wait." : what === "resume" ? "Posting there again." : null);
+  if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window."); }
+  RS.render();
+}
+async function chooseChannels(a) {
+  const have = new Set((a.channels || []).map((x) => x.slug || x.channel || x));
+  const picked = await dialog((box, close) => {
+    const boxes = (RS.data?.channels || []).map((c) => h("label", { style: "display:flex;gap:8px;align-items:center" }, h("input", { type: "checkbox", value: c.slug, checked: have.has(c.slug) }), c.name));
+    box.append(h("h3", {}, `Channels that post to ${a.handle}`), h("p", {}, "Ticking a channel books its waiting posts here too, from the next post on."), ...boxes,
+      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(null) }, "Cancel"), h("button", { class: "btn primary", onclick: () => close(boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value)) }, "Save")));
+  });
+  if (!picked) return;
+  const gone = [...have].filter((s) => !picked.includes(s));
+  if (picked.length) await attempt(() => post(`/api/accounts/${a.id}/assign`, { channels: picked, include_booked: true }));
+  for (const s of gone) await attempt(() => post(`/api/accounts/${a.id}/unassign`, { channel: s }));
+  toast("Saved."); RS.render();
+}
+async function disconnect(a) {
+  const info = await api(`/api/accounts/${a.id}`).catch(() => ({}));
+  const n = info.booked ?? 0;
+  if (!(await confirmBox({ title: `Disconnect ${a.handle}?`, text: `${n} booked post${n === 1 ? "" : "s"} stop going to ${a.platform}. Reconnecting later picks them back up.`, ok: "Disconnect", danger: true }))) return;
+  await attempt(() => post(`/api/accounts/${a.id}/disconnect`, { confirm: true }), "Disconnected.");
+  RS.render();
+}
+})();

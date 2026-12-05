@@ -30,7 +30,10 @@ def test_docs_only_name_real_commands():
             parts = words.split()
             # a group needs its subcommand ("channel create"); a plain command may be followed by
             # an argument ("preview my-channel")
-            ok = " ".join(parts) in known if parts[0] in groups else parts[0] in known
+            # (a nested group such as "notify telegram" counts when it has a real subcommand)
+            two = " ".join(parts)
+            ok = (two in known or any(k.startswith(two + " ") for k in known)) if parts[0] in groups \
+                else parts[0] in known
             if not ok:
                 missing.append(f"{doc.name}: ./studio.sh {words}")
     assert not missing, "unknown commands:\n" + "\n".join(missing)

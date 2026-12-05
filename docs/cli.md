@@ -24,16 +24,20 @@ never appear in any output.
 | Command | Summary | Transport |
 |---|---|---|
 | [`init`](#init) | Write .env: generated database password and URL, provider choices | plain |
-| [`auth claude`](#auth-claude) | Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
+| [`auth claude`](#auth-claude) | Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
 | [`auth key`](#auth-key) | Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic | plain |
+| [`auth claude-code`](#auth-claude-code) | Is your own Claude Code login usable here? (host) | host |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
 | [`auth elevenlabs`](#auth-elevenlabs) | ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs | plain |
 | [`auth postiz`](#auth-postiz) | Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz | plain |
-| [`auth telegram`](#auth-telegram) | Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram | plain |
+| [`auth telegram`](#auth-telegram) | Telegram bot token (hidden); then `notify telegram link` finds your chat | plain |
 | [`auth s3`](#auth-s3) | S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3 | plain |
 | [`auth status`](#auth-status) | Which secrets are set (booleans only) and what is still missing | plain |
 | [`auth check`](#auth-check) | Ask the provider whether the saved key works (never prints it) | plain |
 | [`auth unset`](#auth-unset) | Remove a provider's key from .env | plain |
+| [`auth youtube-app`](#auth-youtube-app) | Your own Google (YouTube) developer app: client id and secret (hidden) → .env | plain |
+| [`auth meta-app`](#auth-meta-app) | Your own Meta (Facebook Pages and Instagram) developer app: client id and secret (hidden) → .env | plain |
+| [`auth tiktok-app`](#auth-tiktok-app) | Your own TikTok developer app: client id and secret (hidden) → .env | plain |
 | [`voices list`](#voices-list) | List the voices of the configured TTS provider (for voice.name) | stack |
 | [`voices sample`](#voices-sample) | Voice a short sample per voice (MP3s to listen to) | stack-write |
 | [`voices design`](#voices-design) | ElevenLabs only: design new voices from a description | stack-write |
@@ -44,11 +48,18 @@ never appear in any output.
 | [`channel create`](#channel-create) | Create (or --update) a channel from a niche and audience | plain |
 | [`channel show`](#channel-show) | A channel's config summary (+ produced counts when the DB is reachable) | plain |
 | [`channel telling`](#channel-telling) | Show or change how a channel's videos are told | plain |
+| [`channel ending`](#channel-ending) | Show or set how every video of a channel ends | plain |
+| [`channel website`](#channel-website) | Read the channel's website; write website.md for the writers | stack-write |
+| [`channel parse`](#channel-parse) | Split a free-text channel idea into niche, audience, tone, avoid | stack-write |
+| [`channel slots`](#channel-slots) | Show or change a channel's posting times | plain |
+| [`channel posting`](#channel-posting) | Post by itself or hold every video for you; which days | plain |
+| [`channel skill-check`](#channel-skill-check) | Check a video skill before a channel uses it (host) | host |
 | [`channel list`](#channel-list) | Channels and whether they are on | stack |
 | [`channel on`](#channel-on) | Switch a channel on (it starts making videos) | stack |
 | [`channel off`](#channel-off) | Switch a channel off | stack |
 | [`channel new`](#channel-new) | Copy a template to a new channel (advanced; see channel create) | plain |
 | [`channel templates`](#channel-templates) | List channel templates | plain |
+| [`skills list`](#skills-list) | List the Claude Code video skills in ~/.claude/skills (host) | host |
 | [`looks list`](#looks-list) | List the built-in looks | plain |
 | [`looks preview`](#looks-preview) | Render one sample title card PNG per look | plain |
 | [`topics generate`](#topics-generate) | Ask the LLM for new topics and append them (deduped) | stack-write |
@@ -59,6 +70,7 @@ never appear in any output.
 | [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
+| [`topics move`](#topics-move) | Change the Up next order: put an idea at place N (1 = made next) | stack |
 | [`season draft`](#season-draft) | Write the next season's bible (or rewrite the unapproved latest one) | stack-write |
 | [`season revise`](#season-revise) | Rewrite the latest season's bible with notes (only while not approved) | stack-write |
 | [`season approve`](#season-approve) | Approve a season's bible, so its episodes can be made | stack-write |
@@ -70,13 +82,52 @@ never appear in any output.
 | [`doctor`](#doctor) | Check settings, database, channels and every provider | stack |
 | [`publish connect`](#publish-connect) | How to connect Postiz, and whether it answers | plain |
 | [`publish status`](#publish-status) | Connected Postiz accounts (names and identifiers) | stack |
+| [`post list`](#post-list) | Posts in time order, with --free the empty posting times too | stack |
+| [`post show`](#post-show) | One post: time, status, platforms and its history | stack |
+| [`post move`](#post-move) | Give a post a new time | stack |
+| [`post book`](#post-book) | Give a Ready post (finished, no time) a time | stack |
+| [`post unschedule`](#post-unschedule) | Take a post's time away; it waits under Ready | stack |
+| [`post fill`](#post-fill) | Book every Ready post into the next free posting times | stack |
+| [`post now`](#post-now) | Hand a post to the publisher within a minute (needs --yes) | stack |
+| [`post frames`](#post-frames) | Take candidate cover frames from a post's video (kept next to it) | stack |
+| [`post cover`](#post-cover) | Choose a post's cover: a frame of the video or your own image | stack |
+| [`post caption`](#post-caption) | Change a post's caption, for every platform or one | stack |
+| [`post changes`](#post-changes) | The schedule's change log, newest first | stack |
+| [`post undo`](#post-undo) | Put a post back where a change found it | stack |
+| [`notify telegram link`](#notify-telegram-link) | Link Telegram: a one-time link / QR, then wait for Start | plain |
+| [`notify telegram unlink`](#notify-telegram-unlink) | Stop messages to your chat (the bot token is kept) | plain |
+| [`notify events`](#notify-events) | Which messages are sent: made, posted, problem | plain |
+| [`notify status`](#notify-status) | Is Telegram linked, to which bot and chat; which messages | plain |
+| [`notify test`](#notify-test) | Send a test message to the linked chat | plain |
+| [`idea refine`](#idea-refine) | Rewrite a channel idea: clearer, shorter, punchier, more detail or spelling | stack-write |
+| [`idea chat`](#idea-chat) | Work out a channel idea with Claude, one question at a time | stack-write |
+| [`account list`](#account-list) | Connected accounts, their state and the channels they post for | stack |
+| [`account connect`](#account-connect) | Sign in to a platform and connect an account | stack |
+| [`account finish`](#account-finish) | Finish a sign-in: its state, or the address the browser ended on | stack |
+| [`account pick`](#account-pick) | Choose the account, when the sign-in offers several | stack |
+| [`account assign`](#account-assign) | Make channels post to this account | stack |
+| [`account unassign`](#account-unassign) | Stop a channel posting to this account | stack |
+| [`account pause`](#account-pause) | Pause posting here (posts skip this account) | stack |
+| [`account resume`](#account-resume) | Post here again | stack |
+| [`account reconnect`](#account-reconnect) | Sign in again; posts that waited go back in the queue | stack |
+| [`account disconnect`](#account-disconnect) | Disconnect an account and delete its tokens | stack |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
+| [`story approve`](#story-approve) | Approve a video held for review; it gets booked | stack |
+| [`story redo`](#story-redo) | Make a video again from its script, with notes for the writer | stack |
+| [`story stop`](#story-stop) | Stop making a video (says what was spent); a booked time is freed | stack |
+| [`story retry`](#story-retry) | Try a failed video again from the step that failed | stack |
 | [`orchestrator`](#orchestrator) | Run the orchestrator loop (a stack service) | stack |
 | [`worker`](#worker) | Run a worker for one role (a stack service) | stack |
 | [`run-once`](#run-once) | Run one story to the end in this process (it may post) | stack |
 | [`dashboard`](#dashboard) | Serve the read-only status page (a stack service) | stack |
+| [`needs list`](#needs-list) | Every case that needs a person (signed out, failed, held, limits, ideas) | stack |
+| [`video list`](#video-list) | Every video: title, channel, stage, post time, goes to, length, cost | stack |
+| [`budget set`](#budget-set) | Set the daily spend limit (all lines, or one channel) | plain |
+| [`view save`](#view-save) | Save (or replace) a named view | stack |
+| [`view list`](#view-list) | Saved views | stack |
+| [`view delete`](#view-delete) | Delete a saved view | stack |
 | [`help`](#help) | List every command (--json: machine-readable; --markdown: docs/cli.md) | plain |
 
 ### init
@@ -101,9 +152,9 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 
 ### auth claude
 
-Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code.
+Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code.
 
-Make the token with `claude setup-token` on a machine where you are logged in to Claude Code.
+Kept for installs that already use a token. New installs need none: log in with `claude` on this computer (./studio.sh auth claude-code checks it) and ./studio.sh up runs Claude Code here.
 
 ```sh
 ./studio.sh auth claude [options]
@@ -118,7 +169,7 @@ Make the token with `claude setup-token` on a machine where you are logged in to
 
 Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic.
 
-Create a key at https://console.anthropic.com/settings/keys.
+Create a key at https://console.anthropic.com/settings/keys. The key is checked with Anthropic (GET /v1/models) before it is saved; a refused key is not saved (in a terminal it asks again).
 
 ```sh
 ./studio.sh auth key [options]
@@ -128,6 +179,16 @@ Create a key at https://console.anthropic.com/settings/keys.
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
 | `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
+
+### auth claude-code
+
+Is your own Claude Code login usable here? (host).
+
+Runs on your computer: one tiny `claude -p` with your own login. reel-studio never reads or stores a Claude token. With LLM_PROVIDER=claude-code, ./studio.sh up then runs the stack's Claude jobs through Claude Code on this computer. --json: {"signed_in", "detail", "fix"}.
+
+```sh
+./studio.sh auth claude-code
+```
 
 ### auth openai
 
@@ -181,9 +242,9 @@ The key is in Postiz under Settings > Developers > Public API. See `publish conn
 
 ### auth telegram
 
-Telegram bot token (hidden) and chat id, NOTIFY_PROVIDERS+=telegram.
+Telegram bot token (hidden); then `notify telegram link` finds your chat.
 
-Create a bot with @BotFather; the chat id is given in plain text.
+Create a bot with @BotFather (/newbot) and paste its token. Then run ./studio.sh notify telegram link --start and press Start: no chat id to copy.
 
 ```sh
 ./studio.sh auth telegram [options]
@@ -193,7 +254,7 @@ Create a bot with @BotFather; the chat id is given in plain text.
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
 | `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
-| `--chat-id` |  |  |  | your Telegram chat id (needed unless already in .env) |
+| `--chat-id` |  |  |  | optional: your Telegram chat id, if you already know it |
 
 ### auth s3
 
@@ -241,7 +302,7 @@ Exit 0: accepted. Exit 3: missing or rejected. Exit 4: could not be checked now 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
-| `provider` | yes |  | elevenlabs | the provider whose key to check |
+| `provider` | yes |  | elevenlabs, anthropic | the provider whose key to check |
 
 ### auth unset
 
@@ -257,6 +318,54 @@ Blanks the key's line; the provider choice is changed with ./studio.sh init --fo
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
 | `provider` | yes |  | elevenlabs, openai | the provider whose key to remove |
+
+### auth youtube-app
+
+Your own Google (YouTube) developer app: client id and secret (hidden) → .env.
+
+Saves YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET, creates ACCOUNTS_KEY when missing and prints the redirect URI to register. Setup steps: docs/providers/direct.md#youtube.
+
+```sh
+./studio.sh auth youtube-app [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `--client-id` |  |  |  | the app's client id / app id / client key (not secret) |
+| `--from-env` |  |  |  | read the secret from this environment variable |
+
+### auth meta-app
+
+Your own Meta (Facebook Pages and Instagram) developer app: client id and secret (hidden) → .env.
+
+Saves META_APP_ID and META_APP_SECRET, creates ACCOUNTS_KEY when missing and prints the redirect URI to register. Setup steps: docs/providers/direct.md#meta.
+
+```sh
+./studio.sh auth meta-app [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `--client-id` |  |  |  | the app's client id / app id / client key (not secret) |
+| `--from-env` |  |  |  | read the secret from this environment variable |
+
+### auth tiktok-app
+
+Your own TikTok developer app: client id and secret (hidden) → .env.
+
+Saves TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET, creates ACCOUNTS_KEY when missing and prints the redirect URI to register. Setup steps: docs/providers/direct.md#tiktok.
+
+```sh
+./studio.sh auth tiktok-app [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `--client-id` |  |  |  | the app's client id / app id / client key (not secret) |
+| `--from-env` |  |  |  | read the secret from this environment variable |
 
 ### voices list
 
@@ -379,6 +488,12 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
 | `--skill-style` |  |  |  | with --skill: the style of that skill to use (e.g. scifi-toon), given to it on every video. A GitHub Pages link to a style page sets it by itself |
 | `--no-skill` |  |  |  | with --update: drop the channel's skill, back to the built-in look |
+| `--ending` |  |  | follow, link, product, none | how every video ends: follow, link, product or none (--update keeps it unless given) |
+| `--ending-line` |  |  |  | what the narrator says (or the card shows) last |
+| `--ending-mode` |  |  | voice+screen, screen | voice+screen (default) or screen only |
+| `--ending-url` |  |  |  | link or product: where viewers go (caption and end card) |
+| `--website` |  |  |  | the creator's website (noted in channel.yaml; read it with `channel website`, after which the writers may point viewers to it) |
+| `--no-promote` |  |  |  | keep the website's brief but don't promote it |
 
 ### channel show
 
@@ -408,6 +523,105 @@ Sets only the narration style in channels/<slug>/channel.yaml (the rest of the f
 |---|---|---|---|---|
 | `slug` | yes |  |  | channel |
 | `style` |  |  | narrator, dialogue, both | narrator, dialogue or both |
+
+### channel ending
+
+Show or set how every video of a channel ends.
+
+channel.yaml ending: {kind, line, mode, url}. follow (ask to follow), link (send viewers to --ending-url), product (point to a product at --ending-url) or none. voice+screen: the narrator says the line last and an end card shows it; screen: the card only. The caption gets the URL. New scripts follow it; finished videos stay. --json: {"ending": {kind, line, mode, url}}.
+
+```sh
+./studio.sh channel ending <slug> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--ending` |  |  | follow, link, product, none | how every video ends: follow, link, product or none (--update keeps it unless given) |
+| `--ending-line` |  |  |  | what the narrator says (or the card shows) last |
+| `--ending-mode` |  |  | voice+screen, screen | voice+screen (default) or screen only |
+| `--ending-url` |  |  |  | link or product: where viewers go (caption and end card) |
+
+### channel website
+
+Read the channel's website; write website.md for the writers.
+
+Reads robots.txt and the sitemap first, then at most --pages pages of the site, one at a time (public http(s) sites only, HTML only). One Claude call writes channels/<slug>/website.md (what it promotes, links worth sending people to, tone, what not to say) and suggests an ending. channel.yaml gets website: {url, brief, promote}. --json: {"pages_read", "brief_file", "summary": {topic, audience, tone, avoid, promote, links}, "suggested_ending": {kind, line, url}}.
+
+```sh
+./studio.sh channel website <slug> <url> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `url` | yes |  |  | the website, e.g. https://example.com |
+| `--pages` |  | `6` |  | pages to read, 1 to 20 (default 6) |
+| `--no-promote` |  |  |  | keep the brief, but the writers don't promote it |
+
+### channel parse
+
+Split a free-text channel idea into niche, audience, tone, avoid.
+
+One Claude call; nothing is written. --json: {"niche", "audience", "tone", "avoid", "language", "idea", "read_as": "a · b · c", "chips"}.
+
+```sh
+./studio.sh channel parse --text TEXT
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--text` | yes |  |  | the idea in the creator's words |
+
+### channel slots
+
+Show or change a channel's posting times.
+
+Edits publish.slots in channel.yaml (of --format, default shorts or the first format); the rest of the file stays. --json: {"slots", "timezone"}.
+
+```sh
+./studio.sh channel slots <slug> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--add` |  |  |  | add a posting time (repeatable) |
+| `--remove` |  |  |  | remove a posting time (repeatable) |
+| `--set` |  |  |  | replace all posting times |
+| `--format` |  |  | shorts, long | which format's times (channels with formats) |
+
+### channel posting
+
+Post by itself or hold every video for you; which days.
+
+Writes publish.auto (--auto: videos are scheduled by themselves; --hold: each waits for you) and publish.days (the days the channel posts; all seven: the key is left out). --json: {"auto", "days"}.
+
+```sh
+./studio.sh channel posting <slug> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--auto` |  |  |  | schedule finished videos by themselves |
+| `--hold` |  |  |  | hold every video until you approve it |
+| `--days` |  |  |  | days it posts, e.g. mon,tue,wed,thu,fri (default: every day) |
+
+### channel skill-check
+
+Check a video skill before a channel uses it (host).
+
+Runs on your computer. Checks: skill_md (SKILL.md readable), agent_workers (Docker can run them), format (the skill speaks of the format's shape), follows_folder (whether later edits reach the next video). --json: {"passed", "skill", "checks": [{name, ok, detail, fix, required}]}.
+
+```sh
+./studio.sh channel skill-check <source> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `source` | yes |  |  | a folder with SKILL.md or a git URL (URL#subdir) |
+| `--format` |  | `shorts` | shorts, long, series | the channel's format |
 
 ### channel list
 
@@ -472,6 +686,20 @@ Folders in templates/.
 ```sh
 ./studio.sh channel templates
 ```
+
+### skills list
+
+List the Claude Code video skills in ~/.claude/skills (host).
+
+Runs on your computer. Skills whose SKILL.md talks about video, reels or animation; --all lists every one. --json: {"skills": [{name, path, description}]}.
+
+```sh
+./studio.sh skills list [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--all` |  |  |  | every skill, not only video ones |
 
 ### looks list
 
@@ -619,6 +847,22 @@ Uses the channel's own writer prompt (a series: its outline, then episode one). 
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `topic` | yes |  |  | topic text |
+
+### topics move
+
+Change the Up next order: put an idea at place N (1 = made next).
+
+The idea is its text, words from it, or its place in the order.
+
+```sh
+./studio.sh topics move <slug> <idea> --to TO
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `idea` | yes |  |  | the idea, words from it, or its number in the order |
+| `--to` | yes |  |  | its new place, 1 = next |
 
 ### season draft
 
@@ -778,6 +1022,448 @@ GET /public/v1/integrations.
 ./studio.sh publish status
 ```
 
+### post list
+
+Posts in time order, with --free the empty posting times too.
+
+From a day ago on by default. Statuses: ready (finished, no time), scheduled (has a time, can still change), handed (given to the publisher). --json: {posts: [...], free: [...]}.
+
+```sh
+./studio.sh post list [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--channel` |  |  |  | only this channel |
+| `--status` |  |  |  | comma list: ready, scheduled, handed |
+| `--since` |  |  |  | from this day or time (default: a day ago) |
+| `--until` |  |  |  | up to this day (included) or time |
+| `--free` |  |  |  | also list the free posting times |
+| `--limit` |  | `100` |  | at most this many posts (default 100) |
+
+### post show
+
+One post: time, status, platforms and its history.
+
+```sh
+./studio.sh post show <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--channel` |  |  |  | look only in this channel |
+
+### post move
+
+Give a post a new time.
+
+Refuses a time another post holds (and lists free ones), a time too soon, and a series episode before the previous one. A Ready post gets the time too.
+
+```sh
+./studio.sh post move <post> --to TO [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--to` | yes |  |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one) |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post book
+
+Give a Ready post (finished, no time) a time.
+
+Default: the channel's next free posting time.
+
+```sh
+./studio.sh post book <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--to` |  |  |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one) (default next) |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post unschedule
+
+Take a post's time away; it waits under Ready.
+
+The video is kept. Book it again with post book, or post fill.
+
+```sh
+./studio.sh post unschedule <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post fill
+
+Book every Ready post into the next free posting times.
+
+```sh
+./studio.sh post fill [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--channel` |  |  |  | only this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post now
+
+Hand a post to the publisher within a minute (needs --yes).
+
+```sh
+./studio.sh post now <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--yes` |  |  |  | really post it now |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post frames
+
+Take candidate cover frames from a post's video (kept next to it).
+
+Evenly spread over the video; prints each frame's time and storage key.
+
+```sh
+./studio.sh post frames <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--count` |  | `6` |  | how many (default 6, at most 12) |
+| `--channel` |  |  |  | look only in this channel |
+
+### post cover
+
+Choose a post's cover: a frame of the video or your own image.
+
+Used on YouTube, Instagram and Facebook; TikTok takes the frame time only. The render's cover is kept.
+
+```sh
+./studio.sh post cover <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--frame` |  |  |  | the second of the video to use |
+| `--file` |  |  |  | an image file to use instead |
+| `--channel` |  |  |  | look only in this channel |
+| `--by` |  | `you` | you, claude | who asked |
+
+### post caption
+
+Change a post's caption, for every platform or one.
+
+Without --platform it replaces the shared caption (post.txt); with it, that platform's own text (empty text removes it).
+
+```sh
+./studio.sh post caption <post> --text TEXT [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--text` | yes |  |  | the caption |
+| `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
+| `--channel` |  |  |  | look only in this channel |
+
+### post changes
+
+The schedule's change log, newest first.
+
+Who changed what (you, claude or auto) and the id post undo takes.
+
+```sh
+./studio.sh post changes [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--limit` |  | `20` |  | how many (default 20) |
+
+### post undo
+
+Put a post back where a change found it.
+
+Only while nothing changed the post since and the old time is still ahead and free.
+
+```sh
+./studio.sh post undo <change_id> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `change_id` | yes |  |  | a change id from post changes |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### notify telegram link
+
+Link Telegram: a one-time link / QR, then wait for Start.
+
+--start makes a link (and QR SVG) that works for 15 minutes; --wait waits for its Start and saves your chat. Needs the bot token first: ./studio.sh auth telegram. --json: --start {url, qr_svg, bot, expires_at}; --wait {linked, chat}.
+
+```sh
+./studio.sh notify telegram link [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to read and update |
+| `--start` |  |  |  | make a new one-time link |
+| `--wait` |  |  |  | wait for Start on the link |
+| `--timeout` |  | `600` |  | seconds to wait with --wait (default 600) |
+
+### notify telegram unlink
+
+Stop messages to your chat (the bot token is kept).
+
+--json: {linked: false}.
+
+```sh
+./studio.sh notify telegram unlink [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to read and update |
+
+### notify events
+
+Which messages are sent: made, posted, problem.
+
+Without flags it shows them. Saved as notify.events in studio.yaml. --json: {events: {made, posted, problem}}.
+
+```sh
+./studio.sh notify events [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--made` |  |  | on, off | 🎬 a video is made (sent as the video) |
+| `--posted` |  |  | on, off | ✅ a video is posted |
+| `--problem` |  |  | on, off | ⚠️ something needs you |
+
+### notify status
+
+Is Telegram linked, to which bot and chat; which messages.
+
+Never prints the token. --json: {telegram: {linked, chat, bot}, events}.
+
+```sh
+./studio.sh notify status [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to read and update |
+| `--offline` |  |  |  | don't ask Telegram (no blocked check) |
+
+### notify test
+
+Send a test message to the linked chat.
+
+--json: {sent: true}.
+
+```sh
+./studio.sh notify test [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to read and update |
+
+### idea refine
+
+Rewrite a channel idea: clearer, shorter, punchier, more detail or spelling.
+
+One Claude call; nothing is written. --json: {"text"}.
+
+```sh
+./studio.sh idea refine --text TEXT --style STYLE
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--text` | yes |  |  | the idea as written |
+| `--style` | yes |  | clearer, shorter, punchier, detail, spelling | how to rewrite it |
+
+### idea chat
+
+Work out a channel idea with Claude, one question at a time.
+
+Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, or proposes a description in `draft` (null until it does). --json: {"reply", "draft"}.
+
+```sh
+./studio.sh idea chat --turns TURNS
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--turns` | yes |  |  | JSON list of {"role": "user"\|"claude", "text": "..."} |
+
+### account list
+
+Connected accounts, their state and the channels they post for.
+
+--json: {accounts: [{id, platform, handle, kind, status, expires_at, channels, waiting_posts}]}
+
+```sh
+./studio.sh account list
+```
+
+### account connect
+
+Sign in to a platform and connect an account.
+
+Prints the sign-in address; the dashboard receives the answer and this waits for it. --json: {url, pending, status, candidates | account}. Errors carry kind: cancelled, personal_instagram, no_page, permission_missing, already_connected, no_app.
+
+```sh
+./studio.sh account connect <platform> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `platform` | yes |  | youtube, facebook, instagram, tiktok | where to post |
+| `--channel` |  |  |  | the channel that posts there (more with account assign) |
+| `--no-browser` |  |  |  | only print the address |
+| `--no-wait` |  |  |  | return {url, pending} at once; then account finish |
+| `--wait` |  | `300` |  | seconds to wait for the sign-in (default 300) |
+
+### account finish
+
+Finish a sign-in: its state, or the address the browser ended on.
+
+Without the dashboard the platform sends the browser to a page that doesn't load; pass its address with --url and the sign-in finishes here.
+
+```sh
+./studio.sh account finish <pending> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `pending` | yes |  |  | the pending id from account connect |
+| `--url` |  |  |  | the full address the browser ended on |
+
+### account pick
+
+Choose the account, when the sign-in offers several.
+
+YouTube channels, Facebook Pages or Instagram accounts.
+
+```sh
+./studio.sh account pick <pending> <remote_id>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `pending` | yes |  |  | the pending id |
+| `remote_id` | yes |  |  | the id from the candidates list |
+
+### account assign
+
+Make channels post to this account.
+
+New videos from now on; --include-booked also sends the posts already booked.
+
+```sh
+./studio.sh account assign <id> <channels>... [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+| `channels` | yes |  |  | channel slugs |
+| `--include-booked` |  |  |  | also the posts already booked |
+
+### account unassign
+
+Stop a channel posting to this account.
+
+```sh
+./studio.sh account unassign <id> <channel>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+| `channel` | yes |  |  | channel slug |
+
+### account pause
+
+Pause posting here (posts skip this account).
+
+```sh
+./studio.sh account pause <id>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+
+### account resume
+
+Post here again.
+
+```sh
+./studio.sh account resume <id>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+
+### account reconnect
+
+Sign in again; posts that waited go back in the queue.
+
+```sh
+./studio.sh account reconnect <id> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+| `--no-browser` |  |  |  | only print the address |
+| `--no-wait` |  |  |  | return {url, pending} at once |
+| `--wait` |  | `300` |  | seconds to wait (default 300) |
+
+### account disconnect
+
+Disconnect an account and delete its tokens.
+
+Without --yes it only reports how many booked posts would stop going there.
+
+```sh
+./studio.sh account disconnect <id> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | account id |
+| `--yes` |  |  |  | really disconnect |
+
 ### migrate
 
 Apply database migrations.
@@ -813,6 +1499,60 @@ Adds the story and queues its first stage for the workers.
 | `channel` | yes |  |  | channel |
 | `topic` | yes |  |  | topic text |
 | `--format` |  |  | shorts, long | format (default: the channel's first) |
+
+### story approve
+
+Approve a video held for review; it gets booked.
+
+For channels with review.human: true.
+
+```sh
+./studio.sh story approve <id>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | story id |
+
+### story redo
+
+Make a video again from its script, with notes for the writer.
+
+```sh
+./studio.sh story redo <id> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | story id |
+| `--notes` |  | `` |  | what should change |
+
+### story stop
+
+Stop making a video (says what was spent); a booked time is freed.
+
+The idea is not made again.
+
+```sh
+./studio.sh story stop <id> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | story id |
+| `--dry-run` |  |  |  | only say what it would stop and what was spent |
+
+### story retry
+
+Try a failed video again from the step that failed.
+
+```sh
+./studio.sh story retry <id>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `id` | yes |  |  | story id |
 
 ### orchestrator
 
@@ -873,6 +1613,81 @@ Every video's status in a browser: up next, in production, ready, scheduled, liv
 |---|---|---|---|---|
 | `--host` |  | `0.0.0.0` |  | address to listen on (default 0.0.0.0, in the container) |
 | `--port` |  | `4020` |  | port (default 4020) |
+
+### needs list
+
+Every case that needs a person (signed out, failed, held, limits, ideas).
+
+One item per case: kind, title, what happened and actions (each a ./studio.sh command).
+
+```sh
+./studio.sh needs list
+```
+
+### video list
+
+Every video: title, channel, stage, post time, goes to, length, cost.
+
+Newest first. Previews are left out.
+
+```sh
+./studio.sh video list [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--stage` |  |  |  | comma list: making, needs_you, ready, scheduled, live, stopped |
+| `--channel` |  |  |  | only this channel |
+| `--since` |  |  |  | made or posting since this day (YYYY-MM-DD) or time |
+
+### budget set
+
+Set the daily spend limit (all lines, or one channel).
+
+Writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in the channel's channel.yaml.
+
+```sh
+./studio.sh budget set --daily DAILY [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--daily` | yes |  |  | US dollars a day |
+| `--channel` |  |  |  | only this channel |
+
+### view save
+
+Save (or replace) a named view.
+
+```sh
+./studio.sh view save <name> --filters FILTERS [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `name` | yes |  |  | view name |
+| `--filters` | yes |  |  | JSON, e.g. '{"channel": ["space-facts"], "status": ["failed"]}' |
+| `--page` |  | `calendar` | calendar, table | which page (default calendar) |
+
+### view list
+
+Saved views.
+
+```sh
+./studio.sh view list
+```
+
+### view delete
+
+Delete a saved view.
+
+```sh
+./studio.sh view delete <name>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `name` | yes |  |  | view name |
 
 ### help
 

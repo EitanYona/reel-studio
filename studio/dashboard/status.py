@@ -158,6 +158,17 @@ def _platforms(post: dict[str, Any], snap: dict[str, Any]) -> list[dict[str, Any
     return out
 
 
+def _booked(ch: dict[str, Any] | None, story: dict[str, Any]) -> list[dict[str, Any]]:
+    """A booked post not handed to the publisher yet: the channel's platforms, all still to come."""
+    try:
+        view = channel_view(ch, story.get("format")) if ch else None
+    except ValueError:
+        view = ch
+    return [{"label": platform_label(p.get("platform")), "name": PLATFORM_NAMES.get(platform_label(p.get("platform")),
+             p.get("platform")), "post_id": None, "state": "queued", "error": None, "url": None}
+            for p in ((view or {}).get("publish") or {}).get("platforms") or []]
+
+
 # ---------- the overview ----------
 
 def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str, dict[str, Any]],
@@ -166,9 +177,10 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
     now = now or datetime.now(timezone.utc)
     rows = [dict(r) for r in conn.execute(
         "select s.id, s.channel, s.format, s.topic, s.status, s.stage, s.note, s.episode, s.series_id,"
-        " s.created_at, s.updated_at, p.slot_at, p.ref, p.detail, p.posted_at"
+        " s.created_at, s.updated_at, p.slot_at, p.ref, p.detail, p.posted_at, p.status as post_status"
         " from stories s left join posts p on p.story_id = s.id"
         " where not coalesce((s.meta->>'preview')::boolean, false)"
+        " and not coalesce((s.meta->>'stopped')::boolean, false)"
         " and (s.status = 'active' or s.updated_at > %s or p.slot_at > %s)"
         " order by s.id", (now - RECENT, now - RECENT))]
     ids = [r["id"] for r in rows]
@@ -231,6 +243,10 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
                     out["attention"].append(dict(base, kind="post_late", platform=p["name"],
                                                  reason="Its slot has passed and Postiz has not posted it yet.",
                                                  when=_iso(r["slot_at"])))
+            continue
+
+        if r["post_status"] == "scheduled" and r["slot_at"]:     # booked, still ours (studio/scheduler.py)
+            out["scheduled"].append(dict(base, slot_at=_iso(r["slot_at"]), platforms=_booked(ch, r), booked=True))
             continue
 
         job = _job_state(jobs.get(r["id"]))
@@ -342,7 +358,7 @@ def _season(conn: psycopg.Connection, ch: dict[str, Any], now: datetime) -> dict
     if not b:
         return None
     rows = {r["episode"]: r for r in conn.execute(
-        "select s.episode, s.status, p.slot_at, p.ref,"
+        "select s.episode, s.status, p.slot_at, p.ref, p.status as post_status,"
         " exists (select 1 from artifacts a where a.story_id = s.id and a.files ? 'final.mp4') as video"
         " from stories s left join posts p on p.story_id = s.id"
         " where s.channel = %s and s.episode is not null and (s.meta->>'season')::int = %s"
@@ -353,8 +369,8 @@ def _season(conn: psycopg.Connection, ch: dict[str, Any], now: datetime) -> dict
             return "todo"
         if r["status"] in ("parked", "failed"):
             return "attention"
-        if r["ref"]:
-            return "posted" if r["slot_at"] and r["slot_at"] <= now else "scheduled"
+        if r["ref"] or (r["post_status"] == "scheduled" and r["slot_at"]):
+            return "posted" if r["ref"] and r["slot_at"] and r["slot_at"] <= now else "scheduled"
         if r["video"] or r["status"] == "done":
             return "ready"
         return "production"
@@ -481,7 +497,7 @@ def _services(conn: psycopg.Connection, settings: dict[str, Any], now: datetime,
 def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str, dict[str, Any]],
           scripts: Scripts, postiz: Any, story_id: int, now: datetime | None = None) -> dict[str, Any] | None:
     now = now or datetime.now(timezone.utc)
-    s = conn.execute("select s.*, p.slot_at, p.ref, p.detail, p.posted_at, p.created_at as reserved_at"
+    s = conn.execute("select s.*, p.id as post_id, p.slot_at, p.ref, p.detail, p.posted_at, p.created_at as reserved_at, p.status as post_status"
                      " from stories s left join posts p on p.story_id = s.id where s.id = %s",
                      (story_id,)).fetchone()
     if not s:
@@ -545,6 +561,9 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         bucket = ("live" if any(p["state"] == "published" for p in plats)
                   or (s["slot_at"] <= now and not snap["ok"]) else
                   "attention" if any(p["state"] in ("failed", "missing") for p in plats) else "scheduled")
+    elif s["post_status"] == "scheduled" and s["slot_at"]:
+        bucket = "scheduled"
+        plats = _booked(ch, s)
     elif video_art is not None:
         bucket = "ready"
     else:
@@ -556,6 +575,7 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "format": s["format"], "episode": s["episode"], "topic": s["topic"],
         "title": (script.get("title") or "").strip() or s["topic"],
         "status": s["status"], "note": s["note"], "bucket": bucket, "script_only": pipeline.is_script_only(s),
+        "post_id": s["post_id"],
         "created_at": _iso(s["created_at"]), "updated_at": _iso(s["updated_at"]),
         "video": f"/media/{s['id']}/final.mp4" if "final.mp4" in files else None,
         "cover": f"/media/{s['id']}/cover.jpg" if "cover.jpg" in files else None,
@@ -572,8 +592,24 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
     }
 
 
+def figures(data: dict[str, Any], needs_count: int) -> dict[str, Any]:
+    """The top figures of the Factory floor: Autopilot, Made today, Spend today, Needs you."""
+    chans = data.get("channels") or []
+    fmts = [f for c in chans if c.get("enabled") for f in c.get("formats") or []]
+    planned = sum(int(f.get("per_day") or len(f.get("slots") or []) or 0) for f in fmts)
+    return {"lines_on": sum(1 for c in chans if c.get("enabled")), "lines": len(chans),
+            "made_today": sum(int(f.get("made_today") or 0) for f in fmts), "planned_today": planned,
+            "spend_today": (data.get("spend") or {}).get("today", 0.0),
+            "budget_today": (data.get("spend") or {}).get("budget"), "needs": needs_count}
+
+
 def media_key(conn: psycopg.Connection, story_id: int, name: str) -> str | None:
-    """Storage key of a finished video's final.mp4 or cover.jpg, or of its voice.mp3; else None."""
+    """Storage key of a finished video's final.mp4 or cover.jpg, or of its voice.mp3, or of a cover
+    candidate frame (frames/<t>.jpg, `post frames`); else None."""
+    if name.startswith("frames/"):
+        a = conn.execute("select key_prefix from artifacts where story_id = %s and files ? 'final.mp4'"
+                         " order by id desc limit 1", (story_id,)).fetchone()
+        return a["key_prefix"] + name if a else None
     if name not in ("final.mp4", "cover.jpg", "voice.mp3"):
         return None
     for a in conn.execute("select key_prefix, files from artifacts where story_id = %s", (story_id,)):

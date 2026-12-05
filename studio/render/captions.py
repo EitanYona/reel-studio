@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 NARRATOR = "narrator"
 PUNCT_END = re.compile(r"[.,!?;:—…،؛؟׃-]$")   # incl. Arabic/Hebrew marks
 MAX_WORDS, MAX_CHARS, PAUSE, HOLD = 4, 18, 0.35, 0.8
+END_CARD_SECONDS = 2.5      # the channel's ending (studio/ending.py) on a card over the last seconds
 
 
 def enabled(channel: dict[str, Any]) -> bool:
@@ -200,6 +201,17 @@ def build_ass(words: list[dict[str, Any]], video: dict[str, Any], font_name: str
             events.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Caption,,0,0,0,,{text}")
         if c.speaker:
             events.append(f"Dialogue: 1,{_ts(c.start)},{_ts(c.end)},Speaker,,0,0,0,,{_clean(c.speaker).upper()}")
+    card = str(video.get("end_card") or "").strip()
+    if card:       # the channel's ending, boxed in the middle of the frame over the last seconds
+        size = max(12, round(lay["size"] * 0.9))
+        head.insert(head.index("[Events]") - 1,
+                    f"Style: EndCard,{font_name},{size},{ass_colour(tag_text)},{ass_colour(tag_text)},"
+                    f"{ass_colour(accent_rgb)},{ass_colour(accent_rgb)},-1,0,0,0,100,100,0,0,"
+                    f"3,{max(6, round(size * 0.45))},0,5,{lay['margin_l']},{lay['margin_r']},0,-1")
+        last = max((float(w.get("end") or 0) for w in words), default=0.0)
+        start = max(0.0, last - END_CARD_SECONDS)
+        text = "\\N".join(_clean(part) for part in card.splitlines() if part.strip())
+        events.append(f"Dialogue: 2,{_ts(start)},{_ts(last + END_CARD_SECONDS)},EndCard,,0,0,0,,{text}")
     return "\n".join(head + events) + "\n"
 
 

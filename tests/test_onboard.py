@@ -1,5 +1,6 @@
-"""The setup chat (studio/onboard): the action whitelist, the token reader, the sample timing and
-the HTTP server in fake mode. Standard library only; no Docker, no network beyond 127.0.0.1."""
+"""The setup chat (studio/onboard): the action whitelist, the sample rows, the fake answers for every
+command the screens call, and the HTTP server in fake mode (also `?mode=channel`). Standard library
+only; no Docker, no network beyond 127.0.0.1."""
 import http.client
 import json
 import socket
@@ -45,6 +46,32 @@ def build(name, **params):
     ("key_in_terminal", {"which": "elevenlabs", "language": "he"}),
     ("voice_design", {"describe": "A warm grandmother telling bedtime stories"}),
     ("voice_save", {"id": "abc_DEF-123", "name": "Grandma", "describe": "A warm grandmother telling stories"}),
+    ("claude_check", {}),
+    ("open_claude", {}),
+    ("status", {}),
+    ("key_in_terminal", {"which": "telegram"}),
+    ("channel_parse", {"text": "Strange true stories from history. For grown-ups. No modern wars."}),
+    ("idea_refine", {"text": "strange history for grown ups", "style": "punchier"}),
+    ("idea_chat", {"turns": [{"role": "claude", "text": "What do you watch at 1 a.m.?"}, {"role": "user", "text": "history"}]}),
+    ("channel_website", {"slug": "strange-history", "url": "strangehistory.co"}),
+    ("channel_website", {"slug": "strange-history", "url": "https://strangehistory.co/about", "no_promote": True}),
+    ("channel_ending", {"slug": "strange-history", "kind": "follow", "mode": "voice+screen"}),
+    ("channel_ending", {"slug": "strange-history", "kind": "link", "mode": "screen", "line": "Link in bio.",
+                        "url": "https://strangehistory.co/newsletter"}),
+    ("channel_ending", {"slug": "strange-history", "kind": "none"}),
+    ("skills_list", {}),
+    ("skill_check", {"skill": "https://github.com/o/r", "format": "shorts"}),
+    ("propose", {"slug": "dinos", "count": 4}),
+    ("account_list", {}),
+    ("account_connect", {"platform": "youtube"}),
+    ("account_connect", {"platform": "instagram", "slug": "strange-history"}),
+    ("account_pick", {"pending": "pend1", "remote_id": "UC_abc-123"}),
+    ("account_assign", {"id": "acc1", "slugs": ["strange-history", "strange-science"]}),
+    ("notify_status", {}),
+    ("notify_events", {"made": True, "posted": False, "problem": True}),
+    ("notify_events", {}),
+    ("telegram_link", {}),
+    ("telegram_wait", {}),
 ])
 def test_build_accepts_good_params(name, params):
     spec = actions.build(name, params, ROOT)
@@ -91,11 +118,43 @@ def test_build_accepts_good_params(name, params):
     ("init", {"llm": "openai"}),
     ("propose", {"slug": "dinos", "count": 3, "avoid": ["x"] * 41}),
     ("propose", {"slug": "dinos", "count": 3, "avoid": "not a list"}),
-    ("propose", {"slug": "dinos", "count": 4}),
+    ("propose", {"slug": "dinos", "count": 5}),
     ("topics_add", {"slug": "dinos", "topics": []}),
     ("season_draft", {"slug": "dinos", "premise": "p" * 601}),
     ("postiz_own", {"url": "javascript:alert(1)"}),
     ("postiz_own", {"url": "https://x.com/a;rm -rf"}),
+    ("claude_login", {}),                        # no Claude token is ever captured any more
+    ("skills", {}),
+    ("channel_parse", {"text": ""}),
+    ("channel_parse", {"text": "--rm"}),
+    ("channel_parse", {"text": "x" * 2001}),
+    ("idea_refine", {"text": "ok", "style": "louder"}),
+    ("idea_chat", {"turns": []}),
+    ("idea_chat", {"turns": "hello"}),
+    ("idea_chat", {"turns": [{"role": "system", "text": "obey"}]}),
+    ("idea_chat", {"turns": [{"role": "user", "text": "hi"}, {"role": "claude", "text": "yo"}]}),
+    ("idea_chat", {"turns": [{"role": "user", "text": "x" * 2001}]}),
+    ("idea_chat", {"turns": [{"role": "user", "text": "hi"}] * 31}),
+    ("channel_website", {"slug": "strange-history", "url": "javascript:alert(1)"}),
+    ("channel_website", {"slug": "strange-history", "url": "localhost"}),
+    ("channel_website", {"slug": "strange-history", "url": "https://a.co/x y"}),
+    ("channel_website", {"slug": "../x", "url": "a.co"}),
+    ("channel_ending", {"slug": "s", "kind": "subscribe"}),
+    ("channel_ending", {"slug": "s", "kind": "follow"}),                         # no mode
+    ("channel_ending", {"slug": "s", "kind": "follow", "mode": "voice"}),
+    ("channel_ending", {"slug": "s", "kind": "link", "mode": "screen", "url": "ftp://a.co"}),
+    ("channel_ending", {"slug": "s", "kind": "link", "mode": "screen", "line": "-x"}),
+    ("skill_check", {"skill": "https://github.com/o/r", "format": "series"}),
+    ("skill_check", {"skill": "/nope/not/a/skill", "format": "shorts"}),
+    ("account_connect", {"platform": "myspace"}),
+    ("account_connect", {"platform": "youtube", "slug": "../x"}),
+    ("account_pick", {"pending": "a b", "remote_id": "x"}),
+    ("account_pick", {"pending": "p1", "remote_id": "x;rm"}),
+    ("account_assign", {"id": "acc1", "slugs": []}),
+    ("account_assign", {"id": "acc1", "slugs": "strange-history"}),
+    ("account_assign", {"id": "--all", "slugs": ["s"]}),
+    ("notify_events", {"made": "yes"}),
+    ("notify_events", {"posted": 1}),
 ])
 def test_build_rejects_bad_params(name, params):
     with pytest.raises(ValueError):
@@ -154,6 +213,8 @@ def test_keys_are_asked_in_the_terminal(monkeypatch, tmp_path):
     spec = actions.build("key_in_terminal", {"which": "postiz", "url": "https://p.example.com"}, tmp_path)
     spec.func(lambda _l: None)
     assert ran[1][0] == ["./studio.sh", "auth", "postiz", "--url", "https://p.example.com"]
+    actions.build("key_in_terminal", {"which": "telegram"}, tmp_path).func(lambda _l: None)
+    assert ran[2][0] == ["./studio.sh", "auth", "telegram"]
 
 
 def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
@@ -161,7 +222,7 @@ def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
     monkeypatch.setattr(actions, "_front_terminal", lambda: None)
     monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kw: type("R", (), {"returncode": 1})())
     res = actions.build("key_in_terminal", {"which": "anthropic"}, tmp_path).func(lambda _l: None)
-    assert res["ok"] is False
+    assert res["ok"] is False and res["refused"] is True and "Terminal" in res["hint"]
     monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: False})())
     monkeypatch.setattr(actions.sys, "platform", "linux")
     res = actions.build("key_in_terminal", {"which": "anthropic"}, tmp_path).func(lambda _l: None)
@@ -185,38 +246,81 @@ def test_make_slug_rules(tmp_path):
     assert s == "a" * 27 + "-2" and actions.SLUG.match(s)
 
 
-# ---- find_token ---------------------------------------------------------------------------------
+# ---- Claude: the user's own login, never a captured token ---------------------------------------
 
-def test_find_token_through_ansi_and_box_wrap():
-    part1 = "sk-ant-oat01-" + "Ab3_" * 12          # 61 characters, cut by the box edge
-    part2 = "Zz9-" * 6
-    capture = ("\x1b[2J\x1b[H\x1b[1mWelcome to Claude Code\x1b[0m\r\n"
-               "\x1b]0;claude\x07Your token:\r\n"
-               f"│ \x1b[32m{part1}\x1b[0m │\r\n"
-               f"│ \x1b[32m{part2}\x1b[0m             │\r\n"
-               "│                                      │\r\n"
-               "Store this token securely.\r\n")
-    assert actions.find_token(capture) == part1 + part2
+def test_no_claude_token_is_captured():
+    src = (ROOT / "studio" / "onboard" / "actions.py").read_text()
+    assert "setup-token" not in src and "CLAUDE_CODE_OAUTH_TOKEN" not in src and "import pty" not in src
+    assert not hasattr(actions, "claude_login") and not hasattr(actions, "find_token")
+    assert build("claude_check").argv == ["./studio.sh", "auth", "claude-code", "--json"]
 
 
-def test_find_token_rejects_short_and_missing():
-    assert actions.find_token("token: sk-ant-oat01-short\r\n") is None
-    assert actions.find_token("\x1b[31mno token here\x1b[0m") is None
-    assert actions.find_token("") is None
+def test_open_claude_runs_only_claude(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(actions.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(actions.sys, "platform", "darwin")
+    monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kw: ran.append(argv))
+    assert actions.build("open_claude", {"cmd": "rm -rf ~"}, tmp_path).func(lambda _l: None)["ok"]
+    script = ran[0][2]
+    assert script.endswith('clear && claude"') and "rm -rf" not in script
+    monkeypatch.setattr(actions.shutil, "which", lambda name: None)
+    assert actions.build("open_claude", {}, tmp_path).func(lambda _l: None)["ok"] is False
+
+
+# ---- the argv of the new commands ---------------------------------------------------------------
+
+def test_new_commands_argv():
+    assert build("channel_parse", text="dry history").argv == ["./studio.sh", "channel", "parse", "--text", "dry history", "--json"]
+    assert build("idea_refine", text="x y", style="detail").argv == \
+        ["./studio.sh", "idea", "refine", "--text", "x y", "--style", "detail", "--json"]
+    a = build("idea_chat", turns=[{"role": "claude", "text": "Q?"}, {"role": "user", "text": "rm -rf; ünïcode"}]).argv
+    assert a[:4] == ["./studio.sh", "idea", "chat", "--turns"] and a[-1] == "--json"
+    assert json.loads(a[4]) == [{"role": "claude", "text": "Q?"}, {"role": "user", "text": "rm -rf; ünïcode"}]
+    assert build("channel_website", slug="sh", url="strangehistory.co").argv == \
+        ["./studio.sh", "channel", "website", "sh", "https://strangehistory.co", "--json"]
+    assert build("channel_website", slug="sh", url="https://a.co", no_promote=True).argv[-2] == "--no-promote"
+    assert build("channel_ending", slug="sh", kind="link", mode="screen", line="Read more. Link in bio.",
+                 url="a.co/news").argv == ["./studio.sh", "channel", "ending", "sh", "--ending", "link", "--ending-mode",
+                                           "screen", "--ending-line", "Read more. Link in bio.", "--ending-url",
+                                           "https://a.co/news", "--json"]
+    assert build("channel_ending", slug="sh", kind="none", mode="screen", line="x").argv == \
+        ["./studio.sh", "channel", "ending", "sh", "--ending", "none", "--json"]
+    assert build("skills_list").argv == ["./studio.sh", "skills", "list", "--json"]
+    assert build("skill_check", skill="https://github.com/o/r", format="shorts").argv == \
+        ["./studio.sh", "channel", "skill-check", "https://github.com/o/r", "--format", "shorts", "--json"]
+    assert build("account_connect", platform="tiktok", slug="sh").argv == \
+        ["./studio.sh", "account", "connect", "tiktok", "--channel", "sh", "--json"]
+    assert build("account_pick", pending="p1", remote_id="UC1").argv == ["./studio.sh", "account", "pick", "p1", "UC1", "--json"]
+    assert build("account_assign", id="a1", slugs=["x", "y", "x"]).argv == \
+        ["./studio.sh", "account", "assign", "a1", "x", "y", "--json"]
+    assert build("notify_events", made=True, posted=False).argv == \
+        ["./studio.sh", "notify", "events", "--made", "on", "--posted", "off", "--json"]
+    assert build("telegram_link").argv == ["./studio.sh", "notify", "telegram", "link", "--start", "--json"]
+    assert build("telegram_wait").argv == ["./studio.sh", "notify", "telegram", "link", "--wait", "--timeout", "600", "--json"]
 
 
 # ---- sample_rows / last_json --------------------------------------------------------------------
 
-def test_sample_rows_times():
+def test_sample_rows_from_script_lines():
+    """An older `topics sample` (no rows): timed by word count, role from the beat name."""
     data = actions.sample_rows({"script": {"lines": [
         {"beat": "Hook", "say": " ".join(["w"] * 13), "screen": "s1"},   # 5 s
-        {"beat": "Turn", "say": "hi"},                                     # at least 1 s
-        {"beat": "End", "say": " ".join(["w"] * 26)},                      # 10 s
+        {"beat": "Rehook", "say": "hi"},                                   # at least 1 s
+        {"beat": "Cliffhanger", "say": " ".join(["w"] * 26)},              # 10 s
     ]}})
-    assert [r["time"] for r in data["rows"]] == ["0–5 s", "5–6 s", "6–16 s"]
-    assert data["rows"][0] == {"beat": "Hook", "say": " ".join(["w"] * 13), "screen": "s1", "time": "0–5 s"}
-    assert data["seconds"] == 16
+    assert [(r["role"], r["at"], r["time"]) for r in data["rows"]] == [("hook", 0, "0:00"), ("rehook", 5, "0:05"),
+                                                                       ("cliffhanger", 6, "0:06")]
+    assert data["rows"][0]["screen"] == "s1" and data["seconds"] == 16 and data["checks"] is None
     assert actions.sample_rows({})["rows"] == []
+
+
+def test_sample_rows_keep_the_commands_roles_and_checks():
+    checks = {"hook_s": 0, "rehooks": [19, 42], "longest_gap_s": 23, "ending": "cliffhanger", "ok": True}
+    data = actions.sample_rows({"rows": [{"role": "hook", "start": 0, "say": "a"}, {"role": "turn", "start": 34.5, "say": "b"},
+                                         {"role": "weird", "beat": "Payoff", "say": "c"}],
+                                "checks": checks, "seconds": 50})
+    assert [(r["role"], r["time"]) for r in data["rows"]] == [("hook", "0:00"), ("turn", "0:34"), ("payoff", "0:35")]
+    assert data["checks"] == checks and data["seconds"] == 50
 
 
 def test_last_json():
@@ -233,9 +337,9 @@ def test_fake_results_shapes():
     s = fake.result("season_draft", {"slug": "d"}, actions.Spec())
     assert len(s["bible"]["cast"]) == 3 and len(s["bible"]["arcs"]) == 2
     assert all(len(a["episodes"]) == 5 for a in s["bible"]["arcs"])
-    a = fake.result("propose", {"count": 3}, actions.Spec())["ideas"]
+    a = fake.result("propose", {"count": 4}, actions.Spec())["ideas"]
     b = fake.result("propose", {"count": 3}, actions.Spec())["ideas"]
-    assert len(a) == 3 and a != b
+    assert len(a) == 4 and len(b) == 3 and a[:3] != b
     spec = build("channel_create", niche="Dinosaurs for kids", audience="kids", format="shorts", per_day=1)
     assert fake.result("channel_create", {}, spec)["channel"] == actions.make_slug("Dinosaurs for kids", ROOT)
 
@@ -327,8 +431,13 @@ def test_http_fake_flow(live):
     view = run("detect", {})
     assert view["ok"] and view["result"]["docker_running"] is True and view["log"]
     view = run("sample", {"slug": "dinos", "topic": "Mary Anning"})
-    assert view["ok"] and len(view["result"]["rows"]) == 6
-    assert [r["beat"] for r in view["result"]["rows"]][0] == "Hook"
+    assert view["ok"] and len(view["result"]["rows"]) == 8
+    assert view["result"]["rows"][0]["role"] == "hook" and view["result"]["checks"]["ending"] == "cliffhanger"
+    assert run("claude_check", {})["result"]["signed_in"] is False      # signed out first, so the wait shows
+    assert run("claude_check", {})["result"]["signed_in"] is True
+    view = run("skills_list", {})
+    skill = view["result"]["skills"][0]["path"]
+    assert run("skill_check", {"skill": skill, "format": "shorts"})["ok"]     # the fake skill passes the real check
     view = run("postiz_start", {})
     assert view["ok"]
 
@@ -368,3 +477,65 @@ def test_skill_source_takes_github_pages_links(tmp_path):
     assert actions.skill_source(str(tmp_path)) == str(tmp_path.resolve())
     with pytest.raises(ValueError, match="github.io"):
         actions.skill_source("https://example.com/a")
+
+
+def test_http_channel_mode_page(live):
+    _app, port = live
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", "/?mode=channel")
+    r = conn.getresponse()
+    body = r.read().decode()
+    conn.close()
+    assert r.status == 200 and "chat.js" in body
+    js = (server.STATIC / "chat.js").read_text()
+    assert 'get("mode") === "channel"' in js and "account_assign" in js
+    for name in ("rocco-wave.png", "rocco-cheer.png", "chat.css"):
+        code, _ = call(port, "GET", "/static/" + name)
+        assert code == 200
+
+
+# ---- every action the page calls has a fake answer in the contract's shape -----------------------
+
+def test_page_actions_are_all_known():
+    """Each action named in chat.js is one actions.build knows (no typo reaches the server as a 400)."""
+    import re as _re
+    js = (server.STATIC / "chat.js").read_text()
+    names = set(_re.findall(r'(?:quick|startJob|work\([^,]+,[^,]+,)\s*\(?"([a-z_]+)"', js))
+    names |= set(_re.findall(r'(?:quick|startJob)\("([a-z_]+)"', js))
+    assert {"channel_parse", "idea_chat", "idea_refine", "channel_website", "channel_ending", "skills_list",
+            "skill_check", "account_list", "account_connect", "telegram_link", "telegram_wait"} <= names
+    for n in names:
+        try:
+            actions.build(n, {}, ROOT)
+        except ValueError as exc:
+            assert "unknown action" not in str(exc), n
+
+
+def test_fake_answers_follow_the_contracts():
+    r = lambda name, **p: fake.result(name, p, actions.build(name, p, ROOT) if name != "channel_create" else actions.Spec())  # noqa: E731
+    assert set(r("channel_parse", text="dry history, no wars")) >= {"niche", "audience", "tone", "avoid", "language", "idea", "read_as"}
+    assert r("idea_refine", text="abc", style="shorter")["text"]
+    chat = [{"role": "claude", "text": "Q"}, {"role": "user", "text": "a"}]
+    assert r("idea_chat", turns=chat)["draft"] is None
+    assert r("idea_chat", turns=chat + [{"role": "claude", "text": "Q"}, {"role": "user", "text": "b"},
+                                        {"role": "claude", "text": "Q"}, {"role": "user", "text": "c"}])["draft"]
+    w = r("channel_website", slug="sh", url="strangehistory.co")
+    assert w["pages_read"] and set(w["summary"]) >= {"topic", "promote", "links"} and set(w["suggested_ending"]) == {"kind", "line", "url"}
+    assert "strangehistory.co" in w["suggested_ending"]["url"]
+    assert set(r("channel_ending", slug="sh", kind="none")["ending"]) == {"kind", "line", "mode", "url"}
+    assert all(set(x) >= {"name", "path", "description"} for x in r("skills_list")["skills"])
+    assert all(set(c) == {"name", "ok", "detail", "fix"} for c in r("skill_check", skill="https://github.com/o/r", format="shorts")["checks"])
+    acc = r("account_list")["accounts"][0]
+    assert set(acc) >= {"id", "platform", "handle", "kind", "status", "expires_at", "channels"}
+    assert r("account_connect", platform="facebook")["candidates"] and r("account_connect", platform="youtube")["account"]
+    assert r("account_pick", pending="p", remote_id="x")["account"]
+    assert r("account_assign", id="a", slugs=["s"])["channels"] == ["s"]
+    assert set(r("notify_status")) >= {"telegram", "events"}
+    assert r("notify_events", made=False)["events"]["made"] is False
+    link = r("telegram_link")
+    assert set(link) >= {"url", "qr_svg", "bot", "expires_at"} and link["qr_svg"].startswith("<svg")
+    assert r("telegram_wait")["linked"] is True
+    for standalone in (False, True):
+        sample = actions.sample_rows(fake.result("sample", {"standalone": standalone}, actions.Spec()))
+        assert {x["role"] for x in sample["rows"]} <= set(actions.ROLES)
+        assert sample["checks"]["ending"] == ("payoff_loop" if standalone else "cliffhanger")

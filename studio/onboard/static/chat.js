@@ -1,34 +1,36 @@
-// The setup chat: Rocco asks one question at a time; every step runs a real ./studio.sh command
-// through the local setup server (studio/onboard/server.py). No framework, no build step.
-//
-// The thread reads top to bottom. The answer buttons for the current question sit in the thread,
-// right under Rocco's latest message; the text box at the bottom shows only when typing is an option.
+// The setup chat, one question per screen (the Onboarding board). Every step runs a real
+// ./studio.sh command through the local setup server (studio/onboard/server.py); no framework, no
+// build step. `/?mode=channel` is the same chat for adding another channel: no machine check, no
+// Claude or key steps, and the accounts already connected are offered for the new channel.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const thread = $("thread");
-const scroller = document.querySelector(".scroll");
-const S = { ans: {}, token: "", dashboard: "http://localhost:4020", lastWho: "", lastCC: null,
-  upJob: null, initDone: false, slug: "", shown: [], set: [], idea: "", bible: null, postiz: "none",
-  busy: false, looks: [], voices: [], samples: null, audio: null, upStale: false };
-const STEPS = ["hello", "connect", "about", "audience", "language", "format", "telling", "length", "pace", "post",
-  "look", "voice", "ideas", "bible", "sample", "done"];
-const LANGS = { english: "en", hebrew: "he", spanish: "es", french: "fr", german: "de", portuguese: "pt", italian: "it",
-  arabic: "ar", russian: "ru", japanese: "ja", chinese: "zh", hindi: "hi", dutch: "nl", turkish: "tr", polish: "pl",
-  korean: "ko", greek: "el", swedish: "sv", ukrainian: "uk", indonesian: "id", "עברית": "he", "español": "es" };
-const PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>';
-const STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
-const RECOMMENDED_VOICES = ["af_heart", "am_michael", "bf_emma"];
-const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-  twenty: 20, thirty: 30 };
-const SVG = {
-  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
-  warn: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>',
-  lock: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
-  star: '<svg class="star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.9L21 9.6l-5.2 4.3L17.6 21 12 17l-5.6 4 1.8-7.1L3 9.6l6.6-.7z"/></svg>',
-  pencil: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M14 6l4 4"/></svg>',
-  arrow: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
-  bulb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6A45F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>',
+const MODE = new URLSearchParams(location.search).get("mode") === "channel" ? "channel" : "setup";
+const SAVE_KEY = "reel-studio-setup-v2";
+const S = {
+  token: "", dashboard: "http://localhost:4020", fake: false, screen: "", history: [],
+  ans: { format: "series", episodes: 10, perDay: 3, telling: "narrator",
+    platforms: ["youtube", "instagram", "facebook", "tiktok"], ending: null },
+  slug: "", parsed: null, site: null, skills: null, looks: null, voices: null, takes: [], ideas: [], picked: [],
+  sample: null, bible: null, upJob: null, upStale: false, initDone: "", claudeCode: false, secrets: {},
+  postiz: "none", accounts: null, assign: {}, detect: null, gen: 0,
+};
+const STAGES = MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
+  : ["Claude", "Channel", "Video", "Voice", "Story", "Go live"];
+const SCREEN_STAGE = { hello: -1, claude: "Claude", apikey: "Claude", channel: "Channel", plan: "Channel",
+  ending: "Channel", skill: "Video", skillok: "Video", voice: "Voice", kokoro: "Voice", elevenkey: "Voice",
+  narrator: "Voice", story: "Story", sample: "Story", golive: "Go live", telegram: "Go live", finish: "Go live",
+  congrats: 99, later: -1 };
+const PLATFORM = { youtube: ["YT", "YouTube"], instagram: ["IG", "Instagram"], facebook: ["FB", "Facebook"], tiktok: ["TT", "TikTok"] };
+const ROLE = { hook: "Hook", picture: "The picture", who: "Who and how much", rehook: "Rehook", how: "How it worked",
+  turn: "The turn", cliffhanger: "Cliffhanger", payoff: "Payoff", loop: "Loop" };
+const ROLE_COLOR = { hook: "#E9C26A", picture: "#8EC5EE", who: "#9FCB9F", rehook: "#F2A7A5", how: "#B5B4B0",
+  turn: "#C9B3F2", cliffhanger: "#E9C26A", payoff: "#E9C26A", loop: "#F2A7A5" };
+const LOUD = new Set(["hook", "rehook", "cliffhanger", "payoff", "loop"]);
+const RECOMMENDED_VOICES = ["af_heart", "am_michael", "bf_emma", "bm_george"];
+const ICON = {
+  play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>',
+  stop: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
 };
 
 // ---- tiny DOM helpers ----------------------------------------------------------------------
@@ -37,7 +39,7 @@ function el(tag, attrs, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") n.className = v;
-    else if (k === "html") n.innerHTML = v;            // only ever our own SVG constants
+    else if (k === "html") n.innerHTML = v;            // only ever our own constants (ICON)
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
     else n.setAttribute(k, v === true ? "" : v);
   }
@@ -47,140 +49,22 @@ function el(tag, attrs, ...kids) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
-const short = (s) => (s.length > 48 ? s.slice(0, 46) + "…" : s);
-
-function scrollDown() {
-  requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }));
+const clock = (s) => `${Math.floor((s || 0) / 60)}:${String(Math.floor(s || 0) % 60).padStart(2, "0")}`;
+const base = (f) => String(f || "").split("/").pop();
+const hostOf = (u) => String(u || "").replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+function titleCase(s) { return String(s || "").split(/[-\s]+/).filter(Boolean).map(cap).join(" "); }
+function channelName() {
+  if (!S.slug) return "Your channel";
+  const words = titleCase(S.slug.replace(/-\d+$/, "")).split(" ");
+  let name = words.shift();
+  while (words.length && (name + " " + words[0]).length <= 28) name += " " + words.shift();
+  return name;
 }
-thread.addEventListener("load", scrollDown, true);     // pictures change the height as they load
-
-function progress(step) {
-  if (step !== S.step) track("onboarding_step", { step, step_index: STEPS.indexOf(step) });
-  S.step = step;
-  const pct = Math.round((STEPS.indexOf(step) / (STEPS.length - 1)) * 100);
-  $("fill").style.width = pct + "%";
-  document.querySelector(".bar").setAttribute("aria-valuenow", String(pct));
+function folderOf(p) {
+  const d = String(p || "").replace(/\/[^/]+\/?$/, "").replace(/^\/(Users|home)\/[^/]+/, "~");
+  return d.length > 32 ? "…" + d.split("/").slice(-2).join("/") : d;
 }
-
-// ---- the thread ----------------------------------------------------------------------------
-function claudeRow() {
-  if (S.lastWho === "claude" && S.lastCC) return S.lastCC;
-  S.lastWho = "claude";
-  const cc = el("div", { class: "cc" }, el("div", { class: "who" }, "Rocco"));
-  thread.append(el("div", { class: "rowc msg" },
-    el("div", { class: "avc" }, el("img", { class: "av", src: "/static/rocco-head.png", alt: "Rocco" })), cc));
-  S.lastCC = cc;
-  return cc;
-}
-function add(node) { claudeRow().append(node); scrollDown(); return node; }
-function say(text, cls) { return add(el("div", { class: "btext msg" + (cls ? " " + cls : "") }, text)); }
-function card(node) { node.classList.add("msg"); return add(node); }
-function pose(name, anim, alt) { add(el("img", { class: "pose " + (anim || ""), src: `/static/rocco-${name}.png`, alt })); }
-function user(text, typed) {
-  S.lastWho = "user";
-  S.lastCC = null;
-  const cp = S.cp && EDITABLE.has(S.cp.step) ? S.cp : null;
-  const row = el("div", { class: "rowu msg" });
-  if (cp) row.append(el("button", { class: "edit", type: "button", title: "Change this answer", "aria-label": `Change your answer: ${text}`,
-    onclick: () => rewind(row, cp, typed) }, el("span", { html: SVG.pencil, style: "display:inline-flex" }), "Edit"));
-  row.append(el("div", { class: "bu" }, text));
-  thread.append(row);
-  scrollDown();
-}
-
-// ---- changing an earlier answer -------------------------------------------------------------
-// Every question remembers what it asked and the answers given before it (S.cp, set by ask()).
-// "Edit" on one of your answers goes back to that question: it removes your answer and everything
-// after it, puts the earlier answers back, and asks the question again, so the rest follows from
-// the new answer. Only the questions about the channel can be changed this way (connecting Claude,
-// the ideas and the season bible ran real work; "Start over" redoes those). When the channel was
-// already made, finishing the questions again updates it. It works only while Rocco is waiting
-// for an answer, never in the middle of a step.
-const EDITABLE = new Set(["about", "audience", "language", "format", "telling", "length", "pace", "post", "look", "voice"]);
-const KEEP = ["ans", "idea", "set", "shown", "bible", "postiz"];      // the answers; never the jobs, the token or the channel's slug
-const snapshot = () => JSON.parse(JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]]))));
-function canEdit() { document.body.classList.toggle("can-edit", !!S.waiting && !S.busy); }
-function rewind(row, cp, typed) {
-  if (!S.waiting || S.busy || !row.isConnected) return;
-  if (S.audio) S.audio.pause();
-  while (row.nextSibling) row.nextSibling.remove();
-  row.remove();
-  Object.assign(S, JSON.parse(JSON.stringify(cp.snap)));
-  const rows = thread.querySelectorAll(".rowc");
-  const last = rows[rows.length - 1];
-  S.lastWho = "claude";
-  S.lastCC = last ? last.querySelector(".cc") : null;
-  if (last) last.querySelectorAll("button.ans").forEach((b) => { b.disabled = false; });
-  progress(cp.step);
-  ask(cp.opts);
-  if (typed && cp.opts.text) $("say").value = typed;
-  scrollDown();
-}
-async function typing(ms) {
-  const dots = add(el("div", { class: "typing", "aria-label": "Rocco is typing" }, el("span"), el("span"), el("span")));
-  await sleep(ms || 650);
-  dots.remove();
-}
-
-// ---- answering: buttons in the thread, and the text box when typing makes sense --------------
-let onText = null;
-// An answer button (a chip, or a button on a card). It works once, only for the current question.
-function answer(label, fn) {
-  if (S.busy) return;
-  clearAsk();
-  user(label);
-  fn();
-}
-function ansButton(cls, label, fn, ...kids) {
-  return el("button", { class: cls + " ans", type: "button", onclick: (ev) => { if (!ev.currentTarget.disabled) answer(label, fn); } },
-    ...(kids.length ? kids : [label]));
-}
-function ask({ chips = [], placeholder = "Type your own answer", text = null, password = false } = {}) {
-  clearAsk(true);
-  S.cp = { step: S.step, opts: { chips, placeholder, text, password }, snap: snapshot() };
-  S.waiting = true;
-  canEdit();
-  if (chips.length) {
-    add(el("div", { class: "answers", role: "group", "aria-label": "Your answer" }, chips.map((c) =>
-      ansButton("chip" + (c.rec ? " r" : ""), c.label, c.pick, c.rec ? el("span", { html: SVG.star, style: "display:inline-flex" }) : null, c.label))));
-  }
-  const input = $("say");
-  onText = text;
-  $("comp").hidden = !text;
-  input.type = password ? "password" : "text";
-  input.placeholder = placeholder;
-  input.value = "";
-  if (text) setTimeout(() => input.focus({ preventScroll: true }), 60);
-}
-function clearAsk(keepCards) {
-  thread.querySelectorAll(".answers").forEach((n) => n.remove());
-  if (!keepCards) thread.querySelectorAll("button.ans").forEach((b) => { b.disabled = true; });
-  $("comp").hidden = true;
-  onText = null;
-  S.waiting = false;
-  canEdit();
-}
-$("form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const v = $("say").value.trim();
-  if (!v || !onText || S.busy) return;
-  const fn = onText, secret = $("say").type === "password";
-  clearAsk();
-  user(secret ? "•••••••• (hidden)" : v, secret ? null : v);
-  fn(v);
-});
-$("restart").addEventListener("click", () => {
-  if (S.busy && !confirm("Something is still running. Start over anyway? What it made so far stays on this Mac.")) return;
-  location.reload();
-});
-
-// Words people type for numbers: "10", "ten", "10 episodes", "two a day".
-function parseNum(t) {
-  const m = String(t).toLowerCase().match(/\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty/);
-  if (!m) return NaN;
-  return /\d/.test(m[0]) ? parseInt(m[0], 10) : NUMBERS[m[0]];
-}
-const listWords = (xs) => xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1];
+function extLink(href, label) { return el("a", { href, target: "_blank", rel: "noopener noreferrer" }, label); }
 
 // ---- the server ----------------------------------------------------------------------------
 async function post(path, body) {
@@ -190,686 +74,1277 @@ async function post(path, body) {
   if (!r.ok) throw { error: data.error || `HTTP ${r.status}` };
   return data;
 }
-// ---- anonymous usage counts (docs/telemetry.md): which step and which button, never your answers ----
-function track(event, props) {
+function track(event, props) {   // anonymous usage counts (docs/telemetry.md): steps and buttons, never answers
   if (!S.token) return;
   fetch("/api/track", { method: "POST", headers: { "Content-Type": "application/json", "X-Setup-Token": S.token },
     body: JSON.stringify({ event, props: props || {} }), keepalive: true }).catch(() => {});
 }
-function trackClick(e) {
-  const t = e.target.closest && e.target.closest("button, a, [role=button]");
-  if (!t) return;
-  track("click", { tag: t.tagName.toLowerCase(), target: t.dataset.track || t.id || (t.classList[0] || ""),
-    step: S.step || "", label: t.classList.contains("r") ? "recommended" : "" });
-}
-
 async function startJob(action, params) { return (await post("/api/do", { action, params })).job; }
 async function waitJob(id, onLog) {
   for (;;) {
-    const r = await fetch(`/api/job/${id}`);
-    const v = await r.json();
+    const v = await (await fetch(`/api/job/${id}`)).json();
     if (onLog) onLog(v);
     if (v.done) {
-      if (!v.ok) throw { error: (v.result && v.result.error) || "it didn't work", hint: v.result && v.result.hint, log: v.log };
+      if (!v.ok) throw { error: (v.result && v.result.error) || "it didn't work", hint: v.result && v.result.hint,
+        log: v.log, result: v.result };
       return v.result || {};
     }
-    await sleep(1000);
+    await sleep(800);
   }
 }
 const quick = async (action, params) => waitJob(await startJob(action, params));
-// A card that shows a command running (spinner and its latest line), then a tick.
-async function work(title, action, params, opts = {}) {
-  const spin = el("span", { class: "spin", "aria-hidden": "true" });
-  const t2 = el("div", { class: "t2" }, opts.sub || "");
-  const box = card(el("section", { class: "card work", "aria-label": title }, spin,
-    el("div", { style: "min-width:0" }, el("div", { class: "t1" }, title), t2)));
-  S.busy = true;
-  canEdit();
+
+// A waiting row (spinner, what is happening, the command's latest line) while a command runs.
+function waitRow(title, sub, img) {
+  const s = el("div", { class: "sub" }, sub || "");
+  const node = el("div", { class: "wait", role: "status" }, el("span", { class: "spin", "aria-hidden": "true" }),
+    el("div", { class: "t" }, el("b", {}, title), s), img ? el("img", { src: `/static/rocco-${img}.png`, alt: "" }) : null);
+  return { node, sub: s };
+}
+async function work(where, title, action, params, opts = {}) {
+  const w = waitRow(title, opts.sub, opts.img);
+  where.append(w.node);
   try {
     const id = opts.job || await startJob(action, params);
-    const res = await waitJob(id, (v) => {
+    return await waitJob(id, (v) => {
       const last = (v.log || []).filter((l) => !/^\s*[{[]/.test(l)).slice(-1)[0];
-      t2.textContent = (last ? last.slice(0, 140) : opts.sub || "") + (v.seconds > 20 ? `  ·  ${v.seconds} s` : "");
+      w.sub.textContent = (last ? last.slice(0, 140) : opts.sub || "") + (v.seconds > 20 ? `  ·  ${v.seconds} s` : "");
     });
-    if (opts.remove) box.remove();
-    else { spin.replaceWith(el("span", { class: "tick", html: SVG.check })); t2.textContent = opts.done || "Done"; }
-    return res;
-  } catch (e) {
-    box.remove();
-    throw e;
-  } finally { S.busy = false; canEdit(); }
+  } finally { w.node.remove(); }
 }
-function errorBubble(e) {
-  const b = say(e.error || String(e), "err");
-  if (e.hint) b.append(el("div", { class: "t2", style: "margin-top:4px;color:#7A1426" }, e.hint));
-  if (e.log && e.log.length) b.append(el("pre", {}, e.log.slice(-6).join("\n")));
+function errBox(where, e, acts) {
+  const box = el("div", { class: "err", role: "alert" }, el("b", {}, cap(e.error || String(e))),
+    e.hint ? el("div", { class: "hint" }, cap(e.hint)) : null,
+    acts && acts.length ? el("div", { class: "acts" }, acts.map(([label, fn]) => el("button", { class: "ghost sm", type: "button",
+      onclick: () => { box.remove(); fn(); } }, label))) : null);
+  where.append(box);
+  return box;
 }
-// Run one step; when it fails Rocco says what broke and offers to run that step again.
-async function step(fn) {
-  try { await fn(); } catch (e) {
-    track("onboarding_step_failed", { step: S.step || "", action: (fn && fn.name) || "" });
-    errorBubble(e);
-    ask({ chips: [{ label: "Try again", rec: true, pick: () => step(fn) }] });
+
+// ---- state kept in this browser, so "Finish later" can pick up again (no secrets are ever in it) ----
+const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history"];
+function save() {
+  if (MODE !== "setup" || ["hello", "later", "finish", "congrats", ""].includes(S.screen)) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]])))); } catch (_) { /* private mode */ }
+}
+function saved() {
+  try { return JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); } catch (_) { return null; }
+}
+
+// ---- the frame: stage rail, screens, side panel ---------------------------------------------
+function rail(name) {
+  const stage = SCREEN_STAGE[name];
+  const at = stage === 99 ? STAGES.length : STAGES.indexOf(stage);
+  $("rail").replaceChildren(...STAGES.map((s, i) => el("div", { class: "seg " + (i < at ? "done" : i === at ? "now" : ""),
+    "aria-current": i === at ? "step" : null }, el("i"), el("span", {}, s))));
+  const later = $("later");
+  later.hidden = stage === -1 || stage === 99;
+  later.textContent = MODE === "channel" ? "Cancel" : "Finish later";
+}
+function go(name, push = true) {
+  if (push && S.screen && S.screen !== name && !["finish", "later"].includes(S.screen)) S.history.push(S.screen);
+  if (name !== S.screen) track("onboarding_step", { step: name, mode: MODE });
+  S.screen = name;
+  S.gen += 1;                         // a screen's background loops stop when the screen changes
+  $("main").removeAttribute("style");
+  stopAudio();
+  closeDrawer();
+  rail(name);
+  save();
+  SCREENS[name]();
+  window.scrollTo(0, 0);
+}
+function back() {
+  const prev = S.history.pop();
+  if (prev) go(prev, false);
+}
+const live = (gen) => gen === S.gen;
+
+// One screen: who is talking, the question, help, the body, then Back and the main button.
+function screen({ who, q, help, body, primary, secondary, backTo = true, side = "phone", solo = false }) {
+  $("body").classList.toggle("solo", solo);
+  const main = $("main");
+  const kids = [];
+  if (who !== false) kids.push(el("div", { class: "who" }, el("img", { src: "/static/rocco-head.png", alt: "" }),
+    typeof who === "string" || who === undefined ? el("span", {}, who || "Rocco") : who));
+  if (q) kids.push(el("h1", { class: "q" }, q));
+  if (help) kids.push(el("p", { class: "help" }, help));
+  const holder = el("div", { class: "content" }, body || []);
+  kids.push(holder);
+  const btn = primary ? el("button", { class: "go", type: "button", id: "primary", disabled: primary.disabled || null },
+    primary.label, el("kbd", {}, "↵")) : null;
+  if (btn) btn.onclick = () => primary.fn && primary.fn();     // a property, so setPrimary replaces it
+  const foot = el("div", { class: "foot" },
+    backTo && S.history.length ? el("button", { class: "back", type: "button", onclick: back }, "← Back") : el("span"),
+    el("div", { class: "right" }, ...(secondary || []), btn));
+  kids.push(foot);
+  main.replaceChildren(...kids);
+  renderSide(side);
+  return { main, holder, btn, foot };
+}
+function setPrimary(label, fn, disabled) {
+  const b = $("primary");
+  if (!b) return;
+  b.replaceChildren(label, el("kbd", {}, "↵"));
+  b.disabled = !!disabled;
+  b.onclick = () => fn && fn();
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  const t = e.target;
+  if (t && t.tagName === "TEXTAREA" && !(e.metaKey || e.ctrlKey)) return;
+  if (t && (t.tagName === "INPUT" || t.tagName === "BUTTON" || t.tagName === "A")) return;
+  if (document.querySelector(".drawer")) return;
+  const b = $("primary");
+  if (b && !b.disabled) { e.preventDefault(); b.click(); }
+});
+
+// ---- the side panel: the phone fills in as you answer ---------------------------------------
+function planText() {
+  const a = S.ans;
+  return a.format === "series" ? `Series of ${a.episodes}, ${a.perDay} a day` : `Standalone, ${a.perDay} a day`;
+}
+function endingText() {
+  const e = S.ans.ending;
+  if (!e) return null;
+  return { follow: "Follow for more", link: "Link in bio", product: "Get the product", none: "No call to action" }[e.kind];
+}
+function summaryRows() {
+  const a = S.ans;
+  const rows = [];
+  if (MODE === "setup") rows.push(["Claude", a.claude || (S.screen === "claude" || S.screen === "apikey" ? "Connecting…" : null),
+    !a.claude && (S.screen === "claude" || S.screen === "apikey")]);
+  rows.push(["Topic", a.niche ? a.niche.slice(0, 42) : null]);
+  if (S.slug || ["plan", "ending"].includes(S.screen)) rows.push(["Plan", S.slug ? planText() : null]);
+  if (a.ending) rows.push(["Ending", endingText()]);
+  if (a.ending && a.ending.url && ["link", "product"].includes(a.ending.kind)) rows.push(["Link", a.ending.url.replace(/^https?:\/\//i, "")]);
+  rows.push(["Video", a.skillName || (a.look ? cap(a.look) : null)]);
+  rows.push(["Voice", a.voiceName || null]);
+  rows.push(["Story", a.story || null]);
+  return rows.slice(0, 7);
+}
+function phone(caption, opts = {}) {
+  if (!caption) return el("div", { class: "phone" }, el("div", { class: "scrn empty" }, "Your first video", el("br"), "shows up here"));
+  const words = caption.split(" ");
+  const tail = words.length > 3 ? words.splice(-2).join(" ") : "";
+  return el("div", { class: "phone" }, el("div", { class: "scrn" },
+    el("div", { class: "bars", "aria-hidden": "true" }, el("i", {}, el("b")), el("i"), el("i"), el("i")),
+    el("div", { class: "cap1" }, words.join(" ") + (tail ? " " : ""), tail ? el("em", {}, tail) : null),
+    opts.endLine ? el("div", { class: "endl" }, opts.endLine) : null,
+    el("div", { class: "chan" }, el("i"), channelName())));
+}
+function renderSide(kind) {
+  const side = $("side");
+  if (kind === "none") return side.replaceChildren();
+  if (kind === "telegram") {
+    return side.replaceChildren(el("div", { class: "phone" }, el("div", { class: "tg" },
+      el("div", { class: "hd" }, el("img", { src: "/static/rocco-head.png", alt: "" }), el("div", {}, el("b", {}, "reel-studio"), el("br"), el("span", { class: "note" }, "bot"))),
+      el("div", { class: "ms" },
+        el("div", { class: "m" }, el("b", {}, "🎬 Episode 2 is ready"), el("br"), el("span", {}, `${channelName()} · ${S.ans.story || "your first story"}`), el("i")),
+        el("div", { class: "m" }, el("b", {}, "✅ Posted"), el("br"), el("span", {}, "Episode 1 is live on YouTube")),
+        el("div", { class: "m" }, el("b", {}, "⚠️ Needs you"), el("br"), el("span", {}, "Instagram signed out. Fix it"))))));
   }
-}
-
-// ---- the conversation ----------------------------------------------------------------------
-async function hello() {
-  progress("hello");
-  pose("wave", "wave", "Rocco the raccoon waving hello");
-  say("Hi, I'm Rocco! I run on Claude, and I'll set up your studio with you: a few quick questions, one at a time. You'll see a sample before anything gets made.");
-  await step(checkMac);
-}
-
-async function checkMac() {
-  const d = await work("Checking this Mac", "detect", {}, { remove: true });
-  const rows = [
-    [d.docker_running, "Docker is running", d.docker_running ? "The studio runs inside it." : "Start Docker Desktop, then tell me."],
-    [!!d.claude_on_path, "Claude Code is installed", d.claude_on_path ? "So you can sign in with your Claude plan." : "Not found. You can use an API key instead."],
-    [(d.ram_gb || 0) >= 4, "Room for the narrator", `Docker has ${d.ram_gb || "?"} GB. The voice needs at least 1 GB free.`],
-  ];
-  card(el("section", { class: "card", "aria-label": "I checked this Mac" },
-    el("div", { class: "ct" }, el("h3", {}, "I checked this Mac"),
-      el("span", { class: "pill okp" }, rows.every((r) => r[0]) ? "All set" : "Needs a look")),
-    el("div", {}, rows.map(([ok, t, s]) => el("div", { class: "chk" },
-      el("span", { class: "tick", style: ok ? null : "background:#FFF0C7;color:#7A5300", html: ok ? SVG.check : SVG.warn }),
-      el("div", {}, el("div", { class: "t1" }, t), el("div", { class: "t2" }, s)))))));
-  S.claudeCode = !!d.claude_on_path;
-  if (!d.docker_running) return ask({ chips: [{ label: "I started Docker", rec: true, pick: () => step(checkMac) }] });
-  let sec = {};
-  if (d.env_file) { try { sec = (await quick("auth_status", {})).secrets || {}; } catch (_) { sec = {}; } }
-  if (sec.CLAUDE_CODE_OAUTH_TOKEN || sec.ANTHROPIC_API_KEY) {
-    S.initDone = true;
-    connected(sec.CLAUDE_CODE_OAUTH_TOKEN ? "plan" : "key", true);
-    startUp();
-    return about();
+  if (kind === "golive") {
+    return side.replaceChildren(rocco({ w: 210, h: 190, img: "wave", bubble: "Almost there!" }),
+      el("div", { style: "text-align:center" }, el("div", { class: "hero", style: "font-size:28px;margin-bottom:8px" }, "One last click."),
+        el("p", { class: "note", style: "margin:0" }, "Connect what you like, or skip. Everything else is ready.")));
   }
-  ask({ chips: [{ label: "Let's start", rec: true, pick: connect }] });
+  const a = S.ans;
+  let caption = null, endLine = null;
+  if (S.screen === "ending" && a.ending && a.ending.kind !== "none") { caption = a.ending.line; endLine = a.ending.kind === "follow" ? "Follow ↗" : "Link in bio ↗"; }
+  else caption = a.hook || (a.niche ? a.niche.split(/[.!?]/)[0].slice(0, 60) : null);
+  const kids = [phone(caption, { endLine })];
+  if (kind === "checks" && S.sample) kids.push(checksPanel(S.sample));
+  else kids.push(el("div", { class: "sum" }, summaryRows().map(([k, v, nw]) =>
+    el("div", {}, el("span", {}, k), el("span", { class: v ? (nw ? "nw" : "") : "no" }, v || "—")))));
+  side.replaceChildren(...kids);
+}
+function checksPanel(r) {
+  const c = r.checks;
+  const rows = [];
+  if (c) {
+    const good = (ok, text) => el("span", { class: ok ? "okt" : "badt" }, (ok ? "✓ " : "✗ ") + text);
+    rows.push(["Hook", good(c.hook_s !== undefined && c.hook_s < 4, `${clock(c.hook_s)}, under 4 s`)]);
+    const re = (c.rehooks || []).map(clock);
+    rows.push(["Rehooks", good(re.length > 0, re.length ? re.join(" and ") : "none")]);
+    rows.push(["Longest gap", good(!!c.ok, `${c.longest_gap_s} s`)]);
+    rows.push(["Ending", good(c.ending && c.ending !== "none", { cliffhanger: "Cliffhanger", payoff_loop: "Payoff + loop" }[c.ending] || "None")]);
+  }
+  rows.push(["Story model", S.ans.format === "series" ? "Series episode" : "Standalone"]);
+  return el("div", { class: "sum" }, rows.map(([k, v]) => el("div", {}, el("span", {}, k), typeof v === "string" ? el("span", {}, v) : v)));
 }
 
-async function connect() {
-  progress("connect");
-  await typing();
-  say("First, let's connect me to Claude. Sign in with your Claude plan, or use an API key. Either way it stays on this Mac, and nobody sees it again, me included.");
-  const chips = [];
-  if (S.claudeCode) chips.push({ label: "Sign in with Claude", rec: true, pick: () => step(signIn) });
-  chips.push({ label: "Use an API key", rec: !S.claudeCode, pick: askKey });
-  ask({ chips });
+// ---- Rocco in motion and confetti -----------------------------------------------------------
+function rocco({ w = 240, h = 220, img = "wave", bubble = "Hi! 👋", party = false }) {
+  const size = Math.round(Math.min(w, h) * 0.8);
+  return el("div", { class: "rstage" + (party ? " party" : ""), style: `width:${w}px;height:${h}px`, role: "img",
+    "aria-label": "Rocco the raccoon" },
+    el("i", { class: "rshadow", style: `width:${Math.round(size * 0.62)}px;margin-left:-${Math.round(size * 0.31)}px` }),
+    el("div", { class: "renter", style: `left:${Math.round((w - size) / 2)}px;width:${size}px;height:${size}px` },
+      el("div", { class: "rhop" }, el("div", { class: "rsway" }, el("img", { src: `/static/rocco-${img}.png`, alt: "" })))),
+    bubble ? el("span", { class: "rbubble" }, bubble) : null,
+    el("i", { class: "rspark", style: "left:22px;top:38px" }), el("i", { class: "rspark", style: "right:18px;top:20px;animation-delay:.7s" }),
+    el("i", { class: "rspark", style: "right:34px;top:92px;animation-delay:1.4s" }));
+}
+function confetti(left, top) {
+  const colors = ["#E9C26A", "#8EC5EE", "#C9B3F2", "#F2A7A5", "#9FCB9F"];
+  const bits = [];
+  for (let i = 0; i < 44; i++) {
+    const ang = Math.random() * Math.PI;                 // upwards and to the sides
+    const dist = 90 + Math.random() * 280;
+    const dx = Math.round(Math.cos(ang) * dist * 1.3), dy = Math.round(-Math.sin(ang) * dist);
+    const wide = Math.random() < 0.7;
+    bits.push(el("i", { class: "cb", style: `--dx:${dx}px;--dy:${dy}px;--r:${Math.round(Math.random() * 500 - 250)}deg;` +
+      `animation-delay:${(Math.random() * 0.25).toFixed(2)}s;width:${wide ? 6 + Math.round(Math.random() * 4) : 6}px;` +
+      `height:${wide ? 3 + Math.round(Math.random()) : 12}px;background:${colors[i % colors.length]}` }));
+  }
+  return el("div", { class: "burst", style: `left:${left};top:${top}`, "aria-hidden": "true" }, bits);
+}
+
+// ---- audio (voice samples and takes) -------------------------------------------------------
+let audio = null, playingRow = null;
+function stopAudio() {
+  if (audio) { audio.pause(); audio = null; }
+  if (playingRow) { playingRow.classList.remove("playing"); const b = playingRow.querySelector(".play"); if (b) b.innerHTML = ICON.play; playingRow = null; }
+}
+function playFile(row, file) {
+  const same = playingRow === row;
+  stopAudio();
+  if (same) return;
+  audio = new Audio(`/voice/${encodeURIComponent(base(file))}`);
+  playingRow = row;
+  row.classList.add("playing");
+  row.querySelector(".play").innerHTML = ICON.stop;
+  audio.addEventListener("ended", stopAudio);
+  audio.play().catch(stopAudio);
+}
+function wave() { return el("span", { class: "wave", "aria-hidden": "true" }, [6, 12, 18, 10, 14, 7, 16, 9].map((h) => el("i", { style: `height:${h}px` }))); }
+
+// ---- background start of the studio ---------------------------------------------------------
+function startUp() {
+  if (S.upJob || MODE !== "setup") return;
+  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
 }
 async function init(llm) {
   if (S.initDone === llm) return;
-  await work("Getting the studio ready", "init", { llm }, { sub: "The first time builds it, which takes a few minutes." });
+  await quick("init", { llm });
   S.initDone = llm;
 }
-async function signIn() {
-  await init("claude-code");
-  await work("Waiting for you in the browser", "claude_login", {}, { sub: "Approve Reel Studio in the Claude tab that just opened." });
-  connected("plan");
-  startUp();
-  await about();
-}
-function askKey(again) {
-  say(again ? "That didn't save. Let's try once more."
-    : "You can make an API key at console.anthropic.com, under Settings, API keys. Copy it, and I'll ask for it in the Terminal, not here, so it never passes through the browser.");
-  const chips = [{ label: "Paste it in the Terminal", rec: true, pick: () => step(async () => {
-    try {
-      await init("anthropic");
-      await terminalKey("anthropic", {}, "Anthropic API key");
-    } catch (e) { errorBubble(e); return askKey(true); }
-    connected("key");
-    startUp();
-    await about();
-  }) }];
-  if (S.claudeCode) chips.push({ label: "Sign in with Claude instead", pick: () => step(signIn) });
-  ask({ chips });
-}
-// Keys are never typed in this page: the Terminal running ./setup.sh asks with its hidden prompt
-// (or, with no terminal, a new Terminal window), and this waits until the key is saved.
-async function terminalKey(which, params, words) {
-  card(el("section", { class: "card conn term", "aria-label": "Paste it in the Terminal" },
-    el("span", { class: "lock", html: SVG.lock }),
-    el("div", {}, el("div", { class: "t1" }, `Paste your ${words} in the Terminal`),
-      el("div", { class: "t2" }, "I've brought the Terminal window to the front. Paste the key there and press Enter. It stays hidden, and it never goes through this page."))));
-  const res = await work(`Waiting for your ${words} in the Terminal`, "key_in_terminal", { which, ...params },
-    { sub: "Come back here when the Terminal says it's saved.", remove: true });
-  return res;
-}
-function connected(how, already) {
-  card(el("section", { class: "card conn", "aria-label": "Claude connected" },
-    el("span", { class: "lock", html: SVG.lock }),
-    el("div", {}, el("div", { class: "t1" }, how === "key" ? "API key saved on this Mac" : "Connected to your Claude plan"),
-      el("div", { class: "t2" }, already ? "You connected earlier, so there's nothing to do here." :
-        how === "key" ? "Stored safely. It is never shown again." : "Signed in through your browser. No key to copy."))));
-}
-function startUp() {   // the stack starts in the background while we talk
-  if (S.upJob) return;
-  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
-}
 
-async function about() {
-  progress("about");
-  await typing();
-  pose("think", "sway", "Rocco thinking, paw on chin");
-  say("Now the fun part. What is your channel about? Pick one, or write your own in a sentence.");
-  const pick = (v) => { S.ans.niche = v; audience(); };
-  ask({ placeholder: "Describe your channel in your own words", text: pick, chips: [
-    "Two kids explore the world of dinosaurs; every episode is a real discovery",
-    "True survival stories, one lesson each", "How everyday things work", "Space facts that sound made up"]
-    .map((l, i) => ({ label: l, rec: i === 0, pick: () => pick(l) })) });
-}
-async function audience() {
-  progress("audience");
-  await typing();
-  say("Love it. Who is watching?");
-  const pick = (v) => { S.ans.audience = v; language(); };
-  ask({ text: pick, placeholder: "Or describe them", chips: ["Kids 6 to 10 and their parents", "Curious teens", "Grown-ups who love science", "Everyone"]
-    .map((l, i) => ({ label: l, rec: i === 0, pick: () => pick(l) })) });
-}
-// A language name or code typed by the person -> a code `channel create --language` accepts.
-function langCode(t) {
-  const s = String(t || "").toLowerCase().trim();
-  if (LANGS[s]) return LANGS[s];
-  if (/^[a-z]{2}(-[a-z]{2,4})?$/.test(s)) return s.length > 2 ? s.slice(0, 3) + s.slice(3).toUpperCase() : s;
-  return "";
-}
-const langName = (code) => Object.keys(LANGS).find((k) => LANGS[k] === code.slice(0, 2)) || code;
-async function language(again) {
-  progress("language");
-  await typing();
-  say(again ? "I don't know that language. Type its name in English (like French) or its code (like fr)."
-    : "Which language are the videos in?");
-  const pick = (code) => {
-    S.ans.language = code;
-    S.ans.langName = cap(langName(code));
-    if (code !== "en") say(`Good to know. The free voice that runs on this Mac (Kokoro) speaks English only, so for ${S.ans.langName} I'll set you up with ElevenLabs when we get to the voice. You'll need an ElevenLabs account and its API key.`);
-    format();
-  };
-  const other = () => { say("Which one? Type its name."); ask({ placeholder: "e.g. French", text: (t) => langCode(t) ? pick(langCode(t)) : language(true) }); };
-  ask({ placeholder: "Or type a language", text: (t) => langCode(t) ? pick(langCode(t)) : language(true), chips: [
-    { label: "English", rec: true, pick: () => pick("en") }, { label: "Hebrew", pick: () => pick("he") },
-    { label: "Spanish", pick: () => pick("es") }, { label: "Other", pick: other }] });
-}
-async function format(again) {
-  progress("format");
-  await typing();
-  if (!again) say("Two ways to go. Standalone videos: each one is complete on its own, good for facts, tips and news. A series: short episodes that each end on a cliffhanger, so people come back for the next one; good for true stories.");
-  say(again ? "Sorry, I didn't catch that. A series, or standalone videos?" : "A series, or standalone videos?");
-  const pick = (v) => { S.ans.format = v; telling(); };
-  ask({ chips: [{ label: "A series", rec: true, pick: () => pick("series") }, { label: "Standalone videos", pick: () => pick("shorts") }],
-    text: (t) => /reel|short|standalone|single|one.?off|separate|video/i.test(t) ? pick("shorts")
-      : /series|serial|episode|story/i.test(t) ? pick("series") : format(true) });
-}
-async function telling(again) {
-  progress("telling");
-  await typing();
-  say(again ? "Sorry, I didn't catch that. A narrator, the characters, or both?"
-    : "How is it told? A narrator tells the story, or the characters talk to each other with their own voices, or both.");
-  const next = () => (S.ans.format === "series" ? length() : which());
-  const pick = (v) => { S.ans.telling = v; next(); };
-  ask({ chips: [{ label: "A narrator", rec: true, pick: () => pick("narrator") }, { label: "The characters talk", pick: () => pick("dialogue") },
-    { label: "Both", pick: () => pick("both") }],
-    text: (t) => /both|mix/i.test(t) ? pick("both") : /character|dialog|talk/i.test(t) ? pick("dialogue")
-      : /narrat|voice.?over/i.test(t) ? pick("narrator") : telling(true) });
-}
-async function which(again) {
-  progress("length");
-  await typing();
-  say(again ? "Reels only, Reels and long videos, or long videos only?"
-    : "Which videos? Reels are vertical and under a minute. Long videos are wide YouTube videos of about six to ten minutes. Making both costs more, because every long video takes Claude much more work.");
-  const pick = (v) => { S.ans.format = v; S.ans.episodes = null; if (v === "long") { S.ans.perDay = null; perWeek(); } else length(); };
-  ask({ chips: [{ label: "Reels only", rec: true, pick: () => pick("shorts") }, { label: "Reels and long videos", pick: () => pick("both") },
-    { label: "Long videos only", pick: () => pick("long") }],
-    text: (t) => /both|and/i.test(t) ? pick("both") : /long/i.test(t) ? pick("long") : /reel|short/i.test(t) ? pick("shorts") : which(true) });
-}
-async function length(again) {
-  progress("length");
-  await typing();
-  const reels = S.ans.format !== "series";
-  const ok = reels ? [1, 2, 3, 5] : [6, 10, 20, 30];
-  const rec = reels ? 3 : 10;
-  const pick = (n) => {
-    if (!reels) { S.ans.episodes = n; return pace(); }
-    S.ans.perDay = n; S.ans.episodes = null;
-    if (S.ans.format === "both") perWeek(); else postWhere();
-  };
-  say(again ? `I can do ${listWords(ok.map(String))}. Which one?`
-    : reels ? "How many Reels a day? Three is a good start."
-    : "How long should season one be? Every season starts with a bible (the cast, the places, the rules and every episode's beats), and you approve it before anything is made.");
-  ask({ placeholder: "Or type a number", text: (t) => ok.includes(parseNum(t)) ? pick(parseNum(t)) : length(true),
-    chips: ok.map((n) => ({ label: reels ? `${n} a day` : `${n} episodes`, rec: n === rec, pick: () => pick(n) })) });
-}
-async function perWeek(again) {
-  progress("pace");
-  await typing();
-  say(again ? "I can do one, two or three a week. Which one?" : "How many long videos a week? Two is a good start.");
-  const pick = (n) => { S.ans.perWeek = n; if (S.ans.format === "long") { S.ans.platforms = null; look(); } else postWhere(); };
-  ask({ placeholder: "Or type a number", text: (t) => [1, 2, 3].includes(parseNum(t)) ? pick(parseNum(t)) : perWeek(true),
-    chips: [1, 2, 3].map((n) => ({ label: `${n} a week`, rec: n === 2, pick: () => pick(n) })) });
-}
-async function pace(again) {
-  progress("pace");
-  await typing();
-  say(again ? "I can do one, two or three a day. Which one?" : "And how many episodes a day?");
-  const pick = (n) => { S.ans.perDay = n; postWhere(); };
-  ask({ placeholder: "Or type a number", text: (t) => [1, 2, 3].includes(parseNum(t)) ? pick(parseNum(t)) : pace(true),
-    chips: [1, 2, 3].map((n) => ({ label: `${n} a day`, rec: n === 1, pick: () => pick(n) })) });
-}
-async function postWhere() {
-  progress("post");
-  await typing();
-  const what = S.ans.format === "series" ? "the episodes" : "the Reels";
-  say(`Where should ${what} go? You connect the accounts at the end${S.ans.format === "both" ? "; long videos always go to YouTube" : ""}.`);
-  const pick = (v, label) => { S.ans.platforms = v; S.ans.platformsLabel = label; look(); };
-  ask({ chips: [{ label: "All: YouTube, TikTok, Instagram, Facebook", rec: true, pick: () => pick(null, "YouTube, TikTok, Instagram, Facebook") },
-    { label: "YouTube only", pick: () => pick(["youtube"], "YouTube") },
-    { label: "TikTok and Instagram", pick: () => pick(["tiktok", "instagram"], "TikTok, Instagram") }] });
-}
-
-async function look() {
-  progress("look");
-  await typing();
-  let skills = [];
-  if (!S.looks.length) {
-    try {
-      const [a, b] = await Promise.all([startJob("looks", {}), startJob("skills", {})]);
-      S.looks = (await waitJob(a)).looks || [];
-      skills = (await waitJob(b)).skills || [];
-    } catch (_) { /* the chips below still work */ }
-  }
-  S.skills = skills.length ? skills : S.skills || [];
-  const names = S.looks.map((l) => l.name);
-  const pickLook = (name) => { S.ans.look = name; S.ans.skill = ""; S.ans.skillName = ""; step(voice); };
-  const sw = (l) => {
-    const pal = (l.palette && l.palette.length ? l.palette : [l.accent || "#7553FF"]).slice(0, 3);
-    return el("span", { class: "sw", "aria-hidden": "true" }, pal.map((c) => el("span", { style: `background:${/^#[0-9a-fA-F]{3,8}$/.test(c) ? c : "#ccc"}` })));
-  };
-  say("Now the look. Pick a built-in look, or use a video skill you already have.");
-  card(el("section", { class: "card", "aria-label": "Pick a look" },
-    el("div", { class: "lab" }, "Built-in looks"),
-    el("div", { class: "looks" }, S.looks.map((l) => ansButton("look", cap(l.name), () => pickLook(l.name), sw(l), el("span", { class: "ln" }, cap(l.name))))),
-    el("div", { class: "sep" }),
-    el("div", { class: "lab" }, "Or a video skill you have"),
-    el("div", { class: "skills" },
-      S.skills.map((s) => ansButton("sk", "Use my skill: " + s.name, () => step(() => useSkill(s.path, s.name)),
-        el("span", {}, el("span", { class: "t1" }, s.name), " ", el("span", { class: "t2" }, "on this Mac")), el("span", { html: SVG.arrow }))),
-      ansButton("sk", "Another skill", askSkill,
-        el("span", {}, el("span", { class: "t1" }, "Another folder or a GitHub link"), " ", el("span", { class: "t2" }, "any folder with a SKILL.md")), el("span", { html: SVG.arrow }))),
-    el("div", { class: "tip" }, el("span", { html: SVG.bulb }), el("span", {}, "Want a new style? ",
-      el("a", { href: "https://github.com/lemomo-ai/lemo-opuscar", target: "_blank", rel: "noopener" }, "Lemo-Opuscar"),
-      " has about a hundred film styles. Install it as a Claude Code skill, then point me at it. It is not bundled with Reel Studio."))));
-  const rec = names.includes("paper") ? "paper" : names[0] || "midnight";
-  ask({ placeholder: "A look's name, a skill folder or a GitHub link",
-    text: (t) => { const n = t.toLowerCase().trim(); if (names.includes(n)) return pickLook(n);
-      if (/^(~|\/|\.|https?:\/\/)/.test(t.trim())) return step(() => useSkill(t.trim(), t.trim()));
-      say(`I don't know a look called “${t}”. Pick one above, or paste a skill folder or GitHub link.`); return reaskLook(); },
-    chips: [rec, ...names.filter((n) => n !== rec).slice(0, 3)].map((n, i) => ({ label: cap(n), rec: i === 0, pick: () => pickLook(n) })) });
-}
-function reaskLook() {
-  const names = S.looks.map((l) => l.name);
-  ask({ placeholder: "A look's name, a skill folder or a GitHub link",
-    text: (t) => { const n = t.toLowerCase().trim(); if (names.includes(n)) { S.ans.look = n; S.ans.skill = ""; return step(voice); }
-      if (/^(~|\/|\.|https?:\/\/)/.test(t.trim())) return step(() => useSkill(t.trim(), t.trim()));
-      say("Still not a look I know."); return reaskLook(); },
-    chips: names.slice(0, 4).map((n) => ({ label: cap(n), pick: () => { S.ans.look = n; S.ans.skill = ""; step(voice); } })) });
-}
-function askSkill() {
-  say("Paste the folder of your skill (the one with SKILL.md in it) or a GitHub link.");
-  ask({ placeholder: "~/my-skill or https://github.com/…", text: (t) => step(() => useSkill(t, t)),
-    chips: [{ label: "Back to the built-in looks", pick: () => reaskLook() }] });
-}
-async function useSkill(src, name) {
-  let r;
-  try { r = await work("Checking your skill", "skill_check", { skill: src }, { remove: true }); }
-  catch (e) { errorBubble(e); return askSkill(); }
-  S.ans.skill = r.skill || src;
-  S.ans.skillName = name;
-  S.ans.look = "";
-  await voice();
-}
-
-// ---- the voice: Kokoro (free, English, on this Mac) or ElevenLabs (any language, a voice made from a description)
-function playButton(urlP, label) {
-  const b = el("button", { class: "play", type: "button", disabled: true, "aria-label": "Loading a sample of " + label, title: "Loading the sample" },
-    el("span", { class: "spin sm2", "aria-hidden": "true" }));
-  let url = "";
-  b.addEventListener("click", () => {
-    if (!url) return;
-    const a = S.audio || (S.audio = new Audio());
-    const mine = a.dataset.src === url && !a.paused;
-    a.pause();
-    document.querySelectorAll("button.play.on").forEach((x) => { x.classList.remove("on"); x.innerHTML = PLAY; });
-    if (mine) return;
-    a.src = url; a.dataset.src = url;
-    a.onended = () => { b.classList.remove("on"); b.innerHTML = PLAY; };
-    a.play().then(() => { b.classList.add("on"); b.innerHTML = STOP; }).catch(() => { b.title = "Couldn't play it"; });
-  });
-  Promise.resolve(urlP).then((u) => {
-    if (!u) throw new Error("no sample");
-    url = u; b.disabled = false; b.innerHTML = PLAY;
-    b.setAttribute("aria-label", "Play a sample of " + label); b.title = "Play a sample";
-  }).catch(() => { b.innerHTML = ""; b.append("–"); b.title = "No sample this time"; b.setAttribute("aria-label", "No sample of " + label); });
-  return b;
-}
-const voiceUrl = (file) => { const n = String(file || "").split("/").pop(); return /^[A-Za-z0-9_-]{1,80}\.mp3$/.test(n) ? "/voice/" + n : ""; };
-
-async function voice() {
-  progress("voice");
-  if (S.ans.language && S.ans.language !== "en") return elevenKey();
-  await typing();
-  // English: Kokoro or ElevenLabs is the person's choice, asked plainly before any voice list
-  say("Who narrates? Two options: the free narrator that runs on this Mac (Kokoro, English only), or ElevenLabs (a paid service with your own account: a voice made from your description).");
-  ask({ chips: [{ label: "The free narrator", rec: true, pick: () => step(freeVoices) },
-    { label: "ElevenLabs", pick: () => step(elevenKey) }] });
-}
-async function freeVoices(again) {
-  progress("voice");
-  await typing();
-  if (!S.voices.length) {
-    pose("listen", "sway", "Rocco listening to his headset");
-    const r = await work("Loading the narrator voices", "voices", {}, { sub: "They run right here on this Mac.", remove: true });
-    S.voices = r.voices || [];
-    if (!S.voices.length) throw { error: "I couldn't find any narrator voices", hint: "is Docker still running?" };
-  }
-  const voices = S.voices;
-  const recs = RECOMMENDED_VOICES.map((id) => voices.find((v) => v.id === id)).filter(Boolean);
-  const list = (recs.length ? recs : voices).slice(0, 6);
-  if (!S.samples) {     // one job makes a short sample of every listed voice; each play button waits for it
-    S.samples = startJob("voice_sample", { voices: list.map((v) => v.id) }).then(waitJob)
-      .then((r) => Object.fromEntries((r.samples || []).map((s) => [s.voice, voiceUrl(s.file)])))
-      .catch(() => ({}));
-  }
-  const pick = (v) => { S.ans.voice = v.id; S.ans.voiceName = v.name || v.id; step(createChannel); };
-  if (again) say("I don't have a voice by that name. Pick one of these.");
-  else {
-    say("Press play to hear each one. These are free and run on this Mac, in English.");
-    card(el("section", { class: "card", "aria-label": "Narrator voices" }, el("div", { class: "voices" },
-      list.map((v, i) => el("div", { class: "vo" },
-        playButton(S.samples.then((m) => m[v.id]), v.name || v.id),
-        el("div", { style: "flex:1 1 auto;min-width:0" },
-          el("div", { class: "t1" }, v.name || v.id, " ", i === 0 ? el("span", { class: "rec" }, "Suggested") : null),
-          el("div", { class: "t2" }, v.description || v.id)),
-        ansButton("sm", v.name || v.id, () => pick(v), "Choose"))))));
-  }
-  ask({ placeholder: "Or type a voice's name",
-    text: (t) => { const v = voices.find((x) => [x.id, (x.name || "").toLowerCase()].includes(t.toLowerCase().trim())); return v ? pick(v) : freeVoices(true); },
-    chips: [...list.slice(0, 3).map((v, i) => ({ label: v.name || v.id, rec: i === 0, pick: () => pick(v) })),
-      { label: "Use ElevenLabs instead", pick: () => elevenKey() }] });
-}
-async function elevenKey(again) {
-  await typing();
-  const foreign = S.ans.language && S.ans.language !== "en";
-  if (again) say("That didn't save. Let's try once more: the Terminal says what went wrong.");
-  else {
-    if (foreign) say(`Now the voice. Kokoro speaks English only, so the ${S.ans.langName} voice comes from ElevenLabs (a paid service). I'll make a voice from your description.`);
-    say("You'll find your ElevenLabs API key on elevenlabs.io, under Developers, API keys. Copy it, and I'll ask for it in the Terminal, so it never passes through the browser.");
-  }
-  const chips = [{ label: "Paste it in the Terminal", rec: true, pick: () => step(saveEleven) },
-    foreign ? { label: "Make the videos in English instead", pick: () => { S.ans.language = "en"; S.ans.langName = "English"; step(voice); } }
-      : { label: "Back to the free voices", pick: () => step(freeVoices) }];
-  ask({ chips });
-}
-async function saveEleven() {
-  {
-    try { await terminalKey("elevenlabs", { language: S.ans.language || "en" }, "ElevenLabs API key"); }
-    catch (e) { errorBubble(e); return elevenKey(true); }
-    S.upStale = true;          // .env changed: the studio has to start again to pick it up
-    card(el("section", { class: "card conn", "aria-label": "ElevenLabs connected" }, el("span", { class: "lock", html: SVG.lock }),
-      el("div", {}, el("div", { class: "t1" }, "ElevenLabs key saved on this Mac"), el("div", { class: "t2" }, "Stored safely. It is never shown again."))));
-    await describeVoice();
-  }
-}
-async function describeVoice(again) {
-  await typing();
-  say(again ? "Tell me a bit more: who is speaking, how old, how they sound." : "Describe the voice you want: who is speaking and how they sound. ElevenLabs makes a few voices from it to try.");
-  const go = (t) => step(() => designVoice(t));
-  ask({ placeholder: "Describe the voice", text: (t) => t.length < 20 ? describeVoice(true) : go(t), chips: [
-    "A warm grandmother telling bedtime stories", "An excited young sports announcer", "A calm British documentary narrator"]
-    .map((l, i) => ({ label: l, rec: i === 0, pick: () => go(l) })) });
-}
-async function designVoice(describe) {
-  const r = await work("Making voices from your description", "voice_design", { describe }, { sub: "ElevenLabs is recording a few takes.", remove: true });
-  const previews = (r.previews || []).slice(0, 3);
-  if (!previews.length) throw { error: "ElevenLabs didn't send any voices back", hint: "try describing it another way" };
-  const use = (p, i) => step(() => saveVoice(p, i, describe));
-  say("Here they are. Press play, then pick the one you like.");
-  card(el("section", { class: "card", "aria-label": "Voices made for you" }, el("div", { class: "voices" },
-    previews.map((p, i) => el("div", { class: "vo" },
-      playButton(voiceUrl(p.file), `voice ${i + 1}`),
-      el("div", { style: "flex:1 1 auto;min-width:0" }, el("div", { class: "t1" }, `Voice ${i + 1}`),
-        el("div", { class: "t2" }, p.seconds ? `${Math.round(p.seconds)} second sample` : "a short sample")),
-      ansButton("sm", `Use voice ${i + 1}`, () => use(p, i), "Use this one"))))));
-  ask({ chips: [...previews.map((p, i) => ({ label: `Use voice ${i + 1}`, rec: i === 0, pick: () => use(p, i) })),
-    { label: "Describe again", pick: () => describeVoice() }] });
-}
-async function saveVoice(p, i, describe) {
-  const name = (describe.replace(/[^\w ,.'-]+/g, " ").trim().slice(0, 40) || `Voice ${i + 1}`).replace(/^-+/, "");
-  const r = await work("Saving the voice to your ElevenLabs library", "voice_save", { id: p.id, name, describe });
-  S.ans.voice = r.voice_id;
-  S.ans.voiceName = (r.name || name) + " (ElevenLabs)";
-  step(createChannel);
-}
-
-async function createChannel() {
+// ---- the channel, made once and updated by every screen that changes it ---------------------
+function channelParams() {
   const a = S.ans;
-  const r = await work(S.slug ? "Updating your channel" : "Creating your channel", "channel_create", { slug: S.slug || undefined,
-    niche: a.niche, idea: a.niche, audience: a.audience, language: a.language || "en", telling: a.telling || "narrator",
-    format: a.format, per_day: a.format === "long" ? undefined : a.perDay, per_week: ["both", "long"].includes(a.format) ? a.perWeek : undefined,
-    episodes: a.episodes, platforms: a.platforms || undefined, look: a.look, skill: a.skill, voice: a.voice });
+  return { slug: S.slug || undefined, niche: a.niche, idea: a.text || a.niche, audience: a.audience || "everyone",
+    language: a.language || "en", telling: a.telling, format: a.format === "series" ? "series" : "shorts",
+    per_day: a.perDay, episodes: a.format === "series" ? a.episodes : undefined, platforms: a.platforms,
+    look: a.look || undefined, skill: a.skill || undefined, voice: a.voice || undefined };
+}
+async function saveChannel(where, title) {
+  const r = await work(where, title || (S.slug ? "Saving the channel" : "Making your channel"), "channel_create", channelParams());
   S.slug = r.channel || S.slug;
-  step(research);
+  save();
+  renderSide("phone");
+  return r;
+}
+async function readText(where) {          // `channel parse`: the box, read as topic, audience, tone, avoid
+  const text = S.ans.text.trim();
+  if (S.parsed && S.parsed.text === text) return S.parsed;
+  const r = await work(where, "Reading it", "channel_parse", { text });
+  S.parsed = { ...r, text };
+  S.ans.niche = r.niche || text.slice(0, 280);
+  S.ans.audience = r.audience || "everyone";
+  if (r.language && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(r.language)) S.ans.language = r.language;
+  save();
+  renderSide("phone");
+  return S.parsed;
 }
 
-async function research() {
-  progress("ideas");
-  await typing();
-  pose("read", "", "Rocco reading a book with a magnifying glass");
-  const r = await work(`Looking at what's trending in ${S.ans.niche}`, "research", { slug: S.slug }, { sub: "Searching the web. This can take a few minutes." });
-  const trends = (r.trending || []).slice(0, 4);
-  if (trends.length) {
-    card(el("section", { class: "card", "aria-label": "What is trending" },
-      el("div", { class: "ct" }, el("h3", {}, "What's trending now"), el("span", { class: "pill okp" }, r.web ? "From the web" : "From what I know")),
-      el("div", {}, trends.map((t) => el("div", { class: "tr" }, el("span", { class: "dotc", "aria-hidden": "true" }),
-        el("span", {}, t.what, t.why ? el("span", { class: "t2" }, " · " + t.why) : null))))));
+// =================================== the screens ===============================================
+const SCREENS = {};
+
+// 01 Hello: Rocco pops in; the machine check runs under the button.
+SCREENS.hello = () => {
+  const checks = el("div", { class: "chk", "aria-live": "polite" }, el("span", {}, el("span", { class: "spin", style: "display:inline-block;vertical-align:-3px;margin-right:8px" }), "Checking this Mac…"));
+  const resume = saved();
+  const canResume = resume && resume.screen && !["hello", "congrats", "finish", "later"].includes(resume.screen);
+  const btn = el("button", { class: "go", type: "button", id: "primary", disabled: true, style: "margin-bottom:40px" },
+    "Get started", el("kbd", {}, "↵"));
+  btn.onclick = () => helloNext();
+  $("body").classList.add("solo");
+  $("main").replaceChildren(el("div", { class: "center" },
+    rocco({ w: 240, h: 220, img: "wave", bubble: "Hi! 👋" }),
+    el("div", { class: "hero", style: "font-size:56px;margin-bottom:12px" }, "Let's build your studio."),
+    el("p", { class: "help", style: "margin:0 auto 32px;text-align:center" }, "I'm Rocco. Five short steps, about five minutes.", el("br"),
+      "You'll see a sample before anything is made, and nothing posts until you say so."),
+    el("div", { style: "display:flex;gap:10px;justify-content:center" }, btn,
+      canResume ? el("button", { class: "ghost", type: "button", style: "margin-bottom:40px", onclick: () => pickUp(resume) }, "Pick up where you left off") : null),
+    checks));
+  renderSide("none");
+  checkMac(checks, btn);
+};
+async function checkMac(checks, btn) {
+  const gen = S.gen;
+  let d;
+  try { d = await quick("detect", {}); } catch (e) {
+    checks.replaceChildren(el("span", { class: "no" }, el("b", {}, "✗"), e.error || "The check didn't run"));
+    btn.disabled = false;
+    return;
   }
-  await propose(3, []);
-}
-async function propose(count, keep) {
-  const r = await work(count === 1 ? "Finding another idea" : "Thinking up ideas", "propose",
-    { slug: S.slug, count, avoid: S.shown.map((i) => i.topic).slice(-40) }, { remove: true });
-  const fresh = (r.ideas || []).filter((x) => x && x.topic).slice(0, count);
-  if (!fresh.length && S.set.length) {
-    say("That's all the new ideas I have right now. Pick one of these, or write your own.");
-    return showIdeas(S.set, true);
+  if (!live(gen)) return;
+  S.detect = d;
+  S.claudeCode = !!d.claude_on_path;
+  const item = (ok, text) => el("span", { class: ok ? "" : "no" }, el("b", {}, ok ? "✓" : "✗"), text);
+  checks.replaceChildren(item(d.docker_running, d.docker_running ? "Docker running" : "Docker isn't running"),
+    item(d.claude_on_path, d.claude_on_path ? "Claude Code found" : "No Claude Code (an API key works too)"),
+    item((d.ram_gb || 0) >= 4, `${d.ram_gb || "?"} GB for Docker`));
+  if (d.env_file) { try { S.secrets = (await quick("auth_status", {})).secrets || {}; } catch (_) { S.secrets = {}; } }
+  btn.disabled = false;
+  if (!d.docker_running) {
+    btn.replaceChildren("Check again", el("kbd", {}, "↵"));
+    btn.onclick = () => SCREENS.hello();
+    checks.append(el("div", { class: "note", style: "width:100%" }, "Start Docker Desktop, then check again."));
   }
-  S.shown = S.shown.concat(fresh);
-  const set = keep.concat(fresh).slice(0, 3);
-  const first = !S.set.length;
-  S.set = set;
-  say(first ? "Here are three ideas. Pick one, swap one, or I'll show you three others."
-    : count === 1 ? "Swapped the third one." : "Here are three different ones.");
-  showIdeas(set);
 }
-function showIdeas(set, noCard) {
-  const pick = (idea) => step(() => chooseIdea(idea, set));
-  if (!noCard) {
-    card(el("div", { class: "ideas" }, set.map((x, i) => el("article", { class: "idea" },
-      el("span", { class: "num" }, String(i + 1)), el("div", { class: "it" }, x.topic),
-      x.why ? el("div", { class: "why" }, el("b", {}, "Why it works: "), x.why) : null,
-      ansButton("sm use", "Let's go with: " + x.topic, () => pick(x), "Pick this one")))));
+function helloNext() {
+  track("onboarding_started", {});
+  if (S.secrets.ANTHROPIC_API_KEY) {            // connected before: nothing to do at the Claude step
+    S.ans.claude = "API key";
+    S.initDone = "anthropic";
+    startUp();
+    return go("channel");
   }
-  const chips = [{ label: "Go with: " + short(set[0].topic), rec: true, pick: () => pick(set[0]) }];
-  if (set.length >= 3) chips.push({ label: "Swap the third one", pick: () => step(() => propose(1, set.slice(0, 2))) });
-  chips.push({ label: "Show 3 others", pick: () => step(() => propose(3, [])) });
-  ask({ text: (t) => pick({ topic: t, own: true }), placeholder: "Or write your own idea", chips });
+  go("claude");
+}
+function pickUp(r) {
+  for (const k of KEEP) if (r[k] !== undefined) S[k] = r[k];
+  S.ans = { ...S.ans, ...(r.ans || {}) };
+  if (S.ans.claude) startUp();
+  const to = S.screen;
+  S.screen = "";
+  go(to, false);
 }
 
-async function chooseIdea(idea, set) {
-  S.idea = idea.topic;
-  const keep = set.map((x) => x.topic).filter((t) => t !== idea.topic);
-  // Save the ideas as topics (yours first) and top the bank up to ten, in the background.
-  startJob("topics_add", { slug: S.slug, topics: [idea.topic, ...keep].slice(0, 10) })
-    .then(waitJob).then(() => startJob("propose", { slug: S.slug, count: 7, add: true, avoid: S.shown.map((x) => x.topic).slice(-40) }))
-    .catch(() => {});
-  if (S.ans.format === "series") return bible("draft");
-  return sample(S.idea);
-}
-
-async function bible(mode, notes) {
-  progress("bible");
-  await typing();
-  const r = mode === "revise"
-    ? await work("Rewriting the bible", "season_revise", { slug: S.slug, notes }, { sub: "A few minutes." })
-    : await work("Writing the season one bible", "season_draft", { slug: S.slug, premise: S.idea }, { sub: "The cast, the places, the rules and every episode. A few minutes." });
-  const b = r.bible || {};
-  S.bible = b;
-  const eps = [];
-  (b.arcs || []).forEach((a) => (a.episodes || []).forEach((e) => eps.push(e)));
-  say(mode === "revise" ? "Done. Here is the new version." : `Here is the season one bible for “${b.title || S.idea}”. Every episode follows it, so give it a read.`);
-  card(el("section", { class: "card bib", "aria-label": "Season bible" },
-    el("div", { class: "ct" }, el("span", { class: "t2" }, "Season one bible"), el("span", { class: "pill okp" }, `${r.episodes || eps.length} episodes`)),
-    el("h3", { class: "btitle" }, b.title || S.idea),
-    el("h4", {}, "Premise"), el("div", {}, b.logline || b.premise || ""),
-    (b.cast || []).length ? [el("h4", {}, "Cast"), el("div", { class: "cast" }, b.cast.slice(0, 6).map((c) =>
-      el("div", { class: "cm" }, el("div", { class: "t1" }, c.name), el("div", { class: "t2" }, c.role || c.wants || ""))))] : null,
-    eps.length ? [el("h4", {}, "Episodes"), el("div", { class: "eps" }, eps.slice(0, 6).map((e, i) =>
-      el("div", { class: "ep" }, el("span", { class: "en" }, String(i + 1)), el("div", {}, el("div", { class: "t1" }, e.title),
-        e.cliffhanger ? el("div", { class: "cl" }, el("b", {}, "Cliffhanger: "), e.cliffhanger) : null))))] : null,
-    eps.length > 6 ? el("div", { class: "t2", style: "margin-top:8px" }, `And ${eps.length - 6} more in the full bible: ${r.file || ""}`) : null));
-  bibleAsk();
-}
-function bibleAsk() {
-  const b = S.bible || {};
-  ask({ text: (t) => step(() => bible("revise", t)), placeholder: "Or tell me what to change", chips: [
-    { label: "Approve it", rec: true, pick: () => step(async () => { await work("Approving season one", "season_approve", { slug: S.slug }); await sample(b.logline || b.premise || S.idea); }) },
-    { label: "Change something", pick: () => {
-      say("What should change? Pick one, or tell me in your own words.");
-      const rev = (t) => step(() => bible("revise", t));
-      ask({ placeholder: "For example: make the kids a bit older", text: rev,
-        chips: [...["Make it funnier", "Bigger cliffhangers", "Simpler words for younger kids", "Add a new character"]
-          .map((l) => ({ label: l, pick: () => rev(l) })), { label: "Never mind, keep it", pick: () => { say("Okay, keeping it."); bibleAsk(); } }] });
-    } },
-    { label: "Write another", pick: () => step(() => bible("draft")) }] });
-}
-
-const BEATS = { hook: "g-hook", picture: "g-pic", who: "g-who", rehook: "g-re", turn: "g-turn", cliff: "g-cliff", payoff: "g-cliff", loop: "g-cliff" };
-function beatClass(beat) {
-  const b = String(beat || "").toLowerCase();
-  for (const [k, v] of Object.entries(BEATS)) if (b.includes(k)) return v;
-  return "g-pic";
-}
-async function sample(topic) {
-  progress("sample");
-  await typing();
-  pose("clap", "", "Rocco holding a clapperboard");
-  const r = await work("Writing a sample script", "sample", { slug: S.slug, topic }, { sub: "Episode one, beat by beat." });
-  const sc = r.script || {};
-  say("Before anything is made, here is a sample: episode one, beat by beat.");
-  card(el("section", { class: "card", "aria-label": "Sample script" },
-    el("div", { class: "ct" }, el("h3", {}, `${sc.title || "Sample"} · about ${r.seconds || "?"} s`)),
-    el("div", { class: "tbl" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["#", "Beat", "Time", "Says", "On screen"].map((h) => el("th", {}, h)))),
-      el("tbody", {}, (r.rows || []).map((row, i) => el("tr", {},
-        el("td", { class: "tm" }, String(i + 1)), el("td", {}, row.beat ? el("span", { class: "tag " + beatClass(row.beat) }, row.beat) : ""),
-        el("td", { class: "tm" }, row.time), el("td", { class: "says" }, row.say), el("td", { class: "scr" }, row.screen))))))));
-  ask({ chips: [{ label: "Looks good, let's go", rec: true, pick: done }, { label: "Write another one", pick: () => step(() => sample(topic)) }] });
-}
-
-async function done() {
-  progress("done");
-  await typing();
-  pose("cheer", "cheer", "Rocco jumping for joy");
-  say("That's everything. Your studio is ready!");
-  const a = S.ans;
-  const fmt = { series: `Series, ${a.episodes} episodes, ${a.perDay} a day`, shorts: `Reels, ${a.perDay} a day`,
-    both: `Reels, ${a.perDay} a day, and ${a.perWeek} long videos a week`, long: `Long videos, ${a.perWeek} a week` }[a.format];
-  const told = { narrator: "A narrator", dialogue: "The characters", both: "A narrator and the characters" }[a.telling || "narrator"];
-  const rows = [["About", a.niche], ["Watching", a.audience], ["Language", a.langName || "English"],
-    ["Format", fmt], ["Told by", told],
-    ["First up", (S.bible && S.bible.title) || S.idea], ["Look", a.look ? cap(a.look) : a.skillName], ["Voice", a.voiceName || "Default"]];
-  S.postTitle = el("div", { class: "t1" }, "Post automatically (optional)");
-  S.postSub = el("div", { class: "t2" }, "Connect Postiz to post for you. Skip it and nothing is posted; finished videos wait in the dashboard.");
-  const conf = el("div", { class: "conf", "aria-hidden": "true" }, ["#7553FF", "#FDB81B", "#FF45A8", "#C2EF4E", "#7553FF", "#FF45A8", "#FDB81B"]
-    .map((c, i) => el("span", { style: `left:${8 + i * 14}%;background:${c};animation-delay:${(i * 0.37) % 1.5}s` })));
-  card(el("section", { class: "card done", "aria-label": "Your studio is ready" }, conf,
-    el("div", { class: "ct" }, el("h3", {}, "Your channel"), el("span", { class: "pill okp" }, "Ready")),
-    el("div", { class: "sum" }, rows.map(([k, v]) => el("div", {}, el("div", { class: "sk2" }, k), el("div", { class: "sv" }, v || "")))),
-    el("div", { class: "post" }, el("div", { style: "flex:1 1 260px;min-width:0" }, S.postTitle, S.postSub,
-      el("div", { class: "plats", style: "margin-top:6px" }, platformNames().map((p) => el("span", { class: "plat" }, p)))))));
-  finalAsk();
-}
-function platformNames() {
-  const names = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook" };
-  if (S.ans.format === "long") return ["YouTube"];
-  const list = (S.ans.platforms || ["youtube", "tiktok", "instagram", "facebook"]).map((p) => names[p] || cap(p));
-  return S.ans.format === "both" && !list.includes("YouTube") ? ["YouTube", ...list] : list;
-}
-function finalAsk() {
-  const chips = [{ label: "Start making videos", rec: true, pick: () => step(go) }];
-  if (S.postiz === "none") {
-    chips.push({ label: "Connect Postiz (built in)", pick: () => step(async () => {
-      await work("Setting up Postiz", "postiz_bundled", {});
-      S.postiz = "bundled";
-      S.postTitle.textContent = "Postiz is set up";
-      S.postSub.textContent = "Once the studio starts, open localhost:4007 and connect your accounts there.";
-      say("Postiz is set up. After the studio starts, connect your accounts at localhost:4007.");
-      finalAsk();
-    }) });
-    chips.push({ label: "I have my own Postiz", pick: ownPostiz });
-  }
-  ask({ chips });
-}
-function ownPostiz() {
-  say("What's your Postiz address?");
-  ask({ placeholder: "https://postiz.example.com", chips: [{ label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }],
-    text: (url) => {
-      if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url)) { say("That isn't a web address. It starts with https://", "err"); return ownPostiz(); }
-      say("And its API key: copy it from Postiz (Settings, Public API). I'll ask for it in the Terminal, so it never passes through the browser.");
-      ask({ chips: [{ label: "Paste it in the Terminal", rec: true, pick: () => step(async () => {
-          try {
-            await work("Connecting Postiz", "postiz_own", { url });
-            await terminalKey("postiz", { url }, "Postiz API key");
-          } catch (e) { errorBubble(e); return ownPostiz(); }
-          S.postiz = "own";
-          S.postTitle.textContent = "Postiz connected";
-          S.postSub.textContent = "Finished videos go out at your channel's default posting times. You can change them later.";
-          finalAsk();
-        }) }, { label: "Skip publishing for now", pick: () => { say("Okay, nothing gets posted for now."); finalAsk(); } }] });
-    } });
-}
-
-async function go() {
-  if (S.upStale) {     // the voice moved to ElevenLabs after the studio began starting: let that start end, then start it again
-    if (S.upJob) { try { await work("Finishing the first start", null, null, { job: S.upJob, remove: true }); } catch (_) { /* started again below */ } }
-    S.upJob = null;
-    S.upStale = false;
-  }
-  if (!S.upJob) S.upJob = await startJob("up", {});
+// 02 Connect Claude: the user's own Claude Code login, or an API key typed in the Terminal.
+SCREENS.claude = () => {
+  let pick = S.ans.claudeWay || (S.claudeCode ? "code" : "key");
+  const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button",
+    disabled: disabled || null, "aria-pressed": String(pick === id), onclick: () => { pick = id; S.ans.claudeWay = id; S.gen += 1; SCREENS.claude(); } },
+    el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)), badge ? el("span", { class: "badge" }, badge) : null);
+  const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this Mac.",
+    body: [el("div", { class: "opts" },
+      opt("code", "Use my Claude Code", S.claudeCode ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
+        : "Claude Code isn't installed on this Mac.", S.claudeCode ? "Recommended" : null, !S.claudeCode),
+      opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
+    primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key", fn: () => (pick === "code" ? useClaudeCode(holder) : go("apikey")) } });
+};
+async function useClaudeCode(holder) {
+  const gen = S.gen;
+  holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
+  setPrimary("Checking…", null, true);
   try {
-    await work("Starting the studio", null, null, { job: S.upJob, sub: "The first time downloads the voice. A few minutes." });
-  } catch (e) { S.upJob = null; throw e; }
-  await work("Switching your channel on", "channel_on", { slug: S.slug });
-  if (S.postiz === "bundled") await work("Starting Postiz", "postiz_start", {});
-  say("All running! Taking you to the dashboard.");
-  clearAsk();
-  track("onboarding_completed", {});
-  await sleep(1500);
-  post("/api/finish").catch(() => {});
-  location.href = S.dashboard;
+    await work(holder, "Getting the studio ready", "init", { llm: "claude-code" }, { sub: "The first time takes a minute." });
+    S.initDone = "claude-code";
+    for (let i = 0; i < 40 && live(gen); i++) {
+      const r = await work(holder, i ? "Checking again" : "Asking your Claude Code for one word", "claude_check", {});
+      if (!live(gen)) return;
+      if (r.signed_in) { S.ans.claude = "Claude Code"; startUp(); return go("channel"); }
+      if (i === 0) showClaudeSignIn(holder, r.detail);
+      await sleep(15000);
+    }
+  } catch (e) {
+    if (!live(gen)) return;
+    errBox(holder, e, [["Try again", () => useClaudeCode(holder)], ["Use an API key", () => go("apikey")]]);
+    setPrimary("Use my Claude Code", () => useClaudeCode(holder));
+  }
+}
+function showClaudeSignIn(holder, detail) {
+  holder.append(el("div", { class: "wait" }, el("span", { class: "spin" }), el("div", { class: "t" },
+    el("b", {}, "Claude Code isn't signed in yet"),
+    el("div", { class: "note" }, "Open a Terminal, type ", el("code", { class: "mono" }, "claude"), ", and log in with your Claude account. I check again every 15 seconds."),
+    detail ? el("div", { class: "note" }, detail) : null,
+    el("div", { style: "display:flex;gap:8px;margin-top:8px" },
+      el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        try { await quick("open_claude", {}); } catch (err) { errBox(holder, err); }
+        e.target.disabled = false;
+      } }, "Open a Terminal for me"))), el("img", { src: "/static/rocco-read.png", alt: "" })));
+  setPrimary("Waiting…", null, true);
+}
+
+// 02b / 02c The API key goes in the Terminal; a refused key says why, in plain words.
+SCREENS.apikey = (failed) => {
+  const gen = S.gen;
+  const steps = el("div", { class: "steps" },
+    el("div", { class: "stp done" }, el("span", { class: "n" }, "✓"), el("span", {}, "Open ", extLink("https://console.anthropic.com/settings/keys", "console.anthropic.com → API keys"), " and create a key")),
+    el("div", { class: "stp done" }, el("span", { class: "n" }, "✓"), el("span", {}, "Copy it. It starts with sk-ant-")),
+    el("div", { class: "stp" }, el("span", { class: "n" }, "3"), el("span", {}, "Paste it in the Terminal and press Return")));
+  const term = el("div", { class: "term" }, el("div", { class: "tb" }, "Terminal · reel-studio"),
+    el("pre", {}, el("span", { class: "p" }, "$ "), "./studio.sh auth key\nAnthropic API key (hidden as you type):",
+      failed ? "\n✗ That key was refused. Try again:" : ""));
+  const { holder } = screen({ who: "Rocco · Using an API key",
+    q: failed ? "That key didn't work." : "Paste your key in the Terminal.",
+    help: failed ? "Nothing was saved. Copy the whole key again from console.anthropic.com and paste it in the Terminal."
+      : "I opened a Terminal window for it, so the key never passes through this page.",
+    body: failed ? [errBodies(failed), term] : [steps, term],
+    secondary: S.claudeCode ? [el("button", { class: "ghost", type: "button", onclick: () => { S.ans.claudeWay = "code"; go("claude", false); } }, "Use my Claude Code instead")] : [],
+    primary: { label: failed ? "Try again in the Terminal" : "Waiting…", disabled: !failed, fn: () => SCREENS.apikey() } });
+  if (failed) return;
+  (async () => {
+    try {
+      await work(holder, "Getting the studio ready", "init", { llm: "anthropic" }, { sub: "The first time takes a minute." });
+      S.initDone = "anthropic";
+      await work(holder, "Waiting for the Terminal…", "key_in_terminal", { which: "anthropic" },
+        { sub: "I'll move on as soon as the key works.", img: "read" });
+      if (!live(gen)) return;
+      S.ans.claude = "API key";
+      startUp();
+      go("channel");
+    } catch (e) { if (live(gen)) SCREENS.apikey(e); }
+  })();
+};
+function errBodies(e) {
+  const said = String(e.error || "");
+  return el("div", { class: "err", role: "alert" }, el("b", {}, cap(said)),
+    e.hint ? el("div", { class: "hint" }, cap(e.hint)) : null,
+    e.command ? el("code", {}, e.command) : null);
+}
+
+// 03 Your channel: one box, Rephrase, a side chat with Claude, a website, and how I read it.
+SCREENS.channel = () => {
+  const a = S.ans;
+  a.text = a.text || "";
+  const undo = [];
+  const ta = el("textarea", { id: "about", "aria-label": "About your channel", rows: 4,
+    placeholder: "Strange true stories from history that sound made up but aren't. For grown-ups. Dry humour. No modern wars." });
+  ta.value = a.text;
+  ta.addEventListener("input", () => { a.text = ta.value; a.fromChat = false; fromChat.hidden = true; if (readAs) readAs.remove(); setPrimary("Continue", next, !ta.value.trim()); });
+  const refine = async (style, chip) => {
+    if (!ta.value.trim()) return ta.focus();
+    chip.disabled = true;
+    try {
+      const r = await quick("idea_refine", { text: ta.value.trim(), style });
+      undo.push(ta.value);
+      ta.value = a.text = r.text || ta.value;
+      undoBtn.disabled = false;
+    } catch (e) { errBox(holder, e); }
+    chip.disabled = false;
+  };
+  const undoBtn = el("button", { class: "chip undo", type: "button", disabled: true, onclick: () => {
+    if (undo.length) ta.value = a.text = undo.pop();
+    undoBtn.disabled = !undo.length;
+  } }, "↶ Undo");
+  const reph = el("div", { class: "reph" }, el("span", { class: "lbl" }, "✎ Rephrase"),
+    [["clearer", "Clearer"], ["shorter", "Shorter"], ["punchier", "Punchier"], ["detail", "More detail"], ["spelling", "Fix spelling"]]
+      .map(([k, l]) => { const c = el("button", { class: "chip", type: "button", onclick: () => refine(k, c) }, l); return c; }), undoBtn);
+  const fromChat = el("span", { class: "note okt", hidden: !a.fromChat || null }, "✓ Filled in from your chat with Claude");
+  // the website
+  const siteIn = el("input", { class: "inp", type: "url", placeholder: "yoursite.com", "aria-label": "Website",
+    value: (S.site && S.site.url) || "" });
+  const siteState = el("span", { class: "note" });
+  const siteInfo = el("div", { class: "note", style: "grid-column:2" });
+  const showSite = () => {
+    if (!S.site || !S.site.summary) return;
+    siteState.className = "note okt";
+    siteState.textContent = `✓ Read ${S.site.pages_read || 0} pages`;
+    const promote = (S.site.summary.promote || []).join(" and ");
+    siteInfo.replaceChildren(promote && !S.site.noPromote ? `Promotes ${promote}. Captions can link there. ` : "Read for background only. ",
+      el("button", { class: "link", type: "button", onclick: () => readSite(!S.site.noPromote) }, S.site.noPromote ? "Promote it" : "Don't promote"));
+  };
+  const readSite = async (noPromote) => {
+    if (!siteIn.value.trim()) return;
+    if (!ta.value.trim()) { siteState.textContent = "Write a line about the channel first."; return ta.focus(); }
+    siteState.className = "note"; siteState.textContent = "";
+    try {
+      await readText(holder);
+      if (!S.slug) await saveChannel(holder);
+      const r = await work(holder, `Reading ${hostOf(siteIn.value)}`, "channel_website", { slug: S.slug, url: siteIn.value.trim(), no_promote: !!noPromote },
+        { sub: "A few pages: what the channel promotes and where captions can link." });
+      S.site = { ...r, url: siteIn.value.trim(), noPromote: !!noPromote };
+      save();
+      showSite();
+    } catch (e) { errBox(holder, e); }
+  };
+  const site = el("div", { class: "site" }, el("span", { class: "lbl" }, "Website ", el("span", { class: "note" }, "· optional")),
+    el("div", { class: "box" }, siteIn, el("button", { class: "ghost sm", type: "button", onclick: () => readSite(false) }, "Read it"), siteState), siteInfo);
+  siteIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); readSite(false); } });
+  let readAs = null;
+  const showReadAs = () => {
+    if (!S.parsed || S.parsed.text !== ta.value.trim()) return false;
+    readAs = el("div", { class: "readas" }, "I read it as: ", el("b", {}, S.parsed.read_as || [S.parsed.niche, S.parsed.audience].filter(Boolean).join(" · ")),
+      S.site && S.site.summary && !S.site.noPromote && (S.site.summary.promote || []).length ? el("b", {}, ` · promote ${S.site.summary.promote[0]}`) : null,
+      ". ", el("button", { class: "link", type: "button", onclick: () => ta.focus() }, "Fix that"));
+    holder.append(readAs);
+    return true;
+  };
+  const next = async () => {
+    if (!ta.value.trim()) return ta.focus();
+    a.text = ta.value.trim();
+    setPrimary("Reading…", null, true);
+    try {
+      const fresh = !(S.parsed && S.parsed.text === a.text);
+      await readText(holder);
+      if (fresh) { if (readAs) readAs.remove(); showReadAs(); setPrimary("Looks right", next); return; }
+      await saveChannel(holder);
+      go("plan");
+    } catch (e) { errBox(holder, e); setPrimary("Continue", next); }
+  };
+  const { holder } = screen({ q: "Tell me about your channel.", help: "Anything goes: topic, audience, tone, what to avoid.",
+    body: [el("div", { class: "field" }, ta, reph),
+      el("div", { class: "row", style: "margin-top:10px" },
+        el("button", { class: "ghost claude", type: "button", onclick: () => openDrawer(ta) }, el("b", {}, "✳"), "Work it out with Claude"), fromChat),
+      site],
+    primary: { label: "Continue", fn: next, disabled: !a.text.trim() } });
+  showSite();
+  if (showReadAs()) setPrimary("Looks right", next);
+  setTimeout(() => ta.focus(), 50);
+};
+
+// The side chat: Claude asks, you answer, it ends in a draft you can use. Nothing is saved until "Use this".
+const OPENER = "What do you end up watching at 1 a.m. when you should be asleep?";
+let drawerTurns = null;
+function closeDrawer() { $("drawer-root").replaceChildren(); }
+function openDrawer(ta) {
+  drawerTurns = drawerTurns || [{ role: "claude", text: OPENER }];
+  const msgs = el("div", { class: "msgs", "aria-live": "polite" });
+  const input = el("input", { class: "inp", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude" });
+  const draw = () => {
+    msgs.replaceChildren(...drawerTurns.map((t) => t.draft ? el("div", { class: "draft" }, el("div", {}, t.text), el("div", { style: "margin-top:6px" }, t.draft),
+      el("div", { class: "acts" }, el("button", { class: "go", type: "button", onclick: () => {
+        ta.value = S.ans.text = t.draft;
+        S.ans.fromChat = true;
+        S.parsed = null;
+        closeDrawer();
+        SCREENS.channel();
+      } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; input.focus(); } }, "Make it darker")))
+      : el("div", { class: "bub " + t.role }, t.text)));
+    msgs.scrollTop = msgs.scrollHeight;
+  };
+  const send = async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    drawerTurns.push({ role: "user", text });
+    draw();
+    const w = waitRow("Claude is thinking");
+    msgs.append(w.node);
+    try {
+      const r = await quick("idea_chat", { turns: drawerTurns.map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
+      drawerTurns.push(r.draft ? { role: "claude", text: r.reply || "Here's a draft for your channel:", draft: r.draft } : { role: "claude", text: r.reply || "Tell me more." });
+    } catch (err) { drawerTurns.push({ role: "claude", text: `That didn't work: ${err.error || err}. Try again.` }); }
+    w.node.remove();
+    draw();
+  };
+  $("drawer-root").replaceChildren(el("div", { class: "drawer", role: "dialog", "aria-label": "Work it out with Claude" },
+    el("div", { class: "hd" }, el("span", {}, el("b", {}, "✳"), "Work it out with Claude"),
+      el("button", { class: "link", type: "button", "aria-label": "Close", onclick: closeDrawer }, "×")),
+    msgs, el("form", { onsubmit: send }, input, el("div", { class: "note" }, "On your Claude account · nothing is saved until you press Use this"))));
+  draw();
+  input.focus();
+}
+
+// 04 The plan: five questions folded into one card with good defaults.
+SCREENS.plan = () => {
+  const a = S.ans;
+  const seg = (key, opts, after) => el("div", { class: "seg2", role: "group" }, opts.map(([v, l]) =>
+    el("button", { class: a[key] === v ? "on" : "", type: "button", "aria-pressed": String(a[key] === v),
+      onclick: () => { a[key] = v; if (after) after(); SCREENS.plan(); } }, l)));
+  const plats = el("div", { class: "seg2", role: "group" }, Object.entries(PLATFORM).map(([k, [, name]]) => {
+    const on = a.platforms.includes(k);
+    return el("button", { class: on ? "on" : "", type: "button", "aria-pressed": String(on), onclick: () => {
+      a.platforms = on ? a.platforms.filter((x) => x !== k) : [...a.platforms, k];
+      if (!a.platforms.length) a.platforms = [k];
+      SCREENS.plan();
+    } }, name);
+  }));
+  const rows = [
+    ["Format", seg("format", [["series", "Series"], ["standalone", "Standalone"]])],
+    a.format === "series" ? ["Episodes", seg("episodes", [[6, "6"], [10, "10"], [20, "20"], [30, "30"]])] : null,
+    ["Per day", seg("perDay", [[1, "1"], [2, "2"], [3, "3"], [5, "5"]])],
+    ["Told by", seg("telling", [["narrator", "A narrator"], ["dialogue", "The characters"], ["both", "Both"]])],
+    ["Posts to", plats],
+  ].filter(Boolean);
+  const tone = S.parsed && S.parsed.tone ? ` · suggested for ${S.parsed.niche ? S.parsed.niche.toLowerCase().slice(0, 40) : "you"}` : "";
+  const { holder } = screen({ who: "Rocco" + tone, q: "Here's the plan I'd run.", help: "Change any line, or keep it as it is.",
+    body: [el("div", { class: "plan" }, rows.map(([k, v]) => el("div", { class: "pl" }, el("span", {}, k), v)))],
+    primary: { label: "Use this plan", fn: async () => {
+      setPrimary("Saving…", null, true);
+      try { await saveChannel(holder); go("ending"); } catch (e) { errBox(holder, e); setPrimary("Use this plan", () => SCREENS.plan()); }
+    } } });
+};
+
+// 4b How every video ends: four choices, each with the line the narrator would say.
+SCREENS.ending = () => {
+  const a = S.ans;
+  const sug = S.site && S.site.suggested_ending;
+  const series = a.format === "series";
+  const lines = {
+    follow: series ? "Follow, part two is tomorrow." : "Follow for one more tomorrow.",
+    link: (sug && sug.kind === "link" && sug.line) || "The whole story is at my link. Link in bio.",
+    product: (sug && sug.kind === "product" && sug.line) || "Want more like this? The app is free, link in bio.",
+    none: "Ends on the story and loops back to the start.",
+  };
+  if (!a.ending) a.ending = { kind: sug ? sug.kind : "follow", mode: "voice+screen", line: "", url: (sug && sug.url) || "", own: false };
+  const e = a.ending;
+  if (!e.own) e.line = e.kind === "none" ? "" : lines[e.kind];
+  const opt = (k, title, badge) => el("button", { class: "opt" + (e.kind === k ? " sel" : ""), type: "button", "aria-pressed": String(e.kind === k),
+    onclick: () => { e.kind = k; e.own = false; SCREENS.ending(); } }, el("span", { class: "r" }),
+    el("div", {}, el("b", {}, title), el("span", { class: "q2" }, `“${lines[k]}”`)), badge ? el("span", { class: "badge" }, badge) : null);
+  const own = el("input", { class: "inp", placeholder: "Your own last line", value: e.own ? e.line : "", "aria-label": "Your own last line",
+    hidden: !e.own || null, oninput: (ev) => { e.line = ev.target.value; e.own = true; renderSide("phone"); } });
+  const url = el("input", { class: "inp", placeholder: "https://yoursite.com/newsletter", value: e.url || "", "aria-label": "The link",
+    oninput: (ev) => { e.url = ev.target.value.trim(); } });
+  const { holder } = screen({ who: sug ? `Rocco · suggested from ${hostOf(S.site.url)}` : "Rocco",
+    q: "How should every video end?", help: `The last two seconds.${series ? " In a series it comes after the cliffhanger." : ""}`,
+    body: [el("div", { class: "opts" }, opt("follow", "Follow for more", "Most growth"),
+      opt("link", "Go to your link", sug && sug.kind === "link" ? "From your website" : null),
+      opt("product", "Get the app or product", sug && sug.kind === "product" ? "From your website" : null),
+      opt("none", "No call to action")),
+    e.kind !== "none" ? el("div", { class: "row", style: "margin-top:14px;justify-content:flex-start" },
+      el("div", { class: "seg2", role: "group" }, [["voice+screen", "Voice + on screen"], ["screen", "On screen only"]].map(([v, l]) =>
+        el("button", { class: e.mode === v ? "on" : "", type: "button", onclick: () => { e.mode = v; SCREENS.ending(); } }, l))),
+      el("button", { class: "link", type: "button", onclick: () => { e.own = true; own.hidden = false; own.focus(); } }, "✎ Write your own line")) : null,
+    e.kind !== "none" ? own : null,
+    ["link", "product"].includes(e.kind) ? el("div", { style: "margin-top:10px" }, url) : null],
+    primary: { label: "Use this ending", fn: async () => {
+      setPrimary("Saving…", null, true);
+      try {
+        await work(holder, "Saving the ending", "channel_ending", { slug: S.slug, kind: e.kind, mode: e.kind === "none" ? undefined : e.mode,
+          line: e.kind === "none" ? undefined : (e.line || undefined), url: ["link", "product"].includes(e.kind) && e.url ? e.url : undefined });
+        save();
+        go("skill");
+      } catch (err) { errBox(holder, err); setPrimary("Use this ending", () => SCREENS.ending()); }
+    } } });
+  renderSide("phone");
+};
+
+// 05 Your video skill: your own Claude Code skill first; built-in looks as the fallback.
+SCREENS.skill = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const list = el("div", { class: "opts" });
+  const pasted = el("input", { class: "inp", placeholder: "~/my-skill · github.com/…", "aria-label": "A skill folder or GitHub link",
+    value: a.skillPasted || "" });
+  const looks = el("div", { class: "looks" });
+  const draw = () => {
+    const sk = S.skills || [];
+    list.replaceChildren(...sk.map((s, i) => el("button", { class: "opt compact" + (a.skill === s.path ? " sel" : ""), type: "button",
+      onclick: () => { a.skill = s.path; a.skillName = s.name; a.look = null; draw(); } }, el("span", { class: "r" }),
+      el("div", {}, el("b", {}, s.name, " ", el("span", { class: "note mono" }, folderOf(s.path))), el("small", {}, s.description || "")),
+      i === 0 ? el("span", { class: "badge" }, "Found on this Mac") : null)));
+    if (S.skills && !sk.length) list.replaceChildren(el("div", { class: "note" }, "I found no video skills in ~/.claude/skills. Paste one below, or start with a look."));
+    looks.replaceChildren(...(S.looks || []).map((l) => {
+      const pal = l.palette || ["#222", "#eee", l.accent || "#888"];
+      return el("button", { class: "lk" + (a.look === l.name && !a.skill ? " sel" : ""), type: "button", title: l.description || "",
+        onclick: () => { a.look = l.name; a.skill = null; a.skillName = null; pasted.value = ""; draw(); } },
+        el("i", { style: `background:${pal[0]};color:${pal[1]}` }, el("span", { style: `border-bottom:2px solid ${pal[2]}` }, "Aa")), el("span", {}, cap(l.name)));
+    }));
+    setPrimary(a.skill ? "Use my skill" : a.look ? "Use this look" : "Pick one", next, !a.skill && !a.look);
+    renderSide("phone");
+  };
+  pasted.addEventListener("change", () => {
+    const v = pasted.value.trim();
+    a.skillPasted = v;
+    if (v) { a.skill = v; a.skillName = v.replace(/\/+$/, "").split("/").pop(); a.look = null; draw(); }
+  });
+  const next = async () => {
+    if (a.skill) return go("skillok");
+    setPrimary("Saving…", null, true);
+    try { await saveChannel(holder); go("voice"); } catch (e) { errBox(holder, e); draw(); }
+  };
+  const { holder } = screen({ q: "Who makes the videos?", help: "Your own Claude Code skill makes videos nobody else has. I found these on this Mac.",
+    body: [list, el("div", { class: "lab" }, "Or paste a skill folder or a GitHub link"), pasted,
+      el("div", { class: "lab" }, "No skill yet? Start with a built-in look"), looks],
+    primary: { label: "Pick one", disabled: true, fn: next } });
+  draw();
+  (async () => {
+    if (!S.skills) {
+      try { S.skills = (await work(holder, "Looking for your skills", "skills_list", {})).skills || []; } catch (_) { S.skills = []; }
+      if (live(gen)) { if (!a.skill && !a.look && S.skills.length) { a.skill = S.skills[0].path; a.skillName = S.skills[0].name; } draw(); }
+    }
+    if (!S.looks) {
+      try { S.looks = (await quick("looks", {})).looks || []; } catch (_) { S.looks = []; }
+      if (live(gen)) draw();
+    }
+  })();
+};
+
+// 06 Skill connected: a quick check that it will run, and what it needs.
+SCREENS.skillok = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const { holder } = screen({ q: `Checking ${a.skillName}…`, help: "I'll hand it each script and it renders the video. Here's what I check.",
+    body: [], primary: { label: "Continue", disabled: true } });
+  (async () => {
+    let r;
+    try {
+      r = await work(holder, "Checking the skill", "skill_check", { skill: a.skill, format: "shorts" });
+    } catch (e) {
+      if (!live(gen)) return;
+      const checks = e.result && e.result.checks;
+      if (!checks) {
+        errBox(holder, e, [["Check again", () => SCREENS.skillok()], ["Pick another", back]]);
+        return;
+      }
+      r = e.result;
+    }
+    if (!live(gen)) return;
+    const checks = r.checks || [];
+    const ok = checks.every((c) => c.ok);
+    $("main").querySelector(".q").textContent = ok ? `${a.skillName} is ready.` : `${a.skillName} needs a look.`;
+    holder.append(el("div", { class: "plan" }, checks.map((c) => el("div", { class: "pl", style: "grid-template-columns:120px 1fr auto" },
+      el("span", {}, c.name), el("span", {}, c.detail || "", c.fix && !c.ok ? el("div", { class: "note" }, c.fix) : null),
+      el("span", { class: c.ok ? "okt" : "badt" }, c.ok ? "✓" : "✗")))),
+      el("p", { class: "note", style: "margin-top:14px" }, "Your skill can be swapped any time in the channel settings. Built-in looks stay one click away."));
+    if (ok) setPrimary("Continue", async () => {
+      setPrimary("Saving…", null, true);
+      try { await saveChannel(holder, "Connecting the skill"); go("voice"); } catch (e) { errBox(holder, e); setPrimary("Continue", () => SCREENS.skillok()); }
+    });
+    else setPrimary("Check again", () => SCREENS.skillok());
+  })();
+};
+
+// 07 The voice: ElevenLabs or the free narrator, with the trade-off said up front.
+SCREENS.voice = () => {
+  const a = S.ans;
+  const english = !a.language || a.language.startsWith("en");
+  let pick = a.voiceWay || (english ? "kokoro" : "eleven");
+  if (!english) pick = "eleven";
+  const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button", disabled: disabled || null,
+    onclick: () => { a.voiceWay = id; SCREENS.voice(); } }, el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)),
+    el("span", { class: "badge" }, badge));
+  screen({ q: "Who narrates your videos?", help: "You can change the voice later, per channel.",
+    body: [el("div", { class: "opts" },
+      opt("eleven", "A voice made for you, with ElevenLabs", "Describe the voice, pick from three takes. Paid, with your own ElevenLabs account.", "Any language"),
+      opt("kokoro", "The free narrator", english ? "Kokoro, runs on this Mac. Stock voices, English only." : "Kokoro speaks English only, and this channel isn't in English.", "Free", !english)),
+    el("div", { class: "tip" }, el("b", {}, "TIP"), "Making videos in Spanish, Hebrew or French? ElevenLabs is the only way.")],
+    primary: { label: "Continue", fn: async () => {
+      a.voiceWay = pick;
+      if (pick === "kokoro") return go("kokoro");
+      if (!S.secretsChecked) { try { S.secrets = (await quick("auth_status", {})).secrets || {}; } catch (_) { /* ask for it */ } S.secretsChecked = true; }
+      go(S.secrets.ELEVENLABS_API_KEY ? "narrator" : "elevenkey");
+    } } });
+};
+
+// 07 (free): pick a Kokoro voice, with a play button each.
+SCREENS.kokoro = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const list = el("div", { class: "opts" });
+  const draw = () => {
+    const vs = (S.voices || []).filter((v) => RECOMMENDED_VOICES.includes(v.id)).concat((S.voices || []).filter((v) => !RECOMMENDED_VOICES.includes(v.id))).slice(0, 6);
+    list.replaceChildren(...vs.map((v) => {
+      const row = el("div", { class: "voice" + (a.voice === v.id ? " sel" : "") });
+      const play = el("button", { class: "play", type: "button", "aria-label": `Play ${v.name}`, html: ICON.play, onclick: async (e) => {
+        e.stopPropagation();
+        if (playingRow === row) return stopAudio();
+        play.disabled = true;
+        try {
+          const r = await quick("voice_sample", { voices: [v.id] });
+          const f = ((r.samples || [])[0] || {}).file;
+          if (f && live(gen)) playFile(row, f);
+        } catch (err) { errBox(holder, err); }
+        play.disabled = false;
+      } });
+      row.append(play, el("button", { class: "link tx", type: "button", style: "text-align:left;color:inherit;font-size:14px", onclick: () => {
+        a.voice = v.id; a.voiceName = `${v.name} (free)`; draw(); } }, el("b", { style: "font-weight:500" }, v.name), el("small", {}, v.description || "")), wave());
+      return row;
+    }));
+    setPrimary(a.voice && !/^[A-Za-z0-9]{16,40}$/.test(a.voice) ? `Use ${a.voiceName.replace(" (free)", "")}` : "Pick a voice", next, !(a.voice && !/^[A-Za-z0-9]{16,40}$/.test(a.voice)));
+    renderSide("phone");
+  };
+  const next = async () => {
+    setPrimary("Saving…", null, true);
+    try { await saveChannel(holder, "Saving the voice"); go("story"); } catch (e) { errBox(holder, e); draw(); }
+  };
+  const { holder } = screen({ q: "Pick the free narrator's voice.", help: "Press play to hear each one. Kokoro runs on this Mac and costs nothing.",
+    body: [list], primary: { label: "Pick a voice", disabled: true, fn: next } });
+  draw();
+  if (!S.voices) (async () => {
+    try { S.voices = (await work(holder, "Getting the voices", "voices", {})).voices || []; } catch (e) { errBox(holder, e, [["Try again", () => SCREENS.kokoro()]]); return; }
+    if (live(gen)) draw();
+  })();
+};
+
+// 08 ElevenLabs key: three numbered steps; the key goes in the Terminal, never the browser.
+SCREENS.elevenkey = () => {
+  const gen = S.gen;
+  const { holder } = screen({ q: "Connect your ElevenLabs account.",
+    help: "Takes a minute. No account yet? Sign up at elevenlabs.io, the free plan works for a test.",
+    body: [el("div", { class: "steps" },
+      el("div", { class: "stp done" }, el("span", { class: "n" }, "1"), el("span", {}, "Open ", extLink("https://elevenlabs.io/app/settings/api-keys", "elevenlabs.io → Developers → API keys"))),
+      el("div", { class: "stp done" }, el("span", { class: "n" }, "2"), el("span", {}, "Create a key with these on: Text to Speech, Voices (read) and Voice Generation. Copy it.")),
+      el("div", { class: "stp" }, el("span", { class: "n" }, "3"), el("span", {}, "Paste it in the Terminal window I opened, then press Return"))),
+    el("div", { class: "term" }, el("div", { class: "tb" }, "Terminal · reel-studio"),
+      el("pre", {}, el("span", { class: "p" }, "$ "), "./studio.sh auth elevenlabs\nElevenLabs API key (hidden): "))],
+    primary: { label: "Waiting…", disabled: true } });
+  (async () => {
+    try {
+      await work(holder, "Waiting for the Terminal…", "key_in_terminal", { which: "elevenlabs", language: S.ans.language || undefined },
+        { sub: "This moves on by itself once the key works.", img: "read" });
+      if (!live(gen)) return;
+      S.secrets.ELEVENLABS_API_KEY = true;
+      if (S.upJob) S.upStale = true;      // .env changed after the studio began starting: start it again at the end
+      go("narrator");
+    } catch (e) {
+      if (!live(gen)) return;
+      errBox(holder, e, [["Try again in the Terminal", () => SCREENS.elevenkey()], ["Use the free narrator", () => { S.ans.voiceWay = "kokoro"; go("kokoro"); }]]);
+    }
+  })();
+};
+
+// 09 Make the narrator: describe it, hear three takes, keep one.
+SCREENS.narrator = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const desc = el("textarea", { rows: 2, "aria-label": "Describe the voice", placeholder: "A man in his fifties, warm and gravelly, telling a story by a fire" });
+  desc.value = a.describe || "";
+  const takes = el("div", { class: "opts" });
+  const tabs = el("div", { class: "tabs3" });
+  let sel = a.take ?? null;
+  const drawTabs = () => tabs.replaceChildren(...["1 · Describe it", "2 · Listen to three", "3 · Keep one"].map((t, i) =>
+    el("span", { class: (i === 0 && !S.takes.length) || (i === 1 && S.takes.length && sel === null) || (i === 2 && sel !== null) ? "on" : "" }, t)));
+  const draw = () => {
+    takes.replaceChildren(...S.takes.map((p, i) => {
+      const row = el("div", { class: "voice" + (sel === i ? " sel" : "") });
+      row.append(el("button", { class: "play", type: "button", "aria-label": `Play take ${i + 1}`, html: ICON.play, onclick: () => playFile(row, p.file) }),
+        el("button", { class: "link tx", type: "button", style: "text-align:left;color:inherit;font-size:14px", onclick: () => { sel = i; a.take = i; draw(); } },
+          el("b", { style: "font-weight:500" }, `Take ${i + 1}`), el("small", {}, p.seconds ? `${Math.round(p.seconds)} s` : "")), wave());
+      return row;
+    }));
+    if (S.takes.length) takes.append(el("button", { class: "ghost sm", type: "button", style: "align-self:flex-start", onclick: () => design() }, "↻ Three more takes"));
+    drawTabs();
+    if (sel !== null && S.takes[sel]) setPrimary(`Use take ${sel + 1}`, keep);
+    else setPrimary(S.takes.length ? "Pick a take" : "Make three takes", S.takes.length ? null : () => design(), !!S.takes.length);
+  };
+  const design = async () => {
+    const d = desc.value.trim();
+    if (d.length < 20) { desc.focus(); return errBox(holder, { error: "Say a little more about the voice", hint: "At least a few words: age, warmth, pace, accent." }); }
+    a.describe = d;
+    setPrimary("Making takes…", null, true);
+    try {
+      const r = await work(holder, "ElevenLabs is making three takes", "voice_design", { describe: d }, { sub: "About half a minute." });
+      if (!live(gen)) return;
+      S.takes = S.takes.concat(r.previews || []);
+    } catch (e) { errBox(holder, e); }
+    draw();
+  };
+  const keep = async () => {
+    const p = S.takes[sel];
+    const name = (a.describe.replace(/[^\w ,.'-]+/g, " ").trim().slice(0, 40) || `Voice ${sel + 1}`).replace(/^-+/, "");
+    setPrimary("Saving…", null, true);
+    try {
+      const r = await work(holder, "Saving the voice to your ElevenLabs library", "voice_save", { id: p.id, name, describe: a.describe });
+      a.voice = r.voice_id;
+      a.voiceName = `${(r.name || name).split(",")[0].slice(0, 24)}, take ${sel + 1}`;
+      await saveChannel(holder, "Saving the voice");
+      go("story");
+    } catch (e) { errBox(holder, e); draw(); }
+  };
+  const { holder } = screen({ who: el("span", {}, "Rocco ", el("span", { class: "okt" }, "✓ ElevenLabs connected")),
+    q: "What should your narrator sound like?", help: "This voice reads every video. Say it in your own words; ElevenLabs makes three versions to listen to.",
+    body: [tabs, el("div", { class: "field" }, desc), el("div", { style: "height:14px" }), takes], primary: { label: "Make three takes", fn: () => design() } });
+  draw();
+};
+
+// 10 / 10b The first story: a series picks one story; standalone ticks several videos.
+SCREENS.story = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const series = a.format === "series";
+  const list = el("div", { class: "opts" });
+  const own = el("input", { class: "inp", placeholder: series ? "Or write your own story" : "Or write your own idea", "aria-label": "Your own idea", hidden: true });
+  const queued = el("span", { class: "note" });
+  if (!S.picked) S.picked = [];
+  const draw = () => {
+    list.replaceChildren(...S.ideas.map((x) => {
+      const on = S.picked.includes(x.topic);
+      return el("button", { class: "opt compact" + (on ? " sel" : ""), type: "button", "aria-pressed": String(on), onclick: () => {
+        S.picked = series ? [x.topic] : (on ? S.picked.filter((t) => t !== x.topic) : [...S.picked, x.topic]);
+        draw();
+      } }, el("span", { class: series ? "r" : "c" }, !series && on ? "✓" : ""), el("div", {}, el("b", {}, x.topic), el("small", {}, x.why || "")));
+    }));
+    a.story = S.picked[0] || null;
+    const days = Math.max(1, Math.ceil(S.picked.length / (a.perDay || 1)));
+    queued.textContent = !series && S.picked.length ? `Queued ${S.picked.length} video${S.picked.length > 1 ? "s" : ""}, ${days} day${days > 1 ? "s" : ""}` : "";
+    setPrimary(series ? "Write the sample" : "Write a sample of the first", next, !S.picked.length);
+    renderSide("phone");
+  };
+  const more = async (count) => {
+    try {
+      const r = await work(holder, "Thinking up ideas", "propose", { slug: S.slug, count, avoid: S.ideas.map((x) => x.topic).slice(-40) },
+        { sub: S.ideas.length ? "" : "I read up on the topic first. This can take a minute." });
+      if (!live(gen)) return;
+      const fresh = (r.ideas || []).filter((x) => x && x.topic);
+      S.ideas = series ? fresh.concat(S.ideas.filter((x) => S.picked.includes(x.topic))) : S.ideas.concat(fresh);
+      if (series && !S.picked.length && fresh[0]) S.picked = [fresh[0].topic];
+      if (!series && !S.picked.length) S.picked = fresh.slice(0, 3).map((x) => x.topic);
+      draw();
+    } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => more(count)]]); }
+  };
+  own.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !own.value.trim()) return;
+    e.preventDefault();
+    const t = own.value.trim().slice(0, 300);
+    S.ideas.unshift({ topic: t, why: "Your own idea" });
+    S.picked = series ? [t] : [t, ...S.picked];
+    own.value = ""; own.hidden = true;
+    draw();
+  });
+  const next = async () => {
+    setPrimary("Saving…", null, true);
+    try {
+      const keep = series ? [S.picked[0], ...S.ideas.map((x) => x.topic).filter((t) => t !== S.picked[0])] : S.picked;
+      await work(holder, "Saving the ideas", "topics_add", { slug: S.slug, topics: keep.slice(0, 10) });
+      startJob("propose", { slug: S.slug, count: 7, add: true, avoid: S.ideas.map((x) => x.topic).slice(-40) }).catch(() => {});
+      S.sample = null;
+      if (series) {
+        const r = await work(holder, "Planning the season", "season_draft", { slug: S.slug, premise: S.picked[0] },
+          { sub: "The cast, the places and every episode's cliffhanger. A few minutes." });
+        S.bible = { title: (r.bible || {}).title, logline: (r.bible || {}).logline, premise: (r.bible || {}).premise,
+          episodes: [].concat(...((r.bible || {}).arcs || []).map((x) => x.episodes || [])).map((e) => e.title), file: r.file };
+      }
+      save();
+      go("sample");
+    } catch (e) { errBox(holder, e); draw(); }
+  };
+  const { holder } = screen({ who: "Rocco · read up on the topic for you", q: series ? "Pick the first story." : "Your first videos.",
+    help: series ? `Or write your own. It becomes a ${a.episodes}-episode series.` : "Each one stands on its own. Tick the ones you like; I'll keep finding more.",
+    body: [list, el("div", { class: "row", style: "margin-top:12px;justify-content:flex-start" },
+      el("button", { class: "link", type: "button", onclick: () => { own.hidden = false; own.focus(); } }, "+ Write my own"),
+      el("span", { class: "note" }, "·"),
+      el("button", { class: "link", type: "button", onclick: () => more(3) }, series ? "↻ Three others" : "↻ More ideas"), queued), own],
+    primary: { label: "Write the sample", disabled: true, fn: next } });
+  if (S.ideas.length) draw(); else more(series ? 3 : 4);
+};
+
+// 11 / 11b The sample: every line tagged with its job, a timeline, and the checks on the right.
+SCREENS.sample = () => {
+  const a = S.ans;
+  const gen = S.gen;
+  const series = a.format === "series";
+  const { holder } = screen({ q: "Writing the sample…", help: series ? "Episode one, line by line." : "The first video, line by line.",
+    body: [], side: "checks", primary: { label: "Looks good", disabled: true } });
+  const show = (r) => {
+    const rows = r.rows || [];
+    const total = Math.max(r.seconds || 0, rows.length ? rows[rows.length - 1].at + 3 : 0) || 1;
+    a.hook = rows.length ? rows[0].say.replace(/^"|"$/g, "") : a.hook;
+    const title = series ? `Episode one, ${(S.bible && S.bible.title) || a.story}.` : `${a.story}, in ${total} seconds.`;
+    $("main").querySelector(".q").textContent = title;
+    $("main").querySelector(".help").textContent = series
+      ? `${total} seconds. Hook in the first breath, a rehook every time attention dips, a cliffhanger into episode two.`
+      : "Hook in the first breath, a rehook when attention dips, a payoff whose last line leads back into the first.";
+    const bar = el("div", { class: "tl", "aria-hidden": "true" }, rows.map((x, i) => el("i", { title: ROLE[x.role] || x.role,
+      style: `flex:${Math.max(1, ((rows[i + 1] ? rows[i + 1].at : total) - x.at))};background:${ROLE_COLOR[x.role] || "#B5B4B0"};opacity:${LOUD.has(x.role) ? 1 : 0.45}` })));
+    holder.replaceChildren(bar, el("div", { class: "tlx mono" }, el("span", {}, "0:00"), el("span", {}, clock(total / 2)), el("span", {}, clock(total))),
+      el("div", {}, rows.map((x) => el("div", { class: "ln" }, el("span", { class: "tm" }, x.time || clock(x.at)),
+        el("span", { class: "tag r-" + x.role }, ROLE[x.role] || cap(x.role)), el("span", { class: "say" }, x.say)))),
+      series && S.bible && S.bible.episodes && S.bible.episodes.length ? el("details", { class: "season" },
+        el("summary", {}, `The season: ${S.bible.title || a.story}, ${S.bible.episodes.length} episodes`),
+        el("ol", {}, S.bible.episodes.map((t) => el("li", {}, t)))) : null);
+    const foot = $("main").querySelector(".foot");
+    foot.firstChild.replaceWith(el("span", { class: "row", style: "gap:8px" },
+      el("button", { class: "back", type: "button", onclick: change }, "Change something"), el("span", { class: "note" }, "·"),
+      el("button", { class: "back", type: "button", onclick: () => { S.sample = null; SCREENS.sample(); } }, "Write another")));
+    setPrimary("Looks good", approve);
+    renderSide("checks");
+  };
+  const change = () => {
+    if (!series) { S.sample = null; return back(); }
+    const notes = el("input", { class: "inp", placeholder: "What should change? For example: make the major the hero", "aria-label": "What should change" });
+    const row = el("form", { class: "row", style: "margin-top:14px;flex-wrap:nowrap", onsubmit: async (e) => {
+      e.preventDefault();
+      if (!notes.value.trim()) return;
+      row.remove();
+      try {
+        const r = await work(holder, "Rewriting the season", "season_revise", { slug: S.slug, notes: notes.value.trim() }, { sub: "A few minutes." });
+        S.bible = { ...S.bible, title: (r.bible || {}).title || S.bible.title, logline: (r.bible || {}).logline };
+        S.sample = null;
+        SCREENS.sample();
+      } catch (err) { errBox(holder, err); }
+    } }, notes, el("button", { class: "ghost sm", type: "submit" }, "Rewrite"));
+    holder.append(row);
+    notes.focus();
+  };
+  const approve = async () => {
+    setPrimary("Saving…", null, true);
+    try {
+      if (series) await work(holder, "Approving the season", "season_approve", { slug: S.slug });
+      save();
+      go("golive");
+    } catch (e) { errBox(holder, e); setPrimary("Looks good", approve); }
+  };
+  if (S.sample) return show(S.sample);
+  (async () => {
+    try {
+      const topic = series ? ((S.bible && (S.bible.logline || S.bible.premise)) || a.story) : a.story;
+      const r = await work(holder, series ? "Writing episode one" : "Writing the first video", "sample", { slug: S.slug, topic, standalone: !series || undefined },
+        { sub: "Line by line, with each line's job.", img: "clap" });
+      if (!live(gen)) return;
+      S.sample = r;
+      show(r);
+    } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => SCREENS.sample()]]); }
+  })();
+};
+
+// 12 Go live: accounts connected right here (or Postiz while publishing isn't direct yet).
+SCREENS.golive = () => {
+  const gen = S.gen;
+  const body = el("div", { class: "opts", style: "gap:8px" });
+  const { holder } = screen({ q: "Connect where your videos go.",
+    help: "Sign in to each account once. reel-studio posts on the schedule you set, and only approved videos go out.",
+    body: [body], side: "golive",
+    secondary: [el("button", { class: "ghost", type: "button", onclick: () => next(true) }, "Skip for now")],
+    primary: { label: "Continue", disabled: true, fn: () => next(false) } });
+  const next = async (skip) => {
+    setPrimary("Saving…", null, true);
+    try {
+      if (!skip && S.accounts) for (const acc of S.accounts) {
+        if (S.assign[acc.id] && !(acc.channels || []).includes(S.slug))
+          await work(holder, `Posting to ${acc.handle || acc.platform} from this channel`, "account_assign", { id: acc.id, slugs: [S.slug] });
+      }
+      go(MODE === "channel" ? "finish" : "telegram");
+    } catch (e) { errBox(holder, e); setPrimary("Continue", () => next(false)); }
+  };
+  const draw = () => {
+    const byPlat = {};
+    for (const acc of S.accounts) (byPlat[acc.platform] = byPlat[acc.platform] || []).push(acc);
+    body.replaceChildren(...Object.entries(PLATFORM).map(([plat, [ic, name]]) => {
+      const accs = (byPlat[plat] || []).filter((x) => x.status !== "disconnected");
+      if (!accs.length) {
+        const row = el("div", { class: "acct" }, el("span", { class: "ic" }, ic), el("div", { class: "tx" }, el("b", { style: "font-weight:500" }, name)));
+        row.append(el("div", { class: "end" }, el("button", { class: "ghost sm", type: "button", onclick: () => connect(plat, row) }, "Connect")));
+        return row;
+      }
+      return el("div", {}, accs.map((acc) => {
+        if (S.assign[acc.id] === undefined) S.assign[acc.id] = true;
+        return el("div", { class: "acct" }, el("span", { class: "ic" }, ic), el("div", { class: "tx" }, el("b", { style: "font-weight:500" }, name), el("span", {}, ` · ${acc.handle || ""}`)),
+          el("div", { class: "end" }, acc.status && acc.status !== "ok" ? el("span", { class: "badt" }, cap(acc.status)) : el("span", { class: "okt" }, "✓ Connected"),
+            el("label", {}, el("input", { type: "checkbox", checked: S.assign[acc.id] || null, onchange: (e) => { S.assign[acc.id] = e.target.checked; } }), "Use for this channel")));
+      }));
+    }));
+    body.append(el("p", { class: "note", style: "margin:6px 0 0" }, "Skip and videos wait in Ready. Connect any time from Settings."));
+    setPrimary("Continue", () => next(false));
+  };
+  const connect = async (plat, row) => {
+    const end = row.querySelector(".end");
+    end.replaceChildren(el("span", { class: "spin" }), el("span", { class: "note" }, "Waiting for you in the browser"));
+    try {
+      let r = await quick("account_connect", { platform: plat, slug: S.slug });
+      if (r.candidates && r.candidates.length) {
+        end.replaceChildren(el("span", { class: "note" }, "Which one?"), ...r.candidates.map((c) => el("button", { class: "ghost sm", type: "button", onclick: async () => {
+          end.replaceChildren(el("span", { class: "spin" }));
+          try { r = await quick("account_pick", { pending: r.pending, remote_id: c.id }); S.accounts.push(r.account); draw(); } catch (e) { errBox(holder, e); draw(); }
+        } }, c.name || c.handle || c.id)));
+        return;
+      }
+      if (r.account) S.accounts.push(r.account);
+      if (live(gen)) draw();
+    } catch (e) { if (live(gen)) { errBox(holder, e); draw(); } }
+  };
+  (async () => {
+    try {
+      const r = await work(holder, "Looking at your accounts", "account_list", {});
+      if (!live(gen)) return;
+      S.accounts = r.accounts || [];
+      draw();
+    } catch (_) { if (live(gen)) postizPanel(body); }
+  })();
+};
+// Today's path while publishing is not direct: the built-in Postiz, your own, or nothing for now.
+function postizPanel(body) {
+  const holder = $("main").querySelector(".content");
+  const opt = (id, title, sub) => el("button", { class: "opt" + (S.postiz === id ? " sel" : ""), type: "button", onclick: () => { S.postiz = id; postizPanel(body); } },
+    el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)));
+  const url = el("input", { class: "inp", placeholder: "https://postiz.example.com", "aria-label": "Your Postiz address", hidden: S.postiz !== "own" || null });
+  body.replaceChildren(opt("bundled", "Use the built-in Postiz", "Runs on this Mac. After the studio starts, connect your accounts at localhost:4007."),
+    opt("own", "I have my own Postiz", "Its address here, its API key in the Terminal."), url,
+    opt("none", "Not now", "Videos wait in Ready. Connect any time."));
+  setPrimary("Continue", async () => {
+    setPrimary("Saving…", null, true);
+    try {
+      if (S.postiz === "bundled") await work(holder, "Setting up Postiz", "postiz_bundled", {});
+      if (S.postiz === "own") {
+        const u = url.value.trim();
+        if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(u)) { url.focus(); throw { error: "That isn't a web address", hint: "It starts with https://" }; }
+        await work(holder, "Connecting Postiz", "postiz_own", { url: u });
+        await work(holder, "Waiting for your Postiz API key in the Terminal", "key_in_terminal", { which: "postiz", url: u }, { img: "read" });
+      }
+      save();
+      go(MODE === "channel" ? "finish" : "telegram");
+    } catch (e) { errBox(holder, e); postizPanel(body); }
+  });
+}
+
+// 12b Updates on Telegram: three switches, a QR code, and the page waits for Start.
+SCREENS.telegram = () => {
+  const gen = S.gen;
+  const ev = S.ans.events || (S.ans.events = { made: true, posted: true, problem: true });
+  const switches = el("div", {}, [["made", "🎬 A new video is made, with the video itself"], ["posted", "✅ A video was posted"], ["problem", "⚠️ Something needs you"]].map(([k, l]) =>
+    el("div", { class: "sw" }, el("span", {}, l), el("div", { class: "tgl", role: "group", "aria-label": l }, [[true, "On"], [false, "Off"]].map(([v, t]) =>
+      el("button", { class: ev[k] === v ? "on" : "", type: "button", "aria-pressed": String(ev[k] === v), onclick: (e) => {
+        ev[k] = v;
+        for (const b of e.target.parentNode.children) { const on = b === e.target; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+      } }, t))))));
+  const link = el("div");
+  const { holder } = screen({ q: "Want updates on your phone?", help: "I'll message you on Telegram. Only three kinds of message, never summaries or tips.",
+    body: [switches, link], side: "telegram",
+    secondary: [el("button", { class: "ghost", type: "button", onclick: () => go("finish") }, "Skip")],
+    primary: { label: "Finish setup", fn: async () => {
+      setPrimary("Saving…", null, true);
+      try { if (S.ans.tgLinked || S.ans.tgBot) await work(holder, "Saving your choices", "notify_events", ev); } catch (e) { errBox(holder, e); }
+      go("finish");
+    } } });
+  if (S.ans.tgLinked) return link.replaceChildren(el("p", { class: "okt", style: "margin-top:16px" }, `✓ Linked${S.ans.tgChat ? " to " + S.ans.tgChat : ""}. Your next video will arrive there.`));
+  const botStep = () => link.replaceChildren(el("div", { class: "steps", style: "margin-top:18px" },
+    el("div", { class: "stp" }, el("span", { class: "n" }, "1"), el("span", {}, "In Telegram, open ", extLink("https://t.me/BotFather", "@BotFather"), ", send /newbot and copy the token it gives you")),
+    el("div", { class: "stp" }, el("span", { class: "n" }, "2"), el("span", {}, "Paste it in the Terminal. It stays on this Mac."),
+      el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          await work(holder, "Waiting for the bot token in the Terminal…", "key_in_terminal", { which: "telegram" }, { img: "read" });
+          S.ans.tgBot = true;
+          if (S.upJob) S.upStale = true;
+          qrStep();
+        } catch (err) { errBox(holder, err); e.target.disabled = false; }
+      } }, "Paste it in the Terminal"))));
+  const qrStep = async () => {
+    link.replaceChildren();
+    try {
+      const r = await work(holder, "Making your link", "telegram_link", {});
+      if (!live(gen)) return;
+      const svg = String(r.qr_svg || "");
+      const img = svg.startsWith("<svg") ? el("img", { src: "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg))), alt: "QR code for the Telegram link" }) : el("span");
+      const state = el("div", { class: "wait", style: "margin-top:10px;padding:8px 12px" }, el("span", { class: "spin" }), el("span", {}, "Waiting for Start…"));
+      link.replaceChildren(el("div", { class: "qr" }, img, el("div", {}, el("b", { style: "font-weight:500" }, "Scan, or open the link on this computer"),
+        el("p", { class: "note", style: "margin:4px 0 10px" }, "Press Start in Telegram and you're linked. Nothing to copy."),
+        r.url ? el("a", { class: "ghost sm", href: r.url, target: "_blank", rel: "noopener noreferrer" }, "Open Telegram ↗") : null, state)));
+      const w = await quick("telegram_wait", {});
+      if (!live(gen)) return;
+      if (w.linked) {
+        S.ans.tgLinked = true; S.ans.tgChat = w.chat || "";
+        state.replaceChildren(el("span", { class: "okt" }, "✓ Linked. Your next video will arrive there."));
+      }
+    } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", qrStep]]); }
+  };
+  if (S.tgStatus === undefined) {
+    (async () => {
+      let st = null;
+      try { st = await quick("notify_status", {}); } catch (_) { st = null; }
+      if (!live(gen)) return;
+      S.tgStatus = st || {};
+      if (st && st.events) for (const k of ["made", "posted", "problem"]) if (typeof st.events[k] === "boolean") ev[k] = st.events[k];
+      const tg = (st && st.telegram) || {};
+      if (tg.linked) { S.ans.tgLinked = true; S.ans.tgChat = tg.chat || ""; }
+      if (tg.bot) S.ans.tgBot = true;
+      SCREENS.telegram();
+    })();
+    return;
+  }
+  if (S.ans.tgBot) qrStep(); else botStep();
+};
+
+// Finishing: start the studio (first setup) and switch the channel on, then celebrate.
+SCREENS.finish = () => {
+  const gen = S.gen;
+  const { holder } = screen({ q: MODE === "channel" ? "Putting the channel on the floor…" : "Starting your studio…",
+    help: MODE === "channel" ? "One moment." : "The first time downloads the voice. A few minutes.", body: [], backTo: false, side: "phone" });
+  (async () => {
+    try {
+      if (MODE === "setup") {
+        if (S.upStale) {
+          if (S.upJob) { try { await work(holder, "Finishing the first start", null, null, { job: S.upJob }); } catch (_) { /* started again below */ } }
+          S.upJob = null; S.upStale = false;
+        }
+        if (!S.upJob) S.upJob = await startJob("up", {});
+        try { await work(holder, "Starting the studio", null, null, { job: S.upJob, sub: "Building and starting the services." }); } catch (e) { S.upJob = null; throw e; }
+        await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
+        if (S.postiz === "bundled") await work(holder, "Starting Postiz", "postiz_start", {});
+        try { S.status = await quick("status", {}); } catch (_) { S.status = null; }
+      }
+      if (!live(gen)) return;
+      track("onboarding_completed", { mode: MODE });
+      go("congrats");
+    } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => SCREENS.finish()]]); }
+  })();
+};
+
+// 13 Congrats: a confetti burst from behind Rocco every five seconds; he cheers and hops.
+SCREENS.congrats = () => {
+  const a = S.ans;
+  $("body").classList.add("solo");
+  renderSide("none");
+  try { localStorage.removeItem(SAVE_KEY); } catch (_) { /* nothing kept */ }
+  const finish = async (hash) => {
+    try { await post("/api/finish"); } catch (_) { /* already stopped */ }
+    location.href = S.dashboard + (hash || "");
+  };
+  const plats = (a.platforms || []).map((p) => PLATFORM[p] ? PLATFORM[p][1] : p);
+  const built = [["Channel", channelName()], ["Videos by", a.skillName || cap(a.look || "midnight")], ["Narrator", a.voiceName || "Default"],
+    ["Plan", planText()], ["First story", a.story || "—"], ["Posts to", (S.accounts && S.accounts.length) ? S.accounts.map((x) => PLATFORM[x.platform] ? PLATFORM[x.platform][1] : x.platform).join(", ") : plats.join(", ")]];
+  const first = S.status && (S.status.next_posts || [])[0];
+  const firstWhen = first && first.slot_at ? new Date(first.slot_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "At the first posting time";
+  const channel = MODE === "channel";
+  const left = el("div", { class: "center", style: "position:relative" },
+    rocco({ w: 250, h: 230, img: "cheer", bubble: channel ? "Channel two!" : "We did it!", party: true }),
+    el("div", { class: "kicker" }, channel ? "NEW CHANNEL" : "SETUP COMPLETE"),
+    el("div", { class: "hero", style: "font-size:54px;margin-bottom:12px" }, channel ? `${channelName()} is on the floor.` : "Your studio is live."),
+    el("p", { class: "help", style: "margin:0 0 26px;text-align:center;max-width:40ch" }, channel
+      ? "It stays off until you switch it on. Nothing posts until you say so."
+      : "You built a whole channel in five minutes. I'm already working on episode one."),
+    el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;justify-content:center" },
+      el("button", { class: "go", type: "button", id: "primary", onclick: () => finish(channel ? "" : "#floor") }, channel ? "Back to the floor" : "Watch it being made", el("kbd", {}, "↵")),
+      channel ? el("button", { class: "ghost", type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        try { await quick("channel_on", { slug: S.slug }); e.target.textContent = "✓ It's on"; } catch (err) { e.target.disabled = false; e.target.textContent = cap(err.error || "That didn't work"); }
+      } }, "Switch it on now") : el("button", { class: "ghost", type: "button", onclick: () => finish("") }, "Open the dashboard")));
+  const right = el("div", { style: "position:relative;display:flex;flex-direction:column;gap:22px;justify-content:center" },
+    el("div", { class: "built" }, el("div", { class: "lab", style: "margin:0 0 4px;border:0;padding:0" }, "What you built"),
+      built.map(([k, v]) => el("div", {}, el("span", {}, k), el("span", {}, v)))),
+    channel ? null : el("div", { class: "next" },
+      el("div", {}, el("span", { class: "dot now" }), el("div", {}, el("small", {}, "Now"), a.format === "series" ? "Episode one is being made" : "Your first video is being made")),
+      el("div", {}, el("span", { class: "dot" }), el("div", {}, el("small", {}, "In about 12 min"), "Ready for you to watch")),
+      el("div", {}, el("span", { class: "dot" }), el("div", {}, el("small", {}, firstWhen), "First post, once you approve it"))));
+  $("main").style.padding = "0";
+  $("main").replaceChildren(el("div", { class: "party-wrap" }, confetti("32%", "38%"), left, right));
+};
+
+// Finish later: answers stay in this browser; ./setup.sh picks them up again.
+function finishLater() {
+  if (MODE === "channel") { location.href = S.dashboard; return; }
+  save();
+  const at = S.screen;
+  rail("later");
+  $("body").classList.add("solo");
+  renderSide("none");
+  $("main").replaceChildren(el("div", { class: "center" },
+    rocco({ w: 200, h: 190, img: "wave", bubble: "See you soon" }),
+    el("div", { class: "hero", style: "font-size:40px;margin-bottom:10px" }, "Saved. Finish any time."),
+    el("p", { class: "help", style: "text-align:center;margin:0 auto 24px" }, "Your answers stay in this browser. Run ./setup.sh again and press Pick up where you left off. Nothing is made or posted meanwhile."),
+    el("button", { class: "go", type: "button", id: "primary", onclick: () => { S.screen = ""; go(at, false); } }, "Keep going now", el("kbd", {}, "↵"))));
 }
 
 // ---- start --------------------------------------------------------------------------------
 (async () => {
-  clearAsk();
+  $("later").addEventListener("click", finishLater);
   try {
     const h = await (await fetch("/api/hello")).json();
     S.token = h.token;
+    S.fake = !!h.fake;
     S.dashboard = h.dashboard || S.dashboard;
-    track("$pageview", { path: "/" });
-    track("onboarding_started", {});
-    document.addEventListener("click", trackClick, true);
+    track("$pageview", { path: "/", mode: MODE });
+    document.addEventListener("click", (e) => {
+      const t = e.target.closest && e.target.closest("button, a");
+      if (t) track("click", { tag: t.tagName.toLowerCase(), target: t.id || (t.classList[0] || ""), step: S.screen || "" });
+    }, true);
   } catch (_) {
-    say("I can't reach the setup server. Is ./setup.sh still running?", "err");
+    $("main").replaceChildren(el("div", { class: "err" }, el("b", {}, "I can't reach the setup server."), el("div", { class: "hint" }, "Is ./setup.sh still running?")));
     return;
   }
-  await hello();
+  if (MODE === "channel") {
+    S.ans.claude = "Connected";
+    S.history = [];
+    track("onboarding_started", { mode: MODE });
+    go("channel", false);
+  } else go("hello", false);
 })();

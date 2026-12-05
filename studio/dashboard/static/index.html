@@ -3,29 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#362D59">
-<title>Reel Studio · Factory</title>
+<meta name="theme-color" content="#191919">
+<title>reel-studio</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,500&amp;display=swap">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
+<script src="/static/calendar.js" defer></script>
+<script src="/static/peek.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="#/"><img class="logo" src="/static/rocco-head.png" alt="" width="32" height="32">Reel Studio</a>
-  <span id="auto" class="auto">Connecting…</span>
-  <div id="svc" class="svc" aria-label="Services"></div>
-  <div class="right">
-    <span id="spend" class="spend"></span>
-    <span id="pulse" class="pulse"><span class="beacon"></span><span id="pulse-text">Connecting…</span></span>
-    <span id="clock" class="clock mono">--:--:--</span>
-  </div>
-</header>
-<div id="banner" class="banner" hidden></div>
-<div class="page">
-  <main id="floor" class="floor" aria-label="Factory floor"></main>
-  <aside id="log" class="logpane" aria-label="Factory log"></aside>
+<div class="shell">
+  <aside class="side" id="side" aria-label="Sidebar"></aside>
+  <main class="main" id="main" aria-live="polite"></main>
 </div>
-<div id="drawer" class="drawer" hidden></div>
+<div id="peek" class="peek" hidden></div>
 </body>
 </html>

@@ -25,11 +25,16 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | What does this machine have? | `./studio.sh detect --json` |
 | First setup, in the browser | `./setup.sh` (chat with Rocco; `--terminal` for the old flow, `python3 -m studio.onboard --fake` to try it without installing) |
 | First install (writes `.env`, starts the stack) | `./studio.sh init --llm claude-code --json` |
-| Connect Claude (user runs it in a terminal) | `./studio.sh auth claude` or `./studio.sh auth key` |
+| Connect Claude (user runs it in a terminal) | `./studio.sh auth claude-code --json` (is the user's own `claude` login usable; no token is read or stored) or `./studio.sh auth key` (checked with Anthropic before saving; `auth check anthropic --json` re-checks); older installs: `auth claude` |
 | Start / stop the stack | `./studio.sh up --json` / `./studio.sh down --json` |
 | Is everything working? | `./studio.sh doctor --json` (each failed check has a `fix`) |
 | New channel from a niche | `./studio.sh channel create <slug> --niche "..." --audience "..." --format shorts --per-day 3 --look midnight --json` |
 | Change a channel | the same `channel create` with `--update` |
+| Turn a free-text idea into channel answers | `./studio.sh channel parse --text "..." --json`; rewrite it: `./studio.sh idea refine --text "..." --style clearer --json`; work it out: `./studio.sh idea chat --turns '[{"role":"user","text":"..."}]' --json` |
+| How every video ends | `./studio.sh channel ending <slug> --ending link --ending-line "..." --ending-url https://... --json` (or the same flags on `channel create`) |
+| Read the creator's website | `./studio.sh channel website <slug> https://... --json` (writes `channels/<slug>/website.md`, suggests an ending; `--no-promote`) |
+| Posting times, auto or hold, days | `./studio.sh channel slots <slug> --add 09:00 --json`, `./studio.sh channel posting <slug> --hold --days mon,wed,fri --json` |
+| Find and check a video skill | `./studio.sh skills list --json`, `./studio.sh channel skill-check <folder-or-URL> --format shorts --json` |
 | Videos made by the user's own Claude Code skill | `channel create <slug> ... --skill <folder-or-git-URL[#subdir]> --json` (any skill the user brings, a folder with SKILL.md; renders on agent workers, which `up` adds; see docs/configuration.md#videos-made-by-your-own-skill) |
 | Pick a look | `./studio.sh looks list --json`, `./studio.sh looks preview --json` (PNGs in `previews/looks/`) |
 | Fill the topic bank | `./studio.sh topics generate <slug> --count 20 --json` |
@@ -37,7 +42,22 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | One video now, never posted | `./studio.sh preview <slug> --json` (file in `previews/`) |
 | Start / stop producing | `./studio.sh channel on <slug> --json` / `./studio.sh channel off <slug> --json` |
 | Connect publishing (Postiz) | `./studio.sh publish connect --json`, then `./studio.sh auth postiz`, then `./studio.sh publish status --json` |
+| Post directly (no Postiz): your own app per platform | `./studio.sh auth youtube-app` (or `meta-app`, `tiktok-app`; the user runs it, hidden prompt), then `./studio.sh account connect youtube --channel <slug> --json` (docs/providers/direct.md) |
+| Connected accounts | `./studio.sh account list --json`; `account assign <id> <slug>… [--include-booked]`, `account pause|resume|reconnect <id>`, `account disconnect <id> --yes` |
+| Finish a sign-in without the dashboard | `./studio.sh account finish <pending> --url '<address the browser ended on>' --json`; several choices: `account pick <pending> <remote_id>` |
 | What is happening? | `./studio.sh status --json` |
+| Messages on Telegram | `./studio.sh auth telegram` (bot token from @BotFather), then `./studio.sh notify telegram link --start --json` (`url`, `qr_svg`) and `./studio.sh notify telegram link --wait --json` once the user presses Start |
+| Which messages, is it working? | `./studio.sh notify events --made on --posted on --problem on --json`, `./studio.sh notify status --json`, `./studio.sh notify test --json` |
+| What posts when? | `./studio.sh post list --free --json` |
+| Move, book, hold or post now | `./studio.sh post move <post> --to "sat 10:30" --by claude --json` (also `post book`, `unschedule`, `fill`, `now --yes`; `--dry-run` first) |
+| Undo a schedule change | `./studio.sh post changes --json`, then `./studio.sh post undo <change_id> --json` |
+| What waits for a person? | `./studio.sh needs list --json` (the dashboard's Needs you) |
+| Every video, by stage | `./studio.sh video list --stage making\|needs_you\|ready\|scheduled\|live\|stopped --channel <slug> --json` |
+| Reorder the idea queue | `./studio.sh topics move <slug> "<idea>" --to 1 --json` |
+| Review gate (`review.human: true`) | `./studio.sh story approve <id> --json`, `story redo <id> --notes "..."`, `story stop <id> --dry-run` then without it, `story retry <id>` |
+| Daily spend limit | `./studio.sh budget set --daily 10 [--channel <slug>] --json` |
+| Saved calendar views | `./studio.sh view save <name> --filters '{"channel":["<slug>"]}' --json`, `view list`, `view delete <name>` |
+| A post's cover and caption | `./studio.sh post frames <post> --count 6 --json`, `post cover <post> --frame 3.5 --by claude` (or `--file img.jpg`), `post caption <post> --text "..." [--platform youtube]` |
 | Get a finished video | `./studio.sh export <story_id> --out previews --json` |
 
 ## Channels
@@ -49,6 +69,14 @@ pace is a hard production limit: an enabled channel never starts more stories th
 not publishing is set up. New channels start off; `preview` works while a channel is off.
 `--format series --episodes N` makes a 9:16 serial channel instead: each topic is a premise, planned as N episodes posted in order (`--per-day` episodes a day).
 Config details: [docs/configuration.md](docs/configuration.md).
+
+## The posting schedule
+
+A finished video is **booked** into its channel's next free posting time (or waits as `ready` when the
+channel holds finished videos) and stays changeable until it is handed to the publisher
+`publish.handoff_minutes` (10) before its time. Change it only with the `post` commands in the table above, never in a
+browser or the database; pass `--by claude` when you run it for the user, and `--dry-run` first. The
+`schedule` skill (`.claude/skills/schedule/`) has the full how-to.
 
 ## When something fails
 

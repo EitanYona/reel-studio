@@ -11,6 +11,7 @@ from typing import Any, Callable
 from psycopg.types.json import Jsonb
 
 from studio import bible as bibles
+from studio import ending
 from studio import slots
 from studio.render import captions
 from studio import voices as voicing
@@ -190,6 +191,8 @@ def _llm_call(ctx: StageContext, values: dict[str, Any], schema: dict[str, Any])
         if cv and not cv.startswith("\n"):
             cv = "\n\nSpeakers you may use: " + cv
         prompt = prompt.rstrip("\n") + tail + cv + "\n"
+    if scripted:        # how every video ends, the channel's website (WP2): appended when not placed
+        prompt = ending.append_blocks(raw, prompt, values)
     llm_cfg = ctx.settings.get("llm", {})
     model_key = entry.get("model", "write")
     system = SYSTEM.replace("{name}", ctx.channel["name"]).replace(
@@ -245,6 +248,7 @@ def _base_values(ctx: StageContext) -> dict[str, Any]:
     else:
         values["telling"] = video_telling_text(ctx.channel)
         values["cast_voices"] = video_cast_voices_text(ctx.channel)
+    values.update(ending.prompt_values(ctx.channel))      # {ending}, {website}: "" when unset
     return values
 
 
@@ -287,6 +291,8 @@ def _gate_notes(ctx: StageContext, kind: str) -> list[str]:
             found = ctx.load_artifact(artifact_kind(entry))
             if found and found[0].get("passed") is False:
                 notes += [str(n) for n in found[0].get("notes", [])]
+    if ctx.stage.get("handler", ctx.stage["stage"]) == "script":     # `story redo --notes` (cli_floor.redo)
+        notes += [str(n) for n in (ctx.story.get("meta") or {}).get("redo_notes") or []]
     return notes
 
 
@@ -520,7 +526,8 @@ def render(ctx: StageContext) -> None:
     out_dir = ctx.workdir / "out"
     out_dir.mkdir(exist_ok=True)
     result = ctx.render(script=data, audio=vfiles["voice.mp3"], words=words, out_dir=out_dir,
-                        video={**ctx.channel["video"], "captions": captions.enabled(ctx.channel)})
+                        video={**ctx.channel["video"], "captions": captions.enabled(ctx.channel),
+                               "end_card": ending.card_text(ending.of(ctx.channel))})
     _finish_render(ctx, data, result.video, result.cover)
 
 
@@ -528,7 +535,8 @@ def _finish_render(ctx: StageContext, data: dict, video: Path, cover: Path,
                    meta: dict[str, Any] | None = None) -> None:
     tags = " ".join("#" + h.lstrip("#") for h in data.get("hashtags", []))
     post = ctx.workdir / "post.txt"
-    post.write_text(f"{data.get('caption', '').strip()}\n\n{tags}".strip() + "\n")
+    caption = ending.caption_with_link(data.get("caption", ""), ending.of(ctx.channel))
+    post.write_text(f"{caption}\n\n{tags}".strip() + "\n")
     ctx.save_artifact(kind_of(ctx.stage), {"final.mp4": video, "cover.jpg": cover,
                                            "post.txt": post}, {"title": data.get("title"), **(meta or {})})
     if ctx.notify:
@@ -781,6 +789,10 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
     if with_captions:       # reel-studio burns them in afterwards (owner 2026-12-02)
         brief["captions"] = {"by": "reel-studio", "draw_none_yourself": True,
                              "keep_clear_from_y": captions.keep_clear_from(video)}
+    card = ending.card_text(ending.of(ch))
+    if card:                # the end card: burned with the captions, else drawn by the skill
+        brief["end_card"] = {"text": card, "seconds": captions.END_CARD_SECONDS,
+                             "by": "reel-studio" if with_captions else "you"}
     (work / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=1))
     model = (ch.get("models") or {}).get(st.get("model") or "sonnet", st.get("model") or "sonnet")
     timeout = float(st.get("timeout_minutes", 60)) * 60
@@ -818,7 +830,8 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
     meta: dict[str, Any] = {"skill": name, "skill_tries": tries}
     if with_captions:       # after the cover: the thumbnail stays as the skill made it
         try:
-            (burn_fn or captions.burn)(final, work / "words.json", video, language=ch.get("language"))
+            (burn_fn or captions.burn)(final, work / "words.json", {**video, "end_card": card},
+                                       language=ch.get("language"))
             meta["captions"] = "burned"
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
             # every video has captions: no burn, no video (owner 2026-12-02)
@@ -831,50 +844,54 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _take_slot(ctx: StageContext, conf: dict[str, Any], provider: str) -> dict[str, Any]:
-    """This story's slot: the one it already holds, else the next free one. Race-safe through
-    unique (channel, slot_at); raises Defer when the next days_ahead days are full."""
-    conn, story, slug = ctx.conn, ctx.story, ctx.channel["slug"]
-    now = _now()
-    row = conn.execute("select * from posts where story_id = %s", (story["id"],)).fetchone()
-    lead = float(conf.get("lead_minutes", 15))
-    if row and row["ref"] is None and (row["slot_at"] - now).total_seconds() < lead * 60:
-        conn.execute("delete from posts where id = %s", (row["id"],))   # missed it: take a later one
-        row = None
-    if row:
-        return row
-    for slot in slots.candidate_slots(now, conf):
-        row = conn.execute("insert into posts (story_id, channel, slot_at, provider) values (%s, %s, %s, %s)"
-                           " on conflict do nothing returning *", (story["id"], slug, slot, provider)).fetchone()
-        if row:
-            return row
-    until = slots.window_reopens(now, conf)
-    raise Defer(until, f"no free slot in the next {conf.get('days_ahead', 7)} days")
-
-
 def _wait_for_previous_episode(ctx: StageContext) -> None:
-    """Episodes go out in order: episode n waits until episode n-1 holds its slot."""
+    """Episodes go out in order: episode n waits until episode n-1 has a posting time."""
     story = ctx.story
     if not story.get("series_id") or int(story.get("episode") or 1) <= 1:
         return
     prev = ctx.conn.execute(
-        "select s.id, s.status, p.ref from stories s left join posts p on p.story_id = s.id"
+        "select s.id, s.status, p.slot_at from stories s left join posts p on p.story_id = s.id"
         " where s.series_id = %s and s.episode = %s", (story["series_id"], int(story["episode"]) - 1)).fetchone()
-    if prev is None or prev["ref"] is not None or prev["status"] == "done":
-        return          # scheduled, or finished without a post (publisher turned on mid-series)
+    if prev is None or prev["slot_at"] is not None or prev["status"] == "done":
+        return          # booked, or finished without a post (publisher turned on mid-series)
     if prev["status"] in ("failed", "parked"):
         raise ProviderError(f"episode {int(story['episode']) - 1} (story #{prev['id']}) is {prev['status']};"
                             " fix or re-run it first", retryable=False)
     raise Defer(_now() + timedelta(minutes=10), f"waiting for episode {int(story['episode']) - 1} to be scheduled")
 
 
+def _with_captions(platforms: list[dict[str, Any]], path: Path | None) -> list[dict[str, Any]]:
+    """platforms with each one's own caption from captions.json ({platform: text}, set on the post
+    panel) in its settings, unless channel.yaml already gives it one."""
+    try:
+        own = json.loads(path.read_text()) if path else {}
+    except (OSError, ValueError):
+        own = {}
+    if not isinstance(own, dict) or not own:
+        return platforms
+    out = []
+    for p in platforms:
+        text = own.get(str(p.get("platform") or "").lower())
+        settings = dict(p.get("settings") or {})
+        if text and not settings.get("caption"):
+            p = {**p, "settings": {**settings, "caption": text}}
+        out.append(p)
+    return out
+
+
 def publish(ctx: StageContext) -> None:
-    """Schedule the finished video in the channel's next free posting slot."""
+    """Book the finished video into the channel's schedule, then hand it to the publisher shortly
+    before its time (studio/scheduler.py). Until the handoff the post stays ours: `post move`,
+    `post unschedule` and the rest change it, and wake this job, which waits again for the new time."""
+    from studio import scheduler
     conf = ctx.channel.get("publish") or {}
     found = _read_json(ctx, _script_kind(ctx), "script.json")
     video = ctx.load_artifact(ctx.stage.get("video") or "video")
     if found is None or video is None:
         raise RuntimeError("publish: needs script and video artifacts")
+    if (ctx.channel.get("review") or {}).get("human") and not (ctx.story.get("meta") or {}).get("approved"):
+        # the review gate: a person watches it first (`story approve` wakes this job, `story redo` remakes it)
+        raise Defer(_now() + timedelta(days=1), f"held for your review: ./studio.sh story approve {ctx.story['id']}")
     if ctx.publisher is None or not conf.get("platforms"):
         why = "no publisher configured" if ctx.publisher is None else "no platforms in channel.yaml publish:"
         ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
@@ -882,24 +899,48 @@ def publish(ctx: StageContext) -> None:
         return
     _wait_for_previous_episode(ctx)
     provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
-    row = _take_slot(ctx, conf, provider)
-    if row["ref"] is None:
+    now = _now()
+    row = scheduler.book(ctx.conn, ctx.story, conf, provider, title=req_title(found[1], ctx), now=now)
+    if row is None:
+        until = slots.window_reopens(now, conf)
+        raise Defer(until, f"no free slot in the next {conf.get('days_ahead', 7)} days")
+    if row["status"] == "ready":
+        raise Defer(now + timedelta(days=1), "held for a time: ./studio.sh post book (the channel holds finished videos)")
+    if row["status"] == "scheduled":
+        due = row["slot_at"] - scheduler.handoff(conf)
+        if "handoff_minutes" not in conf and getattr(ctx.publisher, "handoff_minutes", None) is not None:
+            due = row["slot_at"] - timedelta(minutes=float(ctx.publisher.handoff_minutes))  # direct: hours early
+        if now < due:
+            raise Defer(due, f"booked for {row['slot_at'].isoformat()}; handed to the publisher at {due.isoformat()}")
+        late = timedelta(minutes=float(conf.get("late_minutes", 120)))
+        if row["slot_at"] < now - late:          # the stack was down past its time: take a new one
+            free = scheduler.free_slots(ctx.conn, row["channel"], conf, now, limit=1)
+            new = free[0] if free else None
+            with ctx.conn.transaction():
+                ctx.conn.execute("update posts set slot_at = %s, status = %s, updated_at = now() where id = %s",
+                                 (new, "scheduled" if new else "ready", row["id"]))
+                scheduler.log_change(ctx.conn, row["id"], "auto", "move", scheduler._snap(row),
+                                     {"status": "scheduled" if new else "ready",
+                                      "slot_at": new.isoformat() if new else None})
+            raise Defer(now, f"missed {row['slot_at'].isoformat()} by more than {late}; rebooked")
         _, vfiles = video
         script_data = found[1]
+        when = max(row["slot_at"], now + timedelta(minutes=1))
         req = PublishRequest(story_id=ctx.story["id"], channel=ctx.channel["slug"],
                              title=script_data.get("title") or ctx.story["topic"],
                              caption=vfiles["post.txt"].read_text().strip() if "post.txt" in vfiles
                              else script_data.get("caption", ""),
                              video=vfiles["final.mp4"], cover=vfiles.get("cover.jpg"),
-                             when=row["slot_at"], platforms=conf["platforms"])
+                             when=when, platforms=_with_captions(conf["platforms"], vfiles.get("captions.json")))
         try:
             result = ctx.publisher.publish(req)
         except ProviderError as exc:
             if not exc.retryable:      # give the slot back to the next video
-                ctx.conn.execute("delete from posts where id = %s and ref is null", (row["id"],))
+                ctx.conn.execute("delete from posts where id = %s and status = 'scheduled'", (row["id"],))
             raise
-        row = ctx.conn.execute("update posts set ref = %s, detail = %s, posted_at = now() where id = %s"
-                               " returning *", (result.ref, Jsonb(result.detail), row["id"])).fetchone()
+        row = ctx.conn.execute("update posts set ref = %s, detail = %s, posted_at = now(), status = 'handed',"
+                               " slot_at = %s, updated_at = now() where id = %s returning *",
+                               (result.ref, Jsonb(result.detail), when, row["id"])).fetchone()
     when = row["slot_at"].astimezone(slots.ZoneInfo(conf["timezone"]))
     out = {"posted": True, "provider": row["provider"], "ref": row["ref"], "slot": row["slot_at"].isoformat(),
            "platforms": [p["platform"] for p in conf["platforms"]]}

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scheduler UX Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: product plan for the owner, clear and decisive, screens first.
+   IDEA: a wall planner in the studio: the week grid is the hero, each post a pinned card.
+   PICTURE: wireframes of the three new screens, drawn in HTML at real size.
+   COLOUR and TYPE: oxford blue band, white panels, magenta for the action; platform colours only on chips. Red Hat.
+   LAYOUT: title band with the calendar mock, then flow, then each screen, then states, phases, open questions. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fb,#070f26);--panel:light-dark(#fff,#0f1d42);--ink:light-dark(#0b1530,#e8ecf7);--mute:light-dark(#5a6688,#9aa6c6);--line:light-dark(#dde3f0,#22325e);--band:#0b1f4b;--acc:#e0115f;--yt:#e62117;--ig:#c13584;--fb:#1877f2;--ok:#1a9b5b;--warn:#d98a00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.08;text-wrap:balance;margin:0 0 .4em}
+h1{font-size:clamp(30px,4.4vw,48px)}h2{font-size:clamp(24px,2.8vw,32px)}h3{font-size:18px}
+p{max-width:68ch;margin:0 0 .8em}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:#fff}.top p{color:#c9d3ee}.top .lede{font-size:17px}
+.nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:14px}.nav a{color:#fff;opacity:.85}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;align-items:center}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.frame{background:var(--panel);color:var(--ink);border-radius:12px;box-shadow:0 18px 40px #0004;overflow:hidden;border:1px solid var(--line)}
+.bar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px;flex-wrap:wrap}
+.bar b{font-family:"Red Hat Display";font-size:15px;margin-right:auto}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}.seg span{padding:3px 9px}.seg .on{background:var(--ink);color:var(--panel)}
+.btn{display:inline-block;padding:6px 12px;border-radius:7px;background:var(--acc);color:#fff;font-weight:600;font-size:13px;white-space:nowrap}
+.btn.g{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.cal{display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr));font-size:11px}
+.cal>div{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px;min-height:52px}
+.cal .h{min-height:0;font-weight:600;color:var(--mute);text-align:center}.cal .t{color:var(--mute);text-align:right}
+.cal .today{background:light-dark(#fdf0f5,#2a1030)}
+.post{border-radius:6px;padding:4px 5px;background:light-dark(#eef2fb,#1a2a55);border-left:3px solid var(--ok);line-height:1.25;overflow:hidden}
+.post.ready{border-left-color:var(--acc)}.post.fail{border-left-color:var(--yt);background:light-dark(#fdecec,#3a1420)}.post.done{opacity:.6}
+.post i{font-style:normal;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.free{border:1.5px dashed var(--line);border-radius:6px;height:100%;min-height:40px;display:grid;place-items:center;color:var(--mute)}
+.dots{display:flex;gap:3px;margin-top:3px}.d{width:14px;height:14px;border-radius:4px;color:#fff;font-size:8px;font-weight:700;display:grid;place-items:center}
+.d.yt{background:var(--yt)}.d.ig{background:var(--ig)}.d.fb{background:var(--fb)}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;counter-reset:s}
+@media(max-width:800px){.flow{grid-template-columns:minmax(0,1fr)}}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.step strong{display:block;font-family:"Red Hat Display";font-size:16px;margin-bottom:4px}.step span{color:var(--mute);font-size:14px}
+.two{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:32px;align-items:start}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.acc{display:grid;gap:10px;padding:14px}
+.card{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:12px;flex-wrap:wrap}
+.logo{width:40px;height:40px;border-radius:10px;color:#fff;font-weight:700;display:grid;place-items:center;flex:none}
+.card .who{flex:1 1 160px}.card .who b{display:block}.card .who small{color:var(--mute)}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;font-weight:600;white-space:nowrap}
+.pill.ok{background:light-dark(#e4f6ec,#123a28);color:var(--ok)}.pill.no{background:light-dark(#eef1f7,#1a2a55);color:var(--mute)}.pill.warn{background:light-dark(#fff3dc,#3a2a08);color:var(--warn)}
+ul.notes{padding-left:1.1em;margin:0}ul.notes li{margin-bottom:.5em}
+.side{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+@media(max-width:600px){.side{grid-template-columns:minmax(0,1fr)}}
+.thumb{background:linear-gradient(160deg,#1b2f6b,#e0115f);aspect-ratio:9/16;max-height:300px;border-radius:10px;margin:14px;display:grid;place-items:end start;color:#fff;padding:12px;font-weight:600}
+.form{padding:14px;display:grid;gap:10px;font-size:14px}.form label{font-weight:600;font-size:13px}
+.field{border:1px solid var(--line);border-radius:7px;padding:7px 9px;color:var(--mute);background:var(--bg)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs span{padding:3px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px}.tabs .on{background:var(--ink);color:var(--panel)}
+table{border-collapse:collapse;width:100%;background:var(--panel);border-radius:10px;overflow:hidden;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--mute)}
+.phase{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media(max-width:800px){.phase{grid-template-columns:minmax(0,1fr)}}
+.phase .step b{color:var(--acc)}
+.rec{border-left:4px solid var(--acc);background:var(--panel);padding:14px 16px;border-radius:0 10px 10px 0;margin:14px 0}
+.mute{color:var(--mute);font-size:14px}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}
+.cal{grid-template-columns:34px repeat(7,minmax(0,1fr));font-size:9px}.post i{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<header class="band top"><div class="wrap hero">
+<div>
+<h1>Publishing calendar and channel connections</h1>
+<p class="lede">The user connects YouTube, Instagram and Facebook once. Every finished video drops onto a calendar in its channel's next free slot and goes out to the platforms that channel posts to. They can drag it, edit the caption or post it now.</p>
+<p>What's there today: Postiz already posts videos into slot times set in <code>channel.yaml</code>. But accounts are connected inside Postiz itself, and the dashboard can only be viewed. This plan brings both into reel-studio's own UI.</p>
+<div class="nav"><a href="#flow">Flow</a><a href="#connect">Connections</a><a href="#dest">Channel destinations</a><a href="#calendar">Calendar</a><a href="#panel">Post panel</a><a href="#states">States</a><a href="#phases">Phases</a><a href="#open">Open questions</a></div>
+</div>
+<div class="frame" aria-label="Calendar mock-up">
+<div class="bar"><b>Calendar</b><span class="seg"><span>Day</span><span class="on">Week</span><span>Month</span><span>List</span></span><span class="btn g">All channels ▾</span><span class="btn g">YT · IG · FB ▾</span></div>
+<div class="cal" id="cal"></div>
+</div>
+</div></header>
+
+<section class="band" id="flow"><div class="wrap">
+<h2>The flow, end to end</h2>
+<div class="flow">
+<div class="step"><strong>1 · Connect</strong><span>Settings → Connections. One button per platform, which opens the platform's own sign-in. Back on the page, it shows the account name and avatar.</span></div>
+<div class="step"><strong>2 · Choose where</strong><span>Each channel gets toggles for its connected accounts and its posting times. The defaults come from the setup chat.</span></div>
+<div class="step"><strong>3 · Video finishes</strong><span>The pipeline's publish step puts it in the next free slot, as it does now. The "What is ready goes out" rule stays.</span></div>
+<div class="step"><strong>4 · On the calendar</strong><span>It shows as a card with a cover, a time and a platform dot. Optional Telegram or email: "Scheduled Tue 14:00 on YT, IG, FB".</span></div>
+<div class="step"><strong>5 · Goes live</strong><span>Each dot turns green with a link to the post, or red with the platform's error and a Retry button.</span></div>
+</div>
+</div></section>
+
+<section class="band" id="connect" style="background:var(--panel)"><div class="wrap two">
+<div class="frame">
+<div class="bar"><b>Connections</b><span class="btn g">＋ Add account</span></div>
+<div class="acc" id="acc"></div>
+</div>
+<div>
+<h2>Connections</h2>
+<p>A new item in the dashboard's top bar. One card per platform, and one row per account once more than one is connected (two YouTube channels, say).</p>
+<ul class="notes">
+<li><b>Connect</b> opens the platform's sign-in in a new tab. When it comes back, the card shows a spinner until the account appears.</li>
+<li><b>Before the button</b>, one short line says what each platform needs: Instagram has to be a Business or Creator account linked to a Facebook Page. Facebook asks you to pick a Page after sign-in. YouTube asks you to pick a channel.</li>
+<li><b>Needs reconnect</b> is a yellow pill with a Reconnect button, and a banner across the top of the dashboard. Posts waiting for that account show it on their card.</li>
+<li><b>Disconnect</b> asks first and says how many scheduled posts it takes off that platform.</li>
+<li>TikTok sits behind the same card. It's left out of the first release.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="dest"><div class="wrap two">
+<div>
+<h2>Channel destinations</h2>
+<p>Every reel-studio channel gets a <b>Publishing</b> tab. It edits the <code>publish:</code> block of <code>channel.yaml</code>, so the CLI and the UI never disagree.</p>
+<ul class="notes">
+<li>A toggle per connected account, so "Space Facts" can post to YT and IG only.</li>
+<li>Posting times as chips (10:30 · 14:00 · 17:00 ＋), with a time zone and how many days ahead to fill.</li>
+<li>Per-platform defaults: YouTube privacy and title template; Instagram Reel shared to the feed; Facebook Page.</li>
+<li>When a video finishes: <b>Schedule it automatically</b> (default) or <b>Hold it for me</b>, which leaves it in the Ready tray.</li>
+</ul>
+</div>
+<div class="frame">
+<div class="bar"><b>Space Facts → Publishing</b></div>
+<div class="form">
+<label>Post to</label>
+<div class="card"><div class="logo" style="background:var(--yt)">YT</div><div class="who"><b>Space Facts</b><small>YouTube Shorts</small></div><span class="pill ok">On</span></div>
+<div class="card"><div class="logo" style="background:var(--ig)">IG</div><div class="who"><b>@spacefacts</b><small>Instagram Reels</small></div><span class="pill ok">On</span></div>
+<div class="card"><div class="logo" style="background:var(--fb)">FB</div><div class="who"><b>Space Facts Page</b><small>Facebook Reels</small></div><span class="pill no">Off</span></div>
+<label>Posting times · Europe/London</label>
+<div class="tabs"><span class="on">10:30</span><span class="on">14:00</span><span class="on">17:00</span><span>＋ add</span></div>
+<label>When a video is ready</label>
+<div class="tabs"><span class="on">Schedule automatically</span><span>Hold for me</span></div>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="calendar" style="background:var(--panel)"><div class="wrap">
+<h2>Calendar</h2>
+<p>A new tab next to the factory floor. It opens on <b>Week</b>; Month, Day and List are one click away. Filters at the top: channel and platform.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Element</th><th>What it shows</th><th>What you can do</th></tr></thead>
+<tbody>
+<tr><td>Post card</td><td>The cover, title, channel colour, a dot per platform (grey queued, green live, red failed)</td><td>Click opens the post panel. Drag it to another time; dropping on a taken slot swaps the two</td></tr>
+<tr><td>Free slot</td><td>A dashed box at each of the channel's posting times that's still empty</td><td>Drop a Ready video in, or click to pick one</td></tr>
+<tr><td>Ready tray</td><td>A strip on the left with finished videos that have no slot (held, or every slot full)</td><td>Drag one onto the grid, or "Fill next free slots"</td></tr>
+<tr><td>Now line</td><td>A magenta line on today at the current time</td><td>Nothing; past cards fade</td></tr>
+<tr><td>Month view</td><td>A count per day plus platform dots, with red if anything failed</td><td>Click a day to open its Day view</td></tr>
+<tr><td>List view</td><td>Every post in time order: on a phone, this is the default view</td><td>The same actions as the panel</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="panel"><div class="wrap two">
+<div class="frame">
+<div class="bar"><b>Why Mars is red</b><span class="pill ok">Scheduled</span></div>
+<div class="side">
+<div class="thumb">0:42</div>
+<div class="form">
+<label>When</label><div class="field">Tue 9 Dec · 14:00 (Europe/London)</div>
+<label>Platforms</label>
+<div class="tabs"><span class="on">YouTube</span><span class="on">Instagram</span><span>Facebook</span></div>
+<label>Caption</label>
+<div class="tabs"><span class="on">All</span><span>YT title</span><span>IG</span><span>FB</span></div>
+<div class="field" style="min-height:64px">Mars rusted. Literally. Here's how a whole planet…</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><span class="btn">Save</span><span class="btn g">Post now</span><span class="btn g">Unschedule</span></div>
+</div>
+</div>
+</div>
+<div>
+<h2>Post panel</h2>
+<p>The same slide-over as the video panel today, with a <b>Publishing</b> section that can be edited.</p>
+<ul class="notes">
+<li>One caption for all platforms, with a tab per platform to override it. The YouTube tab adds title, description and privacy.</li>
+<li>A platform toggle for this one post, without touching the channel's defaults.</li>
+<li><b>Post now</b> asks first. <b>Unschedule</b> sends it back to the Ready tray. Neither is offered once a post is live, which is when a "View on YouTube" link appears instead.</li>
+<li>Length warnings show as notes, never as blocks: "Facebook Reels over 90 s may go up as a regular video".</li>
+<li>Undo for five seconds after any move or change.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="states" style="background:var(--panel)"><div class="wrap">
+<h2>States to design</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Situation</th><th>What the user sees</th></tr></thead>
+<tbody>
+<tr><td>No account connected</td><td>The calendar still works and fills slots. A banner says "Videos are planned but won't post until you connect an account", with a Connect button</td></tr>
+<tr><td>Account expired</td><td>A yellow banner and a yellow pill on Connections. Affected cards get a yellow dot. Reconnecting retries them on their own</td></tr>
+<tr><td>Post failed on one platform</td><td>A red dot on the card, and Postiz's error in the panel with Retry and "Skip this platform"</td></tr>
+<tr><td>Slot taken while dragging</td><td>A swap preview: the other card ghosts into the old slot</td></tr>
+<tr><td>Every slot full for days_ahead</td><td>The video waits in the Ready tray with the note "Next free slot Thu 10:30"</td></tr>
+<tr><td>Postiz down</td><td>The existing top-bar health dot. The calendar shows the last known state and greys out every action</td></tr>
+<tr><td>Phone</td><td>List view, with the panel full screen. Drag is replaced by a "Move to…" time picker</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="phases"><div class="wrap">
+<h2>Build order</h2>
+<div class="phase">
+<div class="step"><b>Phase 1</b><strong>Connections</strong><span>Connect, reconnect and disconnect YT, IG and FB through Postiz. Health shown in the top bar.</span></div>
+<div class="step"><b>Phase 2</b><strong>Destinations</strong><span>The Publishing tab per channel, writing <code>channel.yaml</code>. Add Facebook to <code>platforms</code>.</span></div>
+<div class="step"><b>Phase 3</b><strong>Calendar, read-only</strong><span>Week, Month and List from the <code>posts</code> table plus Postiz status. Free slots from <code>slots.py</code>.</span></div>
+<div class="step"><b>Phase 4</b><strong>Calendar actions</strong><span>Drag, caption edits, post now, unschedule, the Ready tray and Hold-for-me.</span></div>
+</div>
+<p class="mute" style="margin-top:14px">Every phase from 1 on needs write actions on a dashboard that has no login. Those POSTs reuse today's same-origin and <code>X-Studio</code> guard, and the dashboard stays on localhost.</p>
+</div></section>
+
+<section class="band" id="open" style="background:var(--panel)"><div class="wrap">
+<h2>Decisions for the owner</h2>
+<div class="rec"><b>Recommended: Postiz stays the engine, and the user never sees it.</b> Postiz already handles the platform sign-ins, the uploads and the retries. Building our own YouTube, Meta and Google sign-in apps means app review and verification for each, which takes weeks. Our UI calls Postiz behind the scenes.</div>
+<ul class="notes">
+<li>Who is "the user"? One person on their own install (what today's no-login dashboard assumes), or several people sharing one stack? That changes whether we need logins.</li>
+<li>Should the default stay <b>Schedule automatically</b>, with Hold-for-me as the exception?</li>
+<li>Keep TikTok out of the first release, or add it in Phase 1? Postiz supports it.</li>
+</ul>
+</div></section>
+
+<script>{
+const days=['Mon 8','Tue 9','Wed 10','Thu 11','Fri 12','Sat 13','Sun 14'],times=['10:30','14:00','17:00'];
+const P={'0-0':['done','Saturn rings','yt ig fb'],'0-1':['done','Moon tides','yt ig'],'0-2':['done','Black holes','yt ig fb'],'1-0':['ok','Mars is red','yt ig'],'1-1':['ready','Voyager now','yt ig fb'],'1-2':['fail','Sun storms','yt ig fb'],'2-0':['ok','Venus day','yt fb'],'2-2':['ok','Comet tails','yt ig fb'],'3-1':['ok','Pluto heart','ig'],'4-0':['ok','ISS speed','yt ig fb']};
+const dot=s=>s.split(' ').map(p=>`<span class="d ${p}">${p.toUpperCase()}</span>`).join('');
+let h='<div class="h"></div>'+days.map((d,i)=>`<div class="h${i==1?' today':''}">${d}</div>`).join('');
+times.forEach((t,r)=>{h+=`<div class="t">${t}</div>`;days.forEach((d,c)=>{const p=P[c+'-'+r];h+=`<div${c==1?' class="today"':''}>`+(p?`<div class="post ${p[0]}"><i>${p[1]}</i><div class="dots">${dot(p[2])}</div></div>`:(c>1?'<div class="free">free</div>':''))+'</div>'})});
+document.getElementById('cal').innerHTML=h;
+const A=[['YT','var(--yt)','YouTube','Space Facts · 12.4k subscribers','ok','Connected'],['IG','var(--ig)','Instagram','@spacefacts · Business account','warn','Reconnect'],['FB','var(--fb)','Facebook','Not connected · you will pick a Page','no','Connect']];
+document.getElementById('acc').innerHTML=A.map(a=>`<div class="card"><div class="logo" style="background:${a[1]}">${a[0]}</div><div class="who"><b>${a[2]}</b><small>${a[3]}</small></div>${a[4]=='no'?'<span class="btn">Connect</span>':`<span class="pill ${a[4]}">${a[5]}</span>`}</div>`).join('');
+}</script>
+</body></html>

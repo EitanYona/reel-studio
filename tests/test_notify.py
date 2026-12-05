@@ -13,6 +13,11 @@ TOKEN = "123:test-token-not-real"
 TG_CONF = {"bot_token": TOKEN, "chat_id": "42"}
 
 
+@pytest.fixture(autouse=True)
+def _no_gap(monkeypatch):
+    monkeypatch.setattr(notify_telegram, "MIN_GAP", 0)   # no 1 s spacing between test messages
+
+
 def _tg(handler):
     calls = []
 

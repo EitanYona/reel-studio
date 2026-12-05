@@ -1,39 +1,54 @@
-"""`studio dashboard`: a small read-only web server (standard library only).
+"""`studio dashboard`: the studio's web page (standard library only). It reads the database and
+changes things only through the same functions and commands as the CLI (AGENTS.md).
 
-  GET /                       the page (static/index.html, app.css, app.js)
-  GET /api/status             every video by status (status.overview)
-  GET /api/videos/<id>        one video (status.video)
-  GET /media/<id>/final.mp4   the finished video (Range requests, so players can seek)
-  GET /media/<id>/cover.jpg   its cover
-  GET /media/<id>/voice.mp3   its narration, once the voice step is done
-  GET /healthz                "ok"
+Reads (GET):
+  /                           the page (static/index.html, app.css, app.js)
+  /api/hello                  {"token"}: the per-run token every write must carry (X-Studio-Token)
+  /api/status                 every video by status (status.overview) + the top figures + needs
+  /api/needs                  what needs you (studio/needs.py)
+  /api/videos[?stage&channel&since]   every video (Table; cli_floor.videos)
+  /api/videos/<id>            one video (status.video)
+  /api/upnext                 the idea queue of every line, in the order they get made
+  /api/calendar?from&to       posts, free posting times and Ready posts (dashboard/calendar.py)
+  /api/posts/<id>             one post for the side peek
+  /api/channels/<slug>        the channel page
+  /api/connections            accounts (WP5 `account list`), Postiz, Telegram (`notify status`)
+  /api/views, /api/ui         saved views, what the page remembers (first visit, Getting started)
+  /media/<id>/final.mp4|cover.jpg|voice.mp3|frames/<t>.jpg   (Range requests, so players can seek)
+  /healthz                    "ok"
 
-  POST /api/track            {"event", "props"}: an anonymous usage event (studio/telemetry.py)
-  POST /api/topics/cancel     {"channel", "topic"}: cancel a waiting idea (refill.cancel)
-  POST /api/topics/restore    {"channel", "topic"}: bring a cancelled idea back
-  POST /api/topics/script     {"channel", "topic", "format"}: write that idea's script now, without
-                              making the video (refill.write_script: one script preview story the
-                              stack's workers write; the video of the idea later uses that script)
+Writes (POST, JSON body; refused without the token):
+  /api/run {"argv": [...]}    one whitelisted ./studio.sh command, run in this process (RUNNABLE);
+                              the answer is the command's own --json object
+  /api/topics/cancel|restore|script|add|move|find, /api/views/save|delete, /api/ui,
+  /api/needs/dismiss, /api/posts/<id>/cover-file (an image body), /api/track
+  /oauth/..., /api/accounts...   handed to studio.connect.web (Direct Connect) when it is installed
 
-There is no login (phase 1, docs/dashboard.md): bind it to 127.0.0.1 on the host. Reads use a
-read-only database connection. The only writes are the three idea POSTs above, and they are refused
-unless they come from this page (same Origin, the X-Studio header, a localhost or IP-literal Host,
-which keeps out other sites and DNS rebinding). Nothing here posts to Postiz or changes a file."""
+Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must
+name a local Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps
+out DNS rebinding. Writes need the per-run token from /api/hello, which only this page can read
+(no CORS), plus a SameSite=Strict cookie with the same token, and a same-origin Origin when sent."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import mimetypes
 import os
 import re
+import secrets
+import shlex
 import shutil
 import tempfile
 import threading
 import time
-from http import HTTPStatus
+from datetime import date, datetime, timedelta, timezone
+from http import HTTPStatus  # noqa: F401 - kept for callers
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 import httpx
 
@@ -45,38 +60,68 @@ log = logging.getLogger("studio.dashboard")
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
-                "app.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
+                "app.js": "text/javascript; charset=utf-8", "calendar.js": "text/javascript; charset=utf-8",
+                "peek.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
                 **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read")}}
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; "
        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
-MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3)$")
+POST = re.compile(r"^/api/posts/(\d{1,18})$")
+COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
+CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
+MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3|frames/\d{1,5}\.\d\.jpg)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHANNELS_TTL = 10.0
 KOKORO_TTL = 30.0
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+# ./studio.sh commands the page may run (POST /api/run): first words -> what the page uses them for.
+RUNNABLE = {
+    "post move", "post book", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
+    "post frames", "post cover", "post caption", "post show", "post list",
+    "story approve", "story redo", "story stop", "story retry",
+    "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
+    "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
+    "notify status", "notify events", "notify test", "publish status", "needs list", "video list",
+    "view save", "view list", "view delete", "topics move",
+}
+BY_YOU = {"post move", "post book", "post unschedule", "post fill", "post now", "post undo"}
+
+
+def host_ok(host: str) -> bool:
+    """Is `host` (a Host header) this machine? No DNS name but localhost: DNS rebinding stays out."""
+    host = (host or "").strip().lower()
+    name = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0]
+    extra = {h.strip().lower() for h in (os.environ.get("DASHBOARD_HOSTS") or "").split(",") if h.strip()}
+    return bool(name) and (name in LOCAL_HOSTS or name.endswith(".localhost") or name in extra)
 
 
 class App:
     """What every request shares: settings, channels (re-read every few seconds, so channel
-    and topic edits show without a restart), storage, the script cache and the Postiz cache."""
+    and topic edits show without a restart), storage, the script cache, the Postiz cache and the
+    per-run write token."""
 
-    def __init__(self, settings: dict[str, Any], postiz_refresh: float = 300.0):
+    def __init__(self, settings: dict[str, Any], postiz_refresh: float = 300.0, config_path: str | None = None):
         from studio.providers import make_storage
         self.settings = settings
+        self.config_path = config_path or os.environ.get("STUDIO_CONFIG") or "studio.yaml"
         self.storage = make_storage(settings)
         self.scripts = status.Scripts(self.storage)
         self.postiz = PostizStatus(settings, refresh=postiz_refresh)
+        self.token = secrets.token_hex(16)
         self._channels: dict[str, dict[str, Any]] = {}
         self._channels_at = 0.0
         self._kokoro: dict[str, Any] | None = None
         self._kokoro_at = 0.0
         self._lock = threading.Lock()
+        self._cli_lock = threading.Lock()
+        self._commands: dict[str, bool] = {}
         self._cache_dir = Path(tempfile.mkdtemp(prefix="studio-dashboard-"))
 
-    def channels(self) -> dict[str, dict[str, Any]]:
+    def channels(self, fresh: bool = False) -> dict[str, dict[str, Any]]:
         with self._lock:
-            if time.monotonic() - self._channels_at > CHANNELS_TTL:
+            if fresh or time.monotonic() - self._channels_at > CHANNELS_TTL:
                 self._channels = config.reload_channels(self.settings, self._channels, log)
                 self._channels_at = time.monotonic()
             return self._channels
@@ -102,6 +147,56 @@ class App:
     def write_conn(self):
         return db.connect(self.settings)
 
+    def has_command(self, words: str) -> bool:
+        """Is `words` (e.g. "channel slots") a command of this build? Other parts of the studio add
+        commands over time; the page offers a control only when its command exists."""
+        import argparse
+
+        from studio import cli
+        if words not in self._commands:
+            p: Any = cli.build_parser()
+            found = True
+            for w in words.split():
+                sub = next((a for a in p._actions if isinstance(a, argparse._SubParsersAction)), None)
+                if sub is None or w not in sub.choices:
+                    found = False
+                    break
+                p = sub.choices[w]
+            self._commands[words] = found
+        return self._commands[words]
+
+    def run_cli(self, argv: list[str]) -> dict[str, Any]:
+        """One ./studio.sh command in this process, as `--json`: its JSON object."""
+        from studio import cli
+        argv = [str(a) for a in argv]
+        if any(a == "--config" or a.startswith("--config=") or a.startswith("--env") for a in argv):
+            return {"ok": False, "error": "the page can't choose the settings file"}
+        words = " ".join(argv[:2])
+        if words not in RUNNABLE:
+            return {"ok": False, "error": f"the page can't run {words!r}", "hint": f"./studio.sh {shlex.join(argv)}"}
+        if not self.has_command(words):
+            return {"ok": False, "error": f"this build has no {words!r} command yet",
+                    "hint": "update reel-studio (git pull, ./studio.sh up)"}
+        if words in BY_YOU and "--by" not in argv:
+            argv += ["--by", "you"]
+        if "--json" not in argv:
+            argv.append("--json")
+        buf = io.StringIO()
+        with self._cli_lock, contextlib.redirect_stdout(buf):
+            try:
+                cli.main(["--config", self.config_path, *argv])
+            except SystemExit:
+                pass
+        lines = [ln for ln in buf.getvalue().strip().splitlines() if ln.startswith("{")]
+        try:
+            data = json.loads(lines[-1]) if lines else {"ok": False, "error": "the command printed nothing"}
+        except ValueError:
+            data = {"ok": False, "error": "the command's answer was not JSON"}
+        if words.startswith(("channel ", "budget ")):
+            self.channels(fresh=True)
+        data.setdefault("command", "./studio.sh " + shlex.join([a for a in argv if a != "--json"]))
+        return data
+
     def media_path(self, key: str) -> Path:
         """A local file for a storage key: the file itself for local storage, else a cached copy."""
         local = getattr(self.storage, "_path", None)
@@ -114,6 +209,21 @@ class App:
             self.storage.get(key, tmp)
             tmp.replace(dest)
         return dest
+
+
+def _connect_web():
+    try:
+        from studio.connect import web  # Direct Connect (WP5); absent in older builds
+        return web
+    except ImportError:
+        return None
+
+
+def _day(text: str | None, default: date) -> date:
+    try:
+        return date.fromisoformat(text) if text else default
+    except ValueError:
+        return default
 
 
 def make_handler(app: App):
@@ -141,88 +251,201 @@ def make_handler(app: App):
             if self.command != "HEAD":
                 self.wfile.write(body)
 
-        def _json(self, data: Any, code: int = 200) -> None:
+        def _json(self, data: Any, code: int = 200, extra: dict[str, str] | None = None) -> None:
             body = json.dumps(data, default=str, separators=(",", ":")).encode()
-            self._send(code, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+            self._send(code, body, "application/json; charset=utf-8", {"Cache-Control": "no-store", **(extra or {})})
 
-        def _error(self, code: int, message: str) -> None:
-            self._json({"error": message}, code)
+        def _error(self, code: int, message: str, hint: str = "") -> None:
+            self._json({"ok": False, "error": message, **({"hint": hint} if hint else {})}, code)
+
+        def _host_ok(self) -> bool:
+            if host_ok(self.headers.get("Host") or ""):
+                return True
+            self._error(403, "open this page at http://localhost (this machine only)")
+            return False
+
+        def _token_ok(self) -> bool:
+            """The per-run token in the header and in the SameSite cookie, and no other site's Origin."""
+            sent = self.headers.get("X-Studio-Token") or ""
+            cookie = re.search(r"(?:^|;\s*)rs_token=([0-9a-f]+)", self.headers.get("Cookie") or "")
+            origin = self.headers.get("Origin")
+            host = self.headers.get("Host") or ""
+            return (secrets.compare_digest(sent, app.token) and cookie is not None
+                    and secrets.compare_digest(cookie.group(1), app.token)
+                    and (origin is None or origin in (f"http://{host}", f"https://{host}")))
+
+        def _body(self, limit: int = 64 * 1024) -> Any:
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > limit:
+                raise ValueError("too big")
+            return json.loads(self.rfile.read(size) or b"{}")
 
         def do_HEAD(self) -> None:  # noqa: N802
             self.do_GET()
 
-        def _same_page(self) -> bool:
-            """A write must come from this page: a localhost or IP-literal Host (no DNS rebinding),
-            an Origin equal to it, and the X-Studio header (another site can't send it without CORS)."""
-            host = self.headers.get("Host") or ""
-            name = host.rsplit(":", 1)[0].strip("[]") if not host.startswith("[") else host[1:].split("]")[0]
-            local = name == "localhost" or re.fullmatch(r"[0-9.]+|[0-9a-fA-F:]+", name or "-") is not None
-            return (local and self.headers.get("X-Studio") == "1"
-                    and self.headers.get("Origin") in (f"http://{host}", f"https://{host}"))
+        def do_PUT(self) -> None:  # noqa: N802
+            self._error(405, "not allowed")
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            self._error(405, "not allowed")
+
+        # ---------- writes ----------
 
         def do_POST(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
-            if path not in ("/api/topics/cancel", "/api/topics/restore", "/api/topics/script", "/api/track"):
-                return self._error(404, "not found")
-            if not self._same_page():
-                return self._error(403, "only the dashboard page itself can change ideas")
-            if path == "/api/track":
+            path, _, query = self.path.partition("?")
+            if not self._host_ok():
+                return None
+            web = _connect_web()
+            if path.startswith("/oauth/") or path.startswith("/api/accounts"):
+                return self._connect(web, "POST", path, query)
+            if not self._token_ok():
+                return self._error(403, "this page's key is out of date: reload the page")
+            try:
+                if m := COVER_FILE.match(path):
+                    return self._cover_file(int(m.group(1)))
                 try:
-                    size = min(int(self.headers.get("Content-Length") or 0), 4 * 1024)
-                    body = json.loads(self.rfile.read(size) or b"{}")
-                except ValueError:
-                    return self._error(400, "bad JSON")
-                from studio import telemetry
-                telemetry.page_event("dashboard", body)
-                return self._json({"ok": True})
-            try:
-                size = min(int(self.headers.get("Content-Length") or 0), 16 * 1024)
-                body = json.loads(self.rfile.read(size) or b"{}")
-                slug, topic = str(body.get("channel") or ""), str(body.get("topic") or "").strip()
-                fmt = body.get("format")
-                fmt = str(fmt) if fmt else None
-            except (ValueError, AttributeError):
-                return self._error(400, "send JSON: {\"channel\": ..., \"topic\": ...}")
-            ch = app.channels().get(slug)
-            if not ch or not topic:
-                return self._error(400, "unknown channel or empty idea")
-            from studio import refill
-            try:
-                with app.write_conn() as conn:
-                    if path.endswith("script"):
-                        res = refill.write_script(conn, app.channels(), app.settings, ch, topic, fmt)
-                        log.info("idea script on %s: %s (story %s)", slug, topic, res["story_id"])
-                        return self._json({"ok": True, "channel": slug, **res})
-                    done = (refill.cancel if path.endswith("cancel") else refill.restore)(conn, ch, topic)
-            except ValueError as exc:
-                return self._error(409, str(exc))
+                    body = self._body()
+                except (ValueError, TypeError):
+                    return self._error(400, "send a JSON object")
+                if not isinstance(body, dict):
+                    return self._error(400, "send a JSON object")
+                return self._post(path, body)
+            except (BrokenPipeError, ConnectionResetError):
+                return None
             except Exception as exc:  # noqa: BLE001 - the page shows the message
                 log.exception("POST %s failed", path)
                 return self._error(500, f"{type(exc).__name__}: {exc}"[:300])
-            log.info("idea %s on %s: %s", "cancelled" if path.endswith("cancel") else "restored", slug, done)
+
+        def _post(self, path: str, body: dict[str, Any]) -> None:
+            from studio import cli_floor
+            from studio.cli_common import CliError
+            if path == "/api/track":
+                from studio import telemetry
+                telemetry.page_event("dashboard", body)
+                return self._json({"ok": True})
+            if path == "/api/run":
+                argv = body.get("argv")
+                if isinstance(argv, str):
+                    argv = shlex.split(argv.removeprefix("./studio.sh").strip())
+                if not isinstance(argv, list) or not argv or len(argv) > 40:
+                    return self._error(400, 'send {"argv": ["post", "move", "12", "--to", "sat"]}')
+                data = app.run_cli(argv)
+                log.info("ran %s: %s", data.get("command"), "ok" if data.get("ok") else data.get("error"))
+                return self._json(data, 200 if data.get("ok") else 409)
+            try:
+                with app.write_conn() as conn:
+                    if path == "/api/ui":
+                        cli_floor.ui_set(conn, str(body.get("key") or ""), body.get("value"))
+                        return self._json({"ok": True})
+                    if path == "/api/needs/dismiss":
+                        cli_floor.dismiss(conn, str(body.get("key") or ""))
+                        return self._json({"ok": True})
+                    if path == "/api/views/save":
+                        res = cli_floor.view_save(conn, str(body.get("name") or ""), body.get("filters") or {},
+                                                  str(body.get("page") or "calendar"))
+                        return self._json({"ok": True, "view": res})
+                    if path == "/api/views/delete":
+                        return self._json({"ok": cli_floor.view_delete(conn, str(body.get("name") or ""))})
+                    if path.startswith("/api/topics/"):
+                        return self._topics(conn, path.rsplit("/", 1)[1], body)
+            except CliError as exc:
+                return self._error(409, str(exc), exc.hint)
+            except ValueError as exc:
+                return self._error(409, str(exc))
+            return self._error(404, "not found")
+
+        def _topics(self, conn, action: str, body: dict[str, Any]) -> None:
+            from studio import cli_floor, refill
+            slug, topic = str(body.get("channel") or ""), str(body.get("topic") or "").strip()
+            ch = app.channels().get(slug)
+            if not ch:
+                return self._error(400, "unknown channel")
+            if action == "find":
+                started = refill.start(app.settings, ch, lambda: db.connect(app.settings))
+                return self._json({"ok": True, "channel": slug, "started": started is not None,
+                                   "note": "Looking for ideas. They show up here in a minute or two."
+                                   if started else "Already looking for ideas for this line."})
+            if action not in ("cancel", "restore", "script", "add", "move") or not topic:
+                return self._error(400, "send {\"channel\": ..., \"topic\": ...}")
+            if action == "add":
+                to = body.get("to")
+                done = cli_floor.add_idea(conn, ch, topic, int(to) if to else None)
+                return self._json({"ok": True, "channel": slug, "topic": done})
+            if action == "move":
+                order = cli_floor.move_idea(conn, ch, topic, int(body.get("to") or 1))
+                return self._json({"ok": True, "channel": slug, "order": order})
+            if action == "script":
+                fmt = body.get("format")
+                res = refill.write_script(conn, app.channels(), app.settings, ch, topic, str(fmt) if fmt else None)
+                log.info("idea script on %s: %s (story %s)", slug, topic, res["story_id"])
+                return self._json({"ok": True, "channel": slug, **res})
+            done = (refill.cancel if action == "cancel" else refill.restore)(conn, ch, topic)
+            log.info("idea %s on %s: %s", "cancelled" if action == "cancel" else "restored", slug, done)
             return self._json({"ok": True, "channel": slug, "topic": done})
 
+        def _cover_file(self, post_id: int) -> None:
+            from studio import scheduler
+            from studio.cli_common import CliError
+            from studio.cli_posts import set_cover
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 < size <= 12 * 1024 * 1024:
+                return self._error(400, "send an image of at most 12 MB")
+            ext = {"image/png": ".png", "image/webp": ".webp"}.get(self.headers.get("Content-Type") or "", ".jpg")
+            with tempfile.TemporaryDirectory(prefix="studio-upload-") as tmp:
+                f = Path(tmp) / f"upload{ext}"
+                f.write_bytes(self.rfile.read(size))
+                with app.write_conn() as conn:
+                    row = scheduler.get(conn, post_id)
+                    if row is None:
+                        return self._error(404, "no such post")
+                    try:
+                        res = set_cover(conn, app.storage, dict(row), file=str(f))
+                    except CliError as exc:
+                        return self._error(409, str(exc), exc.hint)
+            return self._json({"ok": True, **res})
+
+        def _connect(self, web, method: str, path: str, query: str) -> None:
+            if web is None:
+                return self._error(404, "Direct Connect is not in this build")
+            try:
+                body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 256 * 1024)) \
+                    if method == "POST" else b""
+                code, headers, out = web.handle(method, path, query, body, self._token_ok())
+            except Exception as exc:  # noqa: BLE001
+                log.exception("%s %s failed", method, path)
+                return self._error(500, f"{type(exc).__name__}: {exc}"[:300])
+            headers = dict(headers or {})
+            ctype = headers.pop("Content-Type", "application/json; charset=utf-8")
+            data = out if isinstance(out, bytes) else (out if isinstance(out, str) else json.dumps(out)).encode()
+            return self._send(int(code), data, ctype, headers)
+
+        # ---------- reads ----------
+
         def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
+            q = {k: v[-1] for k, v in parse_qs(query).items()}
+            if path == "/healthz":
+                return self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            if not self._host_ok():
+                return None
             try:
                 if path in ("/", "/index.html"):
                     return self._static("index.html")
                 if path.startswith("/static/"):
                     return self._static(path[len("/static/"):])
-                if path == "/healthz":
-                    return self._send(200, b"ok\n", "text/plain; charset=utf-8")
-                if path == "/api/status":
-                    with app.conn() as conn:
-                        data = status.overview(conn, app.settings, app.channels(), app.scripts,
-                                               app.postiz, kokoro=app.kokoro())
-                    return self._json(data)
-                if m := VIDEO.match(path):
-                    with app.conn() as conn:
-                        data = status.video(conn, app.settings, app.channels(), app.scripts, app.postiz,
-                                            int(m.group(1)))
-                    return self._json(data) if data else self._error(404, "no such video")
+                if path.startswith("/oauth/") or path.startswith("/api/accounts"):
+                    return self._connect(_connect_web(), "GET", path, query)
+                if path == "/api/hello":
+                    return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel"},
+                                      extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"})
                 if m := MEDIA.match(path):
                     return self._media(int(m.group(1)), m.group(2))
+                if path.startswith("/api/"):
+                    with app.conn() as conn:
+                        data = self._read(conn, path, q)
+                    if data is None:
+                        return self._error(404, "not found")
+                    return self._json(data)
                 return self._error(404, "not found")
             except (BrokenPipeError, ConnectionResetError):
                 return None
@@ -232,6 +455,109 @@ def make_handler(app: App):
                     return self._error(500, f"{type(exc).__name__}: {exc}"[:300])
                 except OSError:
                     return None
+
+        def _read(self, conn, path: str, q: dict[str, str]) -> Any:
+            from studio import cli_floor, needs
+            from studio.dashboard import calendar
+            channels = app.channels()
+            if path == "/api/status":
+                data = status.overview(conn, app.settings, channels, app.scripts, app.postiz, kokoro=app.kokoro())
+                items = needs.needs(conn, app.settings, channels)
+                data["needs"] = items
+                data["figures"] = status.figures(data, len(items))
+                flags: dict[str, list[str]] = {}
+                for n in items:
+                    if n.get("channel"):
+                        flags.setdefault(n["channel"], []).append(n["kind"])
+                for c in data["channels"]:
+                    c["flags"] = (["off"] if not c["enabled"] else []) + sorted(set(flags.get(c["slug"], [])))
+                data["ui"] = cli_floor.ui_get(conn)
+                return data
+            if path == "/api/needs":
+                return {"needs": needs.needs(conn, app.settings, channels)}
+            if path == "/api/videos":
+                since = None
+                if q.get("since"):
+                    since = datetime.combine(_day(q["since"], date.today()), datetime.min.time(), tzinfo=timezone.utc)
+                return {"videos": cli_floor.videos(conn, channels, stage=q.get("stage") or None,
+                                                   channel=q.get("channel") or None, since=since)}
+            if m := VIDEO.match(path):
+                return status.video(conn, app.settings, channels, app.scripts, app.postiz, int(m.group(1)))
+            if path == "/api/upnext":
+                return {"lines": self._upnext(conn, channels)}
+            if path == "/api/calendar":
+                today = date.today()
+                start = _day(q.get("from"), today.replace(day=1))
+                end = _day(q.get("to"), start + timedelta(days=34))
+                return calendar.calendar(conn, channels, start, end)
+            if m := POST.match(path):
+                return calendar.post_detail(conn, channels, int(m.group(1)), storage=app.storage)
+            if m := CHANNEL.match(path):
+                return self._channel(conn, channels, m.group(1))
+            if path == "/api/connections":
+                return self._connections()
+            if path == "/api/views":
+                return {"views": cli_floor.view_list(conn)}
+            if path == "/api/ui":
+                return {"ui": cli_floor.ui_get(conn)}
+            return None
+
+        def _upnext(self, conn, channels) -> list[dict[str, Any]]:
+            from studio import bible, cli_floor
+            on = {r["slug"]: r["enabled"] for r in conn.execute("select slug, enabled from channels")}
+            lines = []
+            for slug, ch in channels.items():
+                line = {"channel": slug, "name": ch.get("name") or slug, "enabled": bool(on.get(slug))}
+                if bible.uses_bible(ch):
+                    season = status._season(conn, ch, datetime.now(timezone.utc)) or {}
+                    eps = [e for e in season.get("episodes") or [] if e["state"] == "todo"]
+                    line.update(series=True, season=season.get("n"), left=len(eps),
+                                ideas=[{"topic": f"Ep {e['n']} · {e['title']}", "source": "season",
+                                        "position": i + 1, "episode": e["n"], "arc": e.get("arc")}
+                                       for i, e in enumerate(eps)])
+                else:
+                    try:
+                        ideas = cli_floor.ordered_ideas(conn, ch)
+                    except Exception:  # noqa: BLE001 - a broken line shows empty, not a broken page
+                        log.debug("up next of %s", slug, exc_info=True)
+                        ideas = []
+                    line.update(series=False, left=len(ideas), ideas=ideas[:40])
+                lines.append(line)
+            return lines
+
+        def _channel(self, conn, channels, slug: str) -> dict[str, Any] | None:
+            from studio.dashboard import calendar
+            ch = channels.get(slug)
+            if ch is None:
+                return None
+            on = {r["slug"]: r["enabled"] for r in conn.execute("select slug, enabled from channels")}
+            info = calendar.channel_info(channels, on)[slug]
+            fmt = next(iter(ch.get("formats") or {}), None)
+            from studio import pipeline
+            view = pipeline.story_channel(channels, {"channel": slug, "format": fmt}) or {}
+            pub = view.get("publish") or {}
+            return {"slug": slug, **info, "niche": ch.get("niche"), "format": fmt,
+                    "per_day": view.get("per_day") if fmt else ch.get("max_per_day"),
+                    "days_ahead": pub.get("days_ahead", 7),
+                    "accounts": [{"platform": str(p.get("platform")), "name": p.get("name") or p.get("account") or ""}
+                                 for p in pub.get("platforms") or [] if isinstance(p, dict)],
+                    "budget": (ch.get("budget") or {}).get("daily_usd"),
+                    "review_human": bool((ch.get("review") or {}).get("human")),
+                    "file": f"channels/{slug}/channel.yaml",
+                    "can": {"slots": app.has_command("channel slots"), "posting": app.has_command("channel posting"),
+                            "accounts": app.has_command("account list")}}
+
+        def _connections(self) -> dict[str, Any]:
+            out: dict[str, Any] = {"accounts": None, "postiz": app.postiz.snapshot(None, None), "telegram": None}
+            out["postiz"] = {k: out["postiz"].get(k) for k in ("enabled", "ok", "checked_at", "error")}
+            if app.has_command("account list"):
+                res = app.run_cli(["account", "list"])
+                out["accounts"] = res.get("accounts") if res.get("ok") else []
+                out["accounts_error"] = None if res.get("ok") else res.get("error")
+            if app.has_command("notify status"):
+                res = app.run_cli(["notify", "status"])
+                out["telegram"] = res if res.get("ok") else None
+            return out
 
         def _static(self, name: str) -> None:
             if name not in STATIC_FILES:
@@ -265,7 +591,7 @@ def make_handler(app: App):
             if code == 206:
                 extra["Content-Range"] = f"bytes {start}-{end}/{size}"
             if self.command == "GET" and "download" in self.path.split("?", 1)[-1]:
-                extra["Content-Disposition"] = f'attachment; filename="story-{story_id}-{name}"'
+                extra["Content-Disposition"] = f'attachment; filename="story-{story_id}-{Path(name).name}"'
             self._headers(code, ctype, end - start + 1, extra)
             if self.command == "HEAD":
                 return None
@@ -290,7 +616,7 @@ def serve(settings: dict[str, Any], host: str = "0.0.0.0", port: int = 4020) -> 
     health.start(settings)
     server = ThreadingHTTPServer((host, port), make_handler(app))
     server.daemon_threads = True
-    log.info("dashboard on http://%s:%s (read-only, no login)", host, port)
+    log.info("dashboard on http://localhost:%s (this machine only, no login; writes need the page's key)", port)
     try:
         server.serve_forever()
     finally:

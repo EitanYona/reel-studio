@@ -34,12 +34,15 @@ Run `studio doctor` afterwards: it checks the bot token and chat (`telegram bot 
 ## Telegram setup
 
 1. In Telegram, open **@BotFather**, send `/newbot`, pick a name and a username. It replies with the token: that is `TELEGRAM_BOT_TOKEN`.
-2. Open your new bot and send it any message. Bots cannot start a conversation, so this step is required.
-3. Find your chat id, either way:
-   - open `https://api.telegram.org/bot<token>/getUpdates` in a browser and read `result[0].message.chat.id`, or
-   - message **@userinfobot**, which replies with your numeric id.
+2. Save the token: `./studio.sh auth telegram` (hidden prompt; the chat id is optional now).
+3. Link your chat: `./studio.sh notify telegram link --start` prints a link and a QR code (valid 15
+   minutes). Open it in Telegram and press **Start**, then run `./studio.sh notify telegram link --wait`;
+   it saves the chat once your `/start` arrives. The setup chat does both for you.
+4. Pick the messages: `./studio.sh notify events --made on --posted on --problem on`, then
+   `./studio.sh notify test`. `./studio.sh notify status` shows what is linked (never the token);
+   `./studio.sh notify telegram unlink` forgets the chat.
 
-   For a group, add the bot to the group and send a message there; group ids are negative (`-100…`).
+   For a group, `--chat-id -100…` on `auth telegram` still works (group ids are negative).
 
 Keep the token private: anyone with it controls the bot. reel-studio keeps it out of its logs and error messages.
 
@@ -47,7 +50,7 @@ Keep the token private: anyone with it controls the bot. reel-studio keeps it ou
 
 | Channel | Video attached up to | Bigger videos |
 |---|---|---|
-| Telegram | 49 MB (bots can upload 50 MB) | Text message saying the video is too large; it stays in storage. |
+| Telegram | 49 MB (bots can upload 50 MB) | A 720p copy that fits; if that is still too big, the cover and a line. |
 | Email | 20 MB | Text only, noting the video is in storage. Many mail servers reject larger mails. |
 
 Telegram captions are cut at 1024 characters and text messages at 4096. Email subjects are the first line of the message, cut at 80 characters and prefixed `[reel-studio]`.
