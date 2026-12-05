@@ -111,6 +111,10 @@ never appear in any output.
 | [`account resume`](#account-resume) | Post here again | stack |
 | [`account reconnect`](#account-reconnect) | Sign in again; posts that waited go back in the queue | stack |
 | [`account disconnect`](#account-disconnect) | Disconnect an account and delete its tokens | stack |
+| [`tunnel set`](#tunnel-set) | Save the tunnel's https address (SIGNIN_PUBLIC_URL) | plain |
+| [`tunnel check`](#tunnel-check) | Call the address from here and confirm it reaches the sign-in port | plain |
+| [`tunnel status`](#tunnel-status) | The saved address and the callback addresses to register | plain |
+| [`tunnel clear`](#tunnel-clear) | Forget the tunnel address | plain |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -1463,6 +1467,59 @@ Without --yes it only reports how many booked posts would stop going there.
 |---|---|---|---|---|
 | `id` | yes |  |  | account id |
 | `--yes` |  |  |  | really disconnect |
+
+### tunnel set
+
+Save the tunnel's https address (SIGNIN_PUBLIC_URL).
+
+The platforms refuse localhost: point a subdomain (or a fixed ngrok domain) at port 4021 with a tunnel and save its address here. Refuses trycloudflare.com: it changes every start.
+
+```sh
+./studio.sh tunnel set <url> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `url` | yes |  |  | e.g. https://studio.yourdomain.com |
+| `--env-file` |  | `.env` |  | the .env file |
+
+### tunnel check
+
+Call the address from here and confirm it reaches the sign-in port.
+
+GET <address>/oauth/ping must answer from this studio.
+
+```sh
+./studio.sh tunnel check [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file |
+
+### tunnel status
+
+The saved address and the callback addresses to register.
+
+```sh
+./studio.sh tunnel status [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file |
+
+### tunnel clear
+
+Forget the tunnel address.
+
+```sh
+./studio.sh tunnel clear [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file |
 
 ### migrate
 

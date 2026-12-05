@@ -46,12 +46,19 @@ def cmd_auth_app(args, out: Out) -> int:
         values["PUBLISH_PROVIDER"] = "direct"
     changed = envfile.set_keys(path, values)
     shown = [k if k in (secret_key, "ACCOUNTS_KEY") else f"{k}={values[k]}" for k in values]
-    redirect = redirect_uri(app)
-    out.set(saved=sorted(values), changed=sorted(changed), redirect_uri=redirect,
-            next=f"./studio.sh up, then ./studio.sh account connect {'facebook' if app == 'meta' else app}")
+    try:
+        redirect = redirect_uri(app, env=env)
+    except ConnectError:          # no tunnel yet: the platforms don't accept localhost
+        redirect = ""
+    nxt = (f"./studio.sh up, then ./studio.sh account connect {'facebook' if app == 'meta' else app}" if redirect
+           else "./studio.sh tunnel set https://<your-address> (docs/providers/direct.md#tunnel)")
+    out.set(saved=sorted(values), changed=sorted(changed), redirect_uri=redirect or None, next=nxt)
     out.say(f"saved in {path}: {', '.join(shown)}" + ("" if changed else " (unchanged)"))
-    out.say(f"in your {app} app, the redirect URI must be exactly: {redirect}")
-    out.say(f"next: ./studio.sh up, then ./studio.sh account connect {'facebook' if app == 'meta' else app}")
+    if redirect:
+        out.say(f"in your {app} app, the redirect URI must be exactly: {redirect}")
+    else:
+        out.say("the sign-in needs a public https address first (no platform accepts localhost)")
+    out.say(f"next: {nxt}")
     return 0
 
 

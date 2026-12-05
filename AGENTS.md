@@ -44,6 +44,7 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Connect publishing (Postiz) | `./studio.sh publish connect --json`, then `./studio.sh auth postiz`, then `./studio.sh publish status --json` |
 | Post directly (no Postiz): your own app per platform | `./studio.sh auth youtube-app` (or `meta-app`, `tiktok-app`; the user runs it, hidden prompt), then `./studio.sh account connect youtube --channel <slug> --json` (docs/providers/direct.md) |
 | Connected accounts | `./studio.sh account list --json`; `account assign <id> <slug>… [--include-booked]`, `account pause|resume|reconnect <id>`, `account disconnect <id> --yes` |
+| Sign-in address (the platforms refuse localhost) | `./studio.sh tunnel set https://studio.yourdomain.com --json` (a tunnel to port 4021 only), then `./studio.sh tunnel check --json`; `tunnel status`, `tunnel clear` (docs/providers/direct.md#tunnel) |
 | Finish a sign-in without the dashboard | `./studio.sh account finish <pending> --url '<address the browser ended on>' --json`; several choices: `account pick <pending> <remote_id>` |
 | What is happening? | `./studio.sh status --json` |
 | Messages on Telegram | `./studio.sh auth telegram` (bot token from @BotFather), then `./studio.sh notify telegram link --start --json` (`url`, `qr_svg`) and `./studio.sh notify telegram link --wait --json` once the user presses Start |

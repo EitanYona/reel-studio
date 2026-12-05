@@ -18,22 +18,47 @@ platform, once. Your app only ever posts to your own accounts, so none of them n
 ```
 
 `account connect` prints a sign-in address. Open it, sign in, allow. The platform sends the browser
-back to the dashboard (`http://localhost:4020/oauth/<app>/callback`), which finishes the sign-in;
-the command waits for it. When several accounts are offered (YouTube channels, Facebook Pages,
-Instagram accounts), it lists them: `./studio.sh account pick <pending> <id>`.
+back to your tunnel address (`https://<your-address>/oauth/<app>/callback`), which reaches this
+computer's sign-in port and finishes the sign-in; the command waits for it. When several accounts are
+offered (YouTube channels, Facebook Pages, Instagram accounts), it lists them:
+`./studio.sh account pick <pending> <id>`.
 
-Without the dashboard running, the browser ends on a page that doesn't load. Copy its address:
+If the tunnel isn't running, the browser ends on a page that doesn't load. Copy its address:
 `./studio.sh account finish <pending> --url '<that address>'`.
 
-Redirect URIs to register in your apps (exactly, including `http` and the port):
+## Tunnel
+
+None of the platforms accept `http://localhost` as the address they send you back to after you sign
+in, so this computer needs a public https address first. You set it up once; it only has to be
+running while you connect or reconnect an account (Meta asks again about every 60 days). Posting
+doesn't use it.
+
+The tunnel goes to port **4021**, the sign-in port. It answers only the platforms' sign-in callbacks
+(`/oauth/<app>/callback`) and `/oauth/ping`; the dashboard (4020), its files and its API are not
+reachable through it.
+
+1. Get an address that never changes. Either:
+   - **Cloudflare** (free, needs a domain on Cloudflare): Zero Trust → Networks → Tunnels → Create a
+     tunnel, install `cloudflared` as it shows, then add a public hostname such as
+     `studio.yourdomain.com` → `http://localhost:4021`.
+   - **ngrok** (no domain needed): sign up, claim your free static domain, then
+     `ngrok http --url=<your-domain>.ngrok-free.app 4021`.
+
+   Don't use a `trycloudflare.com` quick tunnel: its address changes every time it starts, and the
+   address you register with the platforms would stop working.
+2. Save it and test it:
+   ```sh
+   ./studio.sh tunnel set https://studio.yourdomain.com
+   ./studio.sh tunnel check
+   ```
+   `tunnel status` shows the address and the callback addresses; `tunnel clear` forgets it.
+3. Register these in your apps (exactly):
 
 | App | Redirect URI |
 |---|---|
-| Google (YouTube) | `http://localhost:4020/oauth/youtube/callback` (Desktop clients accept any loopback address; nothing to register) |
-| Meta (Facebook + Instagram) | `http://localhost:4020/oauth/meta/callback` |
-| TikTok | `http://localhost:4020/oauth/tiktok/callback` |
-
-If you reach the dashboard at another address, set `DASHBOARD_PUBLIC_URL` and register that instead.
+| Google (YouTube) | `https://<your-address>/oauth/youtube/callback` |
+| Meta (Facebook + Instagram) | `https://<your-address>/oauth/meta/callback` |
+| TikTok | `https://<your-address>/oauth/tiktok/callback` |
 
 ## YouTube
 
@@ -42,7 +67,8 @@ If you reach the dashboard at another address, set `DASHBOARD_PUBLIC_URL` and re
 2. OAuth consent screen: External, add yourself as a test user, then **Publish app** ("In
    production"). While it says "Testing", Google ends the sign-in after 7 days. You'll see an
    "unverified app" warning when you sign in; that's your own app, continue.
-3. Credentials → Create OAuth client ID → **Desktop app**. Copy the client id and secret.
+3. Credentials → Create OAuth client ID → **Web application**. Under Authorized redirect URIs add
+   `https://<your-address>/oauth/youtube/callback`. Copy the client id and secret.
 4. `./studio.sh auth youtube-app` and paste them.
 
 Scopes: `youtube.upload` (upload and thumbnails) and `youtube.readonly` (to list your channels).
@@ -54,10 +80,8 @@ One app and one sign-in serve both Facebook Pages and Instagram.
 
 1. [developers.facebook.com](https://developers.facebook.com/apps): Create app → "Other" → type
    **Business**. Add the **Facebook Login** product.
-2. Facebook Login → Settings → Valid OAuth Redirect URIs: `http://localhost:4020/oauth/meta/callback`.
-   Keep the app in **Development** mode: Meta accepts `http://localhost` redirects only there, and
-   in Development mode it works for the accounts that are admins, developers or testers of the app
-   (you).
+2. Facebook Login → Settings → Valid OAuth Redirect URIs: `https://<your-address>/oauth/meta/callback`.
+   In Development mode the app works for the accounts that are its admins, developers or testers (you).
 3. App settings → Basic: copy App ID and App Secret. `./studio.sh auth meta-app`.
 4. Instagram must be a **Professional** account (Business or Creator) linked to a Facebook Page you
    manage. A personal account can't post through the API.
@@ -71,8 +95,8 @@ expire. Plan on Meta asking you to sign in again about every 60 days: `account l
 ## TikTok
 
 1. [developers.tiktok.com](https://developers.tiktok.com): create an app, add **Login Kit** (platform:
-   Desktop) and **Content Posting API** with **Direct Post** on.
-2. Redirect URI: `http://localhost:4020/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`.
+   Web) and **Content Posting API** with **Direct Post** on.
+2. Login Kit → Web → Redirect URI: `https://<your-address>/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`.
 3. Copy the Client key and Client secret. `./studio.sh auth tiktok-app`.
 
 **Until TikTok audits your app, every post is private (`SELF_ONLY`)** and your TikTok account must
@@ -142,9 +166,10 @@ refresh token rotates and the new one is stored).
 - **TikTok PKCE**: the desktop Login Kit page says to use the **hex** encoding of SHA-256 for
   `code_challenge`, not base64url. Redirect URIs for desktop must be `localhost`/`127.0.0.1` with a
   port (a `*` wildcard port is allowed). reel-studio sends hex.
-- **Meta localhost redirect**: Meta has required HTTPS for Facebook Login since 2018 except for
-  `localhost` while the app is in Development mode; the URI must still be listed under Valid OAuth
-  Redirect URIs. Not tested against a live app.
+- **Localhost redirects**: in practice none of the platforms accepted `http://localhost` (owner,
+  2026-12-05), so every sign-in goes through the tunnel's https address.
+- **TikTok on the web flow**: reel-studio still sends a hex PKCE challenge (from the desktop page);
+  not yet tried against a live web-registered app.
 - **Instagram publishing limit**: the `content_publishing_limit` reference says `quota_total` is
   currently **50** per 24 hours (`quota_duration` 86400). reel-studio reads it before every post
   rather than assuming a number.

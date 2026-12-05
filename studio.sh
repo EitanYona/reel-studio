@@ -22,7 +22,7 @@ cd "$(dirname "$0")"
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:posting notify budget:set"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:posting notify budget:set tunnel"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
 HOST="up down detect skills channel:skill-check auth:claude-code"
 
@@ -521,6 +521,15 @@ cmd_notify() { # linking or unlinking Telegram changes .env: the running stack p
   fi
 }
 
+cmd_tunnel() { # a new sign-in address goes into .env: the running stack picks it up
+  run_plain tunnel "$@" || return $?
+  case "${1:-}" in set|clear) ;; *) return 0 ;; esac
+  if stack_running; then
+    say "applying the new address to the running stack (docker compose up -d)"
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+  fi
+}
+
 cmd_preview() { # preview in the stack, then export final.mp4 to previews/ as your user
   local out="" rc=0 id file exp="" erc=0
   out="$(CAPTURE=1 run_stack preview "$@" | tr -d '\r')" || rc=$?
@@ -559,6 +568,7 @@ case "$(transport_of "$1" "${2:-}")" in
       init) shift; cmd_init "$@" ;;
       auth) shift; cmd_auth "$@" ;;
       notify) shift; cmd_notify "$@" ;;
+      tunnel) shift; cmd_tunnel "$@" ;;
       channel) if [ "${2:-}" = create ]; then shift 2; cmd_channel_create "$@"; else run_plain "$@"; fi ;;
       *) run_plain "$@" ;;
     esac ;;

@@ -19,7 +19,8 @@ from tests.test_queue import URL, conn  # noqa: F401 - fixture
 needs_db = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 ENV = {"YOUTUBE_CLIENT_ID": "yt-id", "YOUTUBE_CLIENT_SECRET": "yt-secret", "META_APP_ID": "meta-id",
-       "META_APP_SECRET": "meta-secret", "TIKTOK_CLIENT_KEY": "tt-key", "TIKTOK_CLIENT_SECRET": "tt-secret"}
+       "META_APP_SECRET": "meta-secret", "TIKTOK_CLIENT_KEY": "tt-key", "TIKTOK_CLIENT_SECRET": "tt-secret",
+       "SIGNIN_PUBLIC_URL": "https://studio.example.test"}
 
 
 class Mock:
@@ -54,6 +55,7 @@ def env(monkeypatch):
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("DASHBOARD_PUBLIC_URL", raising=False)
+    monkeypatch.setenv("SIGNIN_PUBLIC_URL", "https://studio.example.test")
     return ENV
 
 
@@ -148,7 +150,7 @@ def test_youtube_connect_one_channel_is_connected_and_assigned(conn, store, env)
     m = Mock(google_routes())
     res = A.start(conn, "youtube", "space")
     q = parse_qs(urlparse(res["url"]).query)
-    assert res["redirect_uri"] == "http://localhost:4020/oauth/youtube/callback"
+    assert res["redirect_uri"] == "https://studio.example.test/oauth/youtube/callback"
     assert q["code_challenge_method"] == ["S256"] and q["access_type"] == ["offline"]
     verifier = conn.execute("select verifier from oauth_pending where state = %s", (res["pending"],)).fetchone()["verifier"]
     assert q["code_challenge"][0] == base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -298,10 +300,17 @@ def test_assign_pause_disconnect_and_reconnect_requeues(conn, store, env):  # no
     assert conn.execute("select status from post_targets where post_id = %s", (pid,)).fetchone()["status"] == "skipped"
 
 
-def test_redirect_uri_follows_public_url(monkeypatch):
-    from studio.connect import redirect_uri
-    monkeypatch.setenv("DASHBOARD_PUBLIC_URL", "https://studio.example.test/")
+def test_redirect_uri_needs_a_tunnel(monkeypatch):
+    from studio.connect import ConnectError, redirect_uri
+    monkeypatch.delenv("SIGNIN_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("DASHBOARD_PUBLIC_URL", raising=False)
+    for app in ("youtube", "meta", "tiktok"):          # no platform accepts localhost
+        with pytest.raises(ConnectError) as e:
+            redirect_uri(app)
+        assert e.value.kind == "no_tunnel" and "tunnel set" in e.value.hint
+    monkeypatch.setenv("SIGNIN_PUBLIC_URL", "https://studio.example.test/")
     assert redirect_uri("meta") == "https://studio.example.test/oauth/meta/callback"
-    assert redirect_uri("tiktok", {"dashboard": {"public_url": "http://localhost:9000"}}) == \
-        "http://localhost:9000/oauth/tiktok/callback"
-    assert os.environ["DASHBOARD_PUBLIC_URL"]
+    assert redirect_uri("tiktok", env={"DASHBOARD_PUBLIC_URL": "https://dash.example.test"}) == \
+        "https://dash.example.test/oauth/tiktok/callback"
+    with pytest.raises(ConnectError):                    # http is not a tunnel address
+        redirect_uri("youtube", env={"DASHBOARD_PUBLIC_URL": "http://localhost:9000"})

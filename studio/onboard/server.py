@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8", "chat.css": "text/css; charset=utf-8",
-    "chat.js": "text/javascript; charset=utf-8",
+    "chat.js": "text/javascript; charset=utf-8", "rocco-icon.svg": "image/svg+xml",
     **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read", "clap", "listen")},
 }
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' "

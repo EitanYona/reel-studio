@@ -69,7 +69,31 @@ def base_url(settings: dict[str, Any] | None = None) -> str:
     return str(url).rstrip("/")
 
 
-def redirect_uri(app: str, settings: dict[str, Any] | None = None) -> str:
+TUNNEL_APPS = ("youtube", "meta", "tiktok")   # none accept a localhost redirect in practice (owner, 2026-12-05)
+
+
+def tunnel_url(settings: dict[str, Any] | None = None, env: dict[str, str] | None = None) -> str:
+    """The public https address of the sign-in port (4021), set by `./studio.sh tunnel set`
+    (SIGNIN_PUBLIC_URL), else an https DASHBOARD_PUBLIC_URL / dashboard.public_url. "" when none."""
+    env = os.environ if env is None else env
+    conf = (settings or {}).get("dashboard") or {}
+    for url in (env.get("SIGNIN_PUBLIC_URL"), conf.get("public_url"), env.get("DASHBOARD_PUBLIC_URL")):
+        if url and str(url).lower().startswith("https://"):
+            return str(url).rstrip("/")
+    return ""
+
+
+def redirect_uri(app: str, settings: dict[str, Any] | None = None, env: dict[str, str] | None = None) -> str:
+    """Where the platform sends the browser back: the tunnel's public https address (the sign-in port,
+    4021). The platforms don't accept a localhost redirect, so without a tunnel this raises no_tunnel."""
+    if app in TUNNEL_APPS:
+        url = tunnel_url(settings, env)
+        if not url:
+            err = ConnectError("no_tunnel", "the sign-in needs a public https address (a tunnel) first",
+                               "./studio.sh tunnel set https://<your-address> (docs/providers/direct.md#tunnel)")
+            err.app = app
+            raise err
+        return f"{url}/oauth/{app}/callback"
     return f"{base_url(settings)}/oauth/{app}/callback"
 
 

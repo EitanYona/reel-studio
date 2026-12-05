@@ -138,9 +138,13 @@ def handle(method: str, path: str, query: Any, body: Any, token_ok: bool) -> tup
                 conn.close()
     except ConnectError as e:
         extra: dict[str, Any] = {}
-        if e.kind == "no_app" and getattr(e, "app", None):   # what the setup guide needs
-            from studio.connect import redirect_uri
-            extra = {"app": e.app, "redirect_uri": redirect_uri(e.app, _settings())}
+        if e.kind in ("no_app", "no_tunnel") and getattr(e, "app", None):   # what the setup guide needs
+            from studio.connect import TUNNEL_APPS, redirect_uri
+            try:
+                uri = redirect_uri(e.app, _settings(), _cfg.get("env"))
+            except ConnectError:
+                uri = ""
+            extra = {"app": e.app, "redirect_uri": uri, "needs_tunnel": e.app in TUNNEL_APPS and not uri}
         return _json(400, {"ok": False, **e.as_dict(), **extra})
     except TokenStoreError as e:
         return _json(400, {"ok": False, "kind": "no_app", "error": str(e),

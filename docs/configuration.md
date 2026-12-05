@@ -47,7 +47,8 @@ Defaults below are the values shipped in the repo files. "When absent" is what t
 | `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` | for YouTube with `direct` | none | Your own Google OAuth Desktop client, set with `./studio.sh auth youtube-app` ([direct.md](providers/direct.md#youtube)). |
 | `META_APP_ID` / `META_APP_SECRET` | for Facebook and Instagram with `direct` | none | Your own Meta app, set with `./studio.sh auth meta-app` ([direct.md](providers/direct.md#meta)). |
 | `TIKTOK_CLIENT_KEY` / `TIKTOK_CLIENT_SECRET` | for TikTok with `direct` | none | Your own TikTok app, set with `./studio.sh auth tiktok-app` ([direct.md](providers/direct.md#tiktok)). |
-| `DASHBOARD_PUBLIC_URL` | no | `http://localhost:4020` | Where the platforms send the browser back after sign-in (`<url>/oauth/<app>/callback`). Set it only when the dashboard is reached at another address. |
+| `SIGNIN_PUBLIC_URL` | to connect accounts with `direct` | none | The tunnel's https address that reaches the sign-in port 4021 (`DASHBOARD_SIGNIN_PORT`); the platforms send the browser back to `<url>/oauth/<app>/callback`. Set with `./studio.sh tunnel set` ([direct.md](providers/direct.md#tunnel)). |
+| `DASHBOARD_PUBLIC_URL` | no | none | An https address for the whole dashboard; used for sign-ins when `SIGNIN_PUBLIC_URL` is not set. Prefer the tunnel to port 4021, which keeps the dashboard off the internet. |
 | `NOTIFY_PROVIDERS` | no | empty (no messages) | Comma list: `telegram`, `email`. `notify telegram link` adds `telegram`, `unlink` removes it. |
 | `TELEGRAM_BOT_TOKEN` | with `telegram` | none | Your own bot's token from @BotFather, set with `./studio.sh auth telegram` (hidden prompt). |
 | `TELEGRAM_CHAT_ID` | with `telegram` | none | Chat that gets the messages. Saved by `./studio.sh notify telegram link --start` then `--wait` (open the link, press Start); no id to copy. The pending link is `.studio/telegram-link.json` (mode 600, code hash only, 15 minutes). |

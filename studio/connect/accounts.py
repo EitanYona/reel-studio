@@ -59,7 +59,7 @@ def start(conn, platform: str, channel: str | None = None, reconnect: int | None
     mod = MODULES[app]
     verifier, challenge = pkce_pair(hex_challenge=mod.HEX_PKCE)
     state = new_state()
-    redirect = redirect_uri(app, settings)
+    redirect = redirect_uri(app, settings, env)
     conn.execute("insert into oauth_pending (state, platform, channel, verifier, redirect_uri, reconnect_account)"
                  " values (%s, %s, %s, %s, %s, %s)", (state, platform, channel, verifier, redirect, reconnect))
     conn.execute("update oauth_pending set status = 'failed', result = %s, verifier = ''"

@@ -16,13 +16,14 @@ from tests.test_queue import URL, conn  # noqa: F401 - fixture
 def test_auth_app_saves_keys_creates_accounts_key_and_prints_redirect(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DASHBOARD_PUBLIC_URL", raising=False)
-    (tmp_path / ".env").write_text("PUBLISH_PROVIDER=none\n")
+    monkeypatch.setenv("SIGNIN_PUBLIC_URL", "https://studio.example.test")
+    (tmp_path / ".env").write_text("PUBLISH_PROVIDER=none\nSIGNIN_PUBLIC_URL=https://studio.example.test\n")
     monkeypatch.setenv("MY_SECRET", "GOCSPX-secret")
     rc, data, cap = run(capsys, "auth", "youtube-app", "--client-id", "123.apps.googleusercontent.com",
                         "--from-env", "MY_SECRET", "--json")
     assert rc == 0, cap.err
     assert data["saved"] == ["ACCOUNTS_KEY", "PUBLISH_PROVIDER", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"]
-    assert data["redirect_uri"] == "http://localhost:4020/oauth/youtube/callback"
+    assert data["redirect_uri"] == "https://studio.example.test/oauth/youtube/callback"
     assert "GOCSPX" not in cap.out
     env = envfile.read(tmp_path / ".env")
     assert env["YOUTUBE_CLIENT_SECRET"] == "GOCSPX-secret" and env["PUBLISH_PROVIDER"] == "direct"
@@ -44,6 +45,7 @@ def repo(tmp_path, monkeypatch, conn):  # noqa: F811
     monkeypatch.setenv("ACCOUNTS_KEY", new_key())
     monkeypatch.setenv("ACCOUNTS_DIR", str(tmp_path / "acc"))
     monkeypatch.delenv("DASHBOARD_PUBLIC_URL", raising=False)
+    monkeypatch.setenv("SIGNIN_PUBLIC_URL", "https://studio.example.test")
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     for slug in ("space", "ocean"):
@@ -58,7 +60,7 @@ def test_account_commands_end_to_end(repo, capsys, monkeypatch, conn):  # noqa: 
     rc, data, cap = run(capsys, "account", "connect", "youtube", "--channel", "space", "--no-wait", "--json")
     assert rc == 0, cap.err
     assert data["url"].startswith("https://accounts.google.com/") and data["pending"]
-    back = f"http://localhost:4020/oauth/youtube/callback?state={data['pending']}&code=4/abc&scope=x"
+    back = f"https://studio.example.test/oauth/youtube/callback?state={data['pending']}&code=4/abc&scope=x"
     rc, done, cap = run(capsys, "account", "finish", data["pending"], "--url", back, "--json")
     assert rc == 0, cap.err
     assert done["status"] == "done" and done["account"]["handle"] == "@spacefacts"
@@ -82,7 +84,7 @@ def test_account_commands_end_to_end(repo, capsys, monkeypatch, conn):  # noqa: 
     # the same channel can be connected again after a disconnect
     rc, data, _ = run(capsys, "account", "connect", "youtube", "--no-wait", "--json")
     rc, done, _ = run(capsys, "account", "finish", data["pending"], "--url",
-                      f"http://localhost:4020/oauth/youtube/callback?state={data['pending']}&code=x", "--json")
+                      f"https://studio.example.test/oauth/youtube/callback?state={data['pending']}&code=x", "--json")
     assert done["status"] == "done" and done["account"]["status"] == "connected"
 
 
@@ -91,12 +93,12 @@ def test_account_connect_errors_are_typed(repo, capsys, monkeypatch, conn):  # n
     from studio import cli_accounts
     monkeypatch.setattr(cli_accounts, "http_client", lambda: Mock(meta_routes(pages=[])).client)
     rc, data, _ = run(capsys, "account", "connect", "instagram", "--no-wait", "--json")
-    back = f"http://localhost:4020/oauth/meta/callback?error=access_denied&error_reason=user_denied&state={data['pending']}"
+    back = f"https://studio.example.test/oauth/meta/callback?error=access_denied&error_reason=user_denied&state={data['pending']}"
     rc, out, _ = run(capsys, "account", "finish", data["pending"], "--url", back, "--json")
     assert rc == 1 and out["kind"] == "cancelled" and out["hint"]
     rc, data, _ = run(capsys, "account", "connect", "facebook", "--no-wait", "--json")
     rc, out, _ = run(capsys, "account", "finish", data["pending"], "--url",
-                     f"http://localhost:4020/oauth/meta/callback?code=c&state={data['pending']}", "--json")
+                     f"https://studio.example.test/oauth/meta/callback?code=c&state={data['pending']}", "--json")
     assert rc == 1 and out["kind"] == "no_page"
     rc, out, _ = run(capsys, "account", "finish", data["pending"], "--json")      # the failure is kept
     assert rc == 1 and "no Page" in out["error"]
@@ -116,7 +118,7 @@ def test_dashboard_routes(tmp_path, conn):  # noqa: F811
         st, _, body = web.handle("POST", "/api/accounts/connect", {}, b'{"platform": "facebook", "channel": "space"}', True)
         res = json.loads(body)
         assert st == 200 and res["ok"] and "facebook.com" in res["url"]
-        assert parse_qs(urlparse(res["url"]).query)["redirect_uri"] == ["http://localhost:4020/oauth/meta/callback"]
+        assert parse_qs(urlparse(res["url"]).query)["redirect_uri"] == ["https://studio.example.test/oauth/meta/callback"]
         st, h, page = web.handle("GET", "/oauth/meta/callback", {"state": [res["pending"]], "code": ["C"]}, None, False)
         assert st == 200 and h["Content-Type"].startswith("text/html")
         assert b"PAGE1" not in page and b"LONG" not in page and b"choose" in page

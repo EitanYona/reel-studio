@@ -255,37 +255,54 @@ async function notifications() {
 // First "Connect" on a platform with no developer app yet: say why, list the steps, give the command,
 // then "I've done it, connect" tries again. (Self-hosted: each user brings their own app per platform.)
 const APP_GUIDE = {
-  youtube: { name: "YouTube", app: "a Google Cloud project", mins: "about 10 minutes", url: "https://console.cloud.google.com", steps: [
+  youtube: { name: "YouTube", app: "a Google Cloud project", mins: "about 10 minutes", url: "https://console.cloud.google.com", steps: (cb) => [
     "Create a project and turn on YouTube Data API v3.",
     "OAuth consent screen: choose External, add yourself as a test user, then press Publish app (in Testing, Google signs you out every 7 days).",
-    "Credentials → Create OAuth client ID → Desktop app. Keep the client ID and secret for the next step."] },
-  meta: { name: "Facebook and Instagram", app: "a Meta developer app (one app covers both)", mins: "about 10 minutes", url: "https://developers.facebook.com/apps", steps: [
+    ["Credentials → Create OAuth client ID → Web application. Under Authorized redirect URIs add:", cb],
+    "Keep the client ID and secret for the next step."] },
+  meta: { name: "Facebook and Instagram", app: "a Meta developer app (one app covers both)", mins: "about 10 minutes", url: "https://developers.facebook.com/apps", steps: (cb) => [
     "Create app → Other → Business, then add the Facebook Login product.",
-    "Facebook Login → Settings → Valid OAuth Redirect URIs: paste the address below. Leave the app in Development mode.",
+    ["Facebook Login → Settings → Valid OAuth Redirect URIs:", cb],
     "App settings → Basic: keep the App ID and App Secret for the next step.",
     "Instagram must be a Professional account (Business or Creator) linked to a Facebook Page you manage."] },
-  tiktok: { name: "TikTok", app: "a TikTok developer app", mins: "about 15 minutes", url: "https://developers.tiktok.com/apps", steps: [
+  tiktok: { name: "TikTok", app: "a TikTok developer app", mins: "about 15 minutes", url: "https://developers.tiktok.com/apps", steps: (cb) => [
     "Create an app, add Login Kit and Content Posting API (Direct Post).",
-    "Add the address below as a redirect URI.",
+    ["Login Kit → Redirect URI:", cb],
     "Keep the Client key and Client secret for the next step. Until TikTok audits your app, posts stay private."] },
 };
+const copyBtn = (text) => h("button", { class: "btn sm", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy");
+const codeLine = (text) => h("div", { class: "row", style: "margin-top:6px" }, h("code", {}, text), copyBtn(text));
+// Connect needs two things the user sets up once: a public https address (a tunnel to this computer,
+// since no platform accepts localhost) and their own developer app. This shows whichever is missing.
 function appGuide(platform, info) {
   const app = info.app || ({ instagram: "meta", facebook: "meta" }[platform] || platform);
   const g = APP_GUIDE[app]; if (!g) { toast(info.error, { err: true }); return Promise.resolve(false); }
+  const tunnel = info.needs_tunnel || info.kind === "no_tunnel";
+  const cb = info.redirect_uri || `https://<your-address>/oauth/${app}/callback`;
   const cmd = `./studio.sh auth ${app}-app`;
-  const copy = (text) => h("button", { class: "btn sm", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy");
-  return dialog((box, close) => box.append(
+  const tunnelPart = tunnel ? [
+    h("h4", {}, "1. A public address for this computer"),
+    h("p", {}, `${g.name} sends you back here after you sign in, and it won't accept a localhost address. So this computer needs a real https address: a subdomain you own (or a free fixed ngrok domain) with a tunnel to it. It only has to run while you connect or reconnect.`),
+    h("ol", { class: "guide" },
+      h("li", {}, "Pick one way to get an address that never changes:",
+        h("ul", { class: "guide" },
+          h("li", {}, h("b", {}, "Cloudflare"), " (free, needs your own domain on Cloudflare): Zero Trust → Networks → Tunnels → create a tunnel, then add a public hostname like studio.yourdomain.com pointing to:", codeLine("http://localhost:4021")),
+          h("li", {}, h("b", {}, "ngrok"), " (no domain needed): sign up, claim your free static domain, then run:", codeLine("ngrok http --url=<your-domain>.ngrok-free.app 4021")))),
+      h("li", {}, "Port 4021 only answers the sign-in, so your dashboard is not on the internet. Don't use a trycloudflare.com address: it changes every time."),
+      h("li", {}, "Save the address and test it (in a Terminal, in the reel-studio folder):", codeLine("./studio.sh tunnel set https://studio.yourdomain.com"), codeLine("./studio.sh tunnel check"))),
+    h("h4", {}, `2. Your own ${g.name} app`)] : [];
+  return dialog((box, close) => { box.classList.add("wide"); box.append(...[ 
     h("h3", {}, `Set up ${g.name} first`),
-    h("p", {}, `reel-studio runs on your own computer, so it posts through your own app on each platform. Making ${g.app} is free and takes ${g.mins}. You do it once.`),
+    h("p", {}, `reel-studio runs on your own computer, so it posts through your own app on each platform. It's free and takes ${g.mins}, once.`),
+    ...tunnelPart,
+    info.kind === "no_tunnel" ? h("p", { class: "small" }, `If you already made the ${g.name} app, only check that its redirect address matches the one shown after tunnel set.`) : null,
     h("ol", { class: "guide" },
       h("li", {}, "Open ", h("a", { href: g.url, target: "_blank", rel: "noopener" }, g.url.replace("https://", "")), "."),
-      g.steps.map((t) => h("li", {}, t)),
-      h("li", {}, "In a Terminal, in the reel-studio folder, run this and paste the two values when it asks (they stay hidden):",
-        h("div", { class: "row", style: "margin-top:6px" }, h("code", {}, cmd), copy(cmd)))),
-    info.redirect_uri ? h("p", { class: "small dim" }, "Redirect address: ", h("code", {}, info.redirect_uri), " ", copy(info.redirect_uri)) : null,
+      g.steps(cb).map((t) => Array.isArray(t) ? h("li", {}, t[0], codeLine(t[1])) : h("li", {}, t)),
+      h("li", {}, "In a Terminal, in the reel-studio folder, run this and paste the two values when it asks (they stay hidden):", codeLine(cmd))),
     h("p", { class: "small dim" }, "The same steps in more detail: docs/providers/direct.md in the reel-studio folder."),
     h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, "Later"),
-      h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "I've done it, connect"))));
+      h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "I've done it, connect"))].filter(Boolean)); });
 }
 async function connections() {
   const c = await api("/api/connections").catch((e) => ({ error: e.message }));
@@ -295,7 +312,7 @@ async function connections() {
     let r = null;
     try { r = await post("/api/accounts/connect", { platform }); }
     catch (e) {
-      if (e.data?.kind === "no_app") { if (await appGuide(platform, e.data)) return connect(platform); return; }
+      if (e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") { if (await appGuide(platform, e.data)) return connect(platform); return; }
       toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
     }
     if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window. reel-studio never sees your password."); }
@@ -317,8 +334,6 @@ async function connections() {
     accts !== null ? h("div", { class: "row", style: "margin-bottom:10px" }, ["youtube", "instagram", "facebook", "tiktok"].map((p) => h("button", { class: "btn", onclick: () => connect(p) }, `Connect ${{ youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok" }[p]}`))) : null,
     h("h2", { class: "sub" }, `Connected${accts ? ` · ${accts.length}` : ""}`), h("div", { class: "list" }, rows),
     c.accounts_error ? h("p", { class: "err small" }, c.accounts_error) : null,
-    h("h2", { class: "sub" }, "Publisher"), h("div", { class: "list" }, h("div", { class: "acct" }, h("span", { class: "av" }, "PZ"), h("span", {}, "Postiz", h("span", { class: "dim small" }, c.postiz?.enabled ? ` ${c.postiz.ok === false ? c.postiz.error || "not answering" : "working"}` : " not in use")),
-      c.postiz?.enabled ? h("span", { class: `tag ${c.postiz.ok === false ? "red" : "green"}` }, c.postiz.ok === false ? "down" : "on") : h("span", { class: "tag gray" }, "off"), h("span"))),
     c.telegram ? [h("h2", { class: "sub" }, "Telegram"), h("div", { class: "list" }, h("div", { class: "acct" }, h("span", { class: "av" }, "TG"),
       h("span", {}, `Telegram · ${c.telegram.telegram?.chat || "not linked"}`, h("span", { class: "dim small" }, ` · ${Object.values(c.telegram.events || {}).filter(Boolean).length} kinds on`)),
       h("span"), h("a", { class: "btn sm", href: "#/settings/notifications" }, "Settings")))] : null,

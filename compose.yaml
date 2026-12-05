@@ -29,6 +29,8 @@ x-studio: &studio
     TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
     TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
     DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
+    # the tunnel's https address for sign-ins (./studio.sh tunnel set); it must reach port 4021 only
+    SIGNIN_PUBLIC_URL: ${SIGNIN_PUBLIC_URL:-}
     LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
     TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
     KOKORO_URL: ${KOKORO_URL:-http://kokoro:8880}
@@ -218,6 +220,8 @@ services:
     command: ["dashboard"]
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-4020}:4020"
+      # sign-in callbacks only (what a tunnel points at; ./studio.sh tunnel)
+      - "127.0.0.1:${DASHBOARD_SIGNIN_PORT:-4021}:4021"
 
 volumes:
   studio-data:
