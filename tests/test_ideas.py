@@ -57,3 +57,34 @@ def test_idea_chat(repo, capsys):
 def test_turns_limit():
     with pytest.raises(ValueError, match="at most"):
         ideas._turns([{"role": "user", "text": "x"}] * (ideas.MAX_TURNS + 1))
+
+
+def test_fake_llm_is_never_passed_off_as_claude(repo, capsys, monkeypatch):
+    """LLM_PROVIDER=fake without STUDIO_FAKE_LLM=1: each Claude feature says Claude isn't connected and
+    gives the fix, instead of the fake LLM's canned text."""
+    monkeypatch.delenv("STUDIO_FAKE_LLM")
+    turns = json.dumps([{"role": "user", "text": "software for clinics, for clinic owners"}])
+    for argv in (["idea", "chat", "--turns", turns], ["idea", "refine", "--text", "x", "--style", "clearer"],
+                 ["channel", "parse", "--text", "clinic software tips"]):
+        rc, data = run(capsys, *argv, "--json")
+        assert rc == 1 and data["ok"] is False, argv
+        assert "Claude isn't connected" in data["error"] and "LLM_PROVIDER=fake" in data["error"]
+        assert data["hint"] == "./studio.sh auth claude-code, then ./studio.sh init --llm claude-code"
+        assert "history" not in json.dumps(data).lower()
+    monkeypatch.setenv("STUDIO_FAKE_LLM", "1")
+    run(capsys, "channel", "create", "space", "--niche", "space facts", "--audience", "teens", "--json")
+    monkeypatch.delenv("STUDIO_FAKE_LLM")
+    rc, data = run(capsys, "topics", "generate", "space", "--count", "3", "--json")
+    assert rc == 1 and "Claude isn't connected" in data["error"] and "auth claude-code" in data["hint"]
+    rc = cli.main(["idea", "chat", "--turns", turns])                    # plain text too, no traceback
+    out = capsys.readouterr()
+    assert rc == 1 and "Claude isn't connected" in out.out + out.err and "Traceback" not in out.out + out.err
+
+
+def test_doctor_warns_on_the_fake_llm(repo, capsys, monkeypatch):
+    monkeypatch.delenv("STUDIO_FAKE_LLM")
+    cli.main(["doctor", "--json"])                      # no database here: other checks fail, llm still shows
+    data = json.loads(capsys.readouterr().out)
+    llm = next(c for c in data["checks"] if c["name"] == "llm")
+    assert llm["ok"] is True and llm["warning"] is True and "fake" in llm["detail"]
+    assert "auth claude-code" in llm["fix"]

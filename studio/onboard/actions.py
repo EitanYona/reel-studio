@@ -350,7 +350,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("auth", "status"))
     if name == "init":
         llm = choice(p, "llm", {"claude-code", "anthropic"})
-        return Spec(studio("init", "--llm", llm, "--tts", "kokoro", "--publish", "none", "--no-start"))
+        return Spec(studio("init", "--llm", llm, "--no-start"))   # only the LLM: keep the voice and publisher
     if name == "claude_check":          # is the user's own `claude` login usable? (no token is read)
         return Spec(studio("auth", "claude-code"))
     if name == "open_claude":

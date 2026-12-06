@@ -34,6 +34,7 @@ textarea { width: 100%; resize: vertical; min-height: 84px; line-height: 1.5; }
 .nav .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .flag { font-size: 11px; color: var(--yellow); }
 .nav .flag.red { color: var(--red); }
+.side .side-foot { margin-top: auto; }
 .side .head { padding: 18px 8px 4px; font-size: 12px; color: var(--faint); }
 .cdot { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; background: var(--c, var(--dim)); }
 .c0 { --c: #9FCB9F; } .c1 { --c: #8EC5EE; } .c2 { --c: #E9C26A; } .c3 { --c: #F2A7A5; }
@@ -104,16 +105,17 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .err { color: var(--red); }
 
 /* ---------- Factory floor ---------- */
-.rocco { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0 18px; }
-.rocco img { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 9999px; object-fit: cover; }
-.rocco b { font-weight: 600; margin-right: 6px; }
+.rocco { display: flex; gap: 14px; align-items: center; margin: -8px 0 24px; }
+.rocco img { width: 64px; height: 64px; flex: 0 0 64px; object-fit: contain; }
+.rocco .rocco-label { display: block; font-size: 12px; color: var(--faint); font-weight: 400; margin-bottom: 2px; }
+.rocco p { margin: 0; color: var(--text2); }
 .figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 22px; }
 .fig { background: none; border: 0; border-right: 1px solid var(--line); padding: 12px 16px; text-align: left; color: var(--text); }
 .fig:last-child { border-right: 0; } .fig:hover { background: var(--hover); }
 .fig span { display: block; font-size: 12px; color: var(--dim); }
 .fig b { font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
 .fig b small { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
-.fig.alert b { color: var(--yellow); }
+.fig.fig-hot b { color: var(--yellow); }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .tabs button, .tabs a { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; color: var(--dim); text-decoration: none; margin-bottom: -1px; font-size: 13.5px; }
 .tabs .on { color: var(--text); border-bottom-color: var(--text); }

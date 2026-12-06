@@ -26,8 +26,8 @@ def ask_json(settings: dict[str, Any], *, system: str, prompt: str, schema: dict
              key: str = "write", llm: Any = None, effort: str | None = None) -> dict[str, Any]:
     """One structured call to the configured LLM. Returns the parsed JSON object."""
     if llm is None:
-        from studio.providers import make_llm
-        llm = make_llm(settings)
+        from studio.providers import make_claude
+        llm = make_claude(settings)
     conf = settings.get("llm") or {}
     result = llm.complete_json(system=system, prompt=prompt, schema=schema,
                                model=(conf.get("models") or {}).get(key, key),

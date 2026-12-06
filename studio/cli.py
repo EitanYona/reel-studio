@@ -182,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - one line (and JSON) instead of a traceback
         if args.cmd in ("orchestrator", "worker"):
             raise                           # long-running services: keep the traceback in the logs
+        if type(exc).__name__ == "ClaudeNotConnected":     # the fake LLM: say so, with the fix
+            out.emit(False, str(exc), exc.hint)
+            return 1
         log.debug("command failed", exc_info=True)
         text = str(exc).strip()
         hint = ("is the stack running? ./studio.sh up" if "connect" in text.lower()

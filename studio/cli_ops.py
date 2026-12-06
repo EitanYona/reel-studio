@@ -210,6 +210,10 @@ def cmd_doctor(args, out: Out) -> int:
     providers = mods["p"]
     makers = {"storage": providers.make_storage, "llm": providers.make_llm, "tts": providers.make_tts,
               "publish": providers.make_publisher}
+    if (settings.get("llm") or {}).get("provider") == "fake" and not providers.fake_llm_allowed():
+        warn_check("llm", lambda: ("fake: canned test text, not Claude. Idea chat, topics and scripts "
+                                   "won't be real", False), providers.CONNECT_CLAUDE)
+        makers.pop("llm")
     for name, make in makers.items():
         def probe(make=make, name=name):
             obj = make(settings)

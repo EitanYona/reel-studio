@@ -64,15 +64,25 @@ def test_init_writes_private_env_and_reports_missing(repo, capsys):
 
 
 def test_init_again_adds_only_missing_and_never_changes_values(repo, capsys):
-    run(capsys, "init", "--llm", "fake")
+    run(capsys, "init", "--llm", "fake", "--publish", "postiz")
     text = (repo / ".env").read_text().replace("TTS_PROVIDER=kokoro\n", "") + "MY_OWN=1\n"
     (repo / ".env").write_text(text)
-    rc, data, cap = run(capsys, "init", "--llm", "anthropic", "--json")
-    assert rc == 0 and data["written"] == ["TTS_PROVIDER"] and data["kept"] == ["LLM_PROVIDER"]
+    rc, data, cap = run(capsys, "init", "--json")             # nothing named: only what is missing
+    assert rc == 0 and data["written"] == ["TTS_PROVIDER"] and data["kept"] == []
     env = envfile.read(repo / ".env")
-    assert env["LLM_PROVIDER"] == "fake" and env["MY_OWN"] == "1"
-    rc, data, _ = run(capsys, "init", "--llm", "fake", "--json")
-    assert data["written"] == [] and data["missing"] == []
+    assert env["LLM_PROVIDER"] == "fake" and env["PUBLISH_PROVIDER"] == "postiz" and env["MY_OWN"] == "1"
+    rc, data, _ = run(capsys, "init", "--json")
+    assert data["written"] == [] and [m["key"] for m in data["missing"]][0] == "POSTIZ_API_KEY"
+
+
+def test_init_with_a_named_provider_switches_to_it(repo, capsys):
+    run(capsys, "init", "--llm", "fake", "--tts", "elevenlabs", "--publish", "postiz")
+    pw = envfile.read(repo / ".env")["POSTGRES_PASSWORD"]
+    rc, data, _ = run(capsys, "init", "--llm", "anthropic", "--json")   # e.g. from the fake LLM to Claude
+    env = envfile.read(repo / ".env")
+    assert rc == 0 and data["written"] == ["LLM_PROVIDER"] and env["LLM_PROVIDER"] == "anthropic"
+    assert env["TTS_PROVIDER"] == "elevenlabs" and env["PUBLISH_PROVIDER"] == "postiz"   # not named: kept
+    assert env["POSTGRES_PASSWORD"] == pw
 
 
 def test_init_force_replaces_choices_but_keeps_the_password(repo, capsys):

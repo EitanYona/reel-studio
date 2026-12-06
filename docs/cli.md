@@ -146,9 +146,9 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
-| `--llm` |  | `claude-code` | claude-code, anthropic, fake | LLM provider |
-| `--tts` |  | `kokoro` | kokoro, openai, elevenlabs, fake | voice provider |
-| `--publish` |  | `none` | none, fake, postiz | publishing provider |
+| `--llm` |  |  | claude-code, anthropic, fake | LLM provider (default: what .env has, else claude-code); naming one switches to it |
+| `--tts` |  |  | kokoro, openai, elevenlabs, fake | voice provider (default: what .env has, else kokoro); naming one switches to it |
+| `--publish` |  |  | none, fake, postiz | publishing provider (default: what .env has, else none); naming one switches to it |
 | `--database-url` |  |  |  | your own Postgres (direct/session URL); default: bundled Postgres |
 | `--force` |  |  |  | replace the values init manages (the database password is kept) |
 | `--no-start` |  |  |  | ./studio.sh only: do not run `up` afterwards |

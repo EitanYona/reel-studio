@@ -170,7 +170,7 @@ async function doAction(a, need) {
   if (a.do === "terminal" && !a.api) return showCommand(a);
   if (a.confirm && !(await confirmBox({ title: `${a.label}?`, text: need ? need.what : "", ok: a.label }))) return;
   if (a.api) {
-    const res = await attempt(() => post(a.api, a.body || {}), a.do === "terminal" ? null : "Done.");
+    const res = await attempt(() => post(a.api, a.body || {}), a.do === "terminal" ? null : (r) => r?.note || "Done.");
     if (res && res.url) { window.open(res.url, "_blank", "noopener"); toast("Sign in in the new window. This page picks it up when you are done."); }
     if (a.open) openRef(a.open);
     return refresh();
@@ -218,14 +218,14 @@ function sidebar() {
     h("a", { class: on("calendar"), href: "#/calendar" }, icon(ICONS.cal), h("span", { class: "grow" }, "Publishing calendar")),
     h("a", { class: route[0] === "settings" && route[1] === "connections" ? "nav on" : "nav", href: "#/settings/connections" }, icon(ICONS.link), h("span", { class: "grow" }, "Connections"),
       (d?.needs || []).some((n) => n.kind === "account_signed_out") ? h("span", { class: "ndot" }) : null),
-    h("a", { class: route[0] === "settings" && route[1] !== "connections" ? "nav on" : "nav", href: "#/settings/general" }, icon(ICONS.gear), h("span", { class: "grow" }, "Settings")),
     h("span", { class: "head" }, "Channels"),
     (d?.channels || []).map((c, i) => h("a", { class: `${route[0] === "channel" && route[1] === c.slug ? "nav on" : "nav"} chan`, href: `#/channel/${c.slug}` },
       h("span", { class: `cdot c${i % 8}` }), h("span", { class: "grow" }, c.name),
       (c.flags || []).length ? h("span", { class: `flag${c.flags.some((f) => ["account_signed_out", "story_failed"].includes(f)) ? " red" : ""}` },
         flagWord[c.flags.find((f) => f !== "off") || c.flags[0]] || "") : null)),
     h("a", { class: "nav chan", href: RS.setup || "http://localhost:4019/?mode=channel", target: "_blank", rel: "noopener",
-      title: "Opens the setup chat (./setup.sh --gui) to add a channel" }, h("span", { class: "grow faint" }, "+ New channel"))));
+      title: "Opens the setup chat (./setup.sh --gui) to add a channel" }, h("span", { class: "grow faint" }, "+ New channel")),
+    h("a", { class: `${route[0] === "settings" && route[1] !== "connections" ? "nav on" : "nav"} side-foot`, href: "#/settings/general" }, icon(ICONS.gear), h("span", { class: "grow" }, "Settings"))));
 }
 function topbar(crumbs) {
   const d = RS.data;
@@ -254,11 +254,14 @@ function roccoSays(d) {
   else if (n.length > 1) parts.push(`${n.length} things need you: ${n.slice(0, 2).map((x) => x.title.toLowerCase()).join(n.length > 2 ? ", " : " and ")}${n.length > 2 ? " and more" : ""}.`);
   else if (!f.lines_on) parts.push("Every line is off. Turn one on and I start making videos.");
   else parts.push("Nothing needs you. I'm taking five until the next video is done.");
-  return h("div", { class: "rocco" }, h("img", { src: "/static/rocco-head.png", alt: "" }), h("div", {}, h("b", {}, "Rocco says"), parts.join(" ")));
+  // Pose follows the state; only poses that exist in static/ (no nap or fix art yet).
+  const pose = n.length ? "read" : !f.lines_on ? "wave" : busy ? "think" : "cheer";
+  return h("div", { class: "rocco" }, h("img", { src: `/static/rocco-${pose}.png`, alt: "" }),
+    h("div", {}, h("span", { class: "rocco-label" }, "Rocco says"), h("p", {}, parts.join(" "))));
 }
 function figures(d) {
   const f = d.figures || {};
-  const fig = (label, big, small, onclick, alert) => h("button", { class: `fig${alert ? " alert" : ""}`, onclick }, h("span", {}, label), h("b", {}, big, small ? h("small", {}, small) : null));
+  const fig = (label, big, small, onclick, alert) => h("button", { class: `fig${alert ? " fig-hot" : ""}`, onclick }, h("span", {}, label), h("b", {}, big, small ? h("small", {}, small) : null));
   return h("div", { class: "figs" },
     fig("Autopilot", `${f.lines_on} of ${f.lines}`, "lines on", () => (location.hash = "#/floor/lines")),
     fig("Made today", `${f.made_today}`, f.planned_today ? `of ${f.planned_today}` : "", () => (location.hash = "#/floor/table")),
@@ -416,7 +419,7 @@ async function upnextTab() {
   const lines = data.lines || [];
   const pick = h("select", { "aria-label": "Line" }, lines.filter((l) => !l.series).map((l) => h("option", { value: l.channel }, l.name)));
   const input = h("input", { placeholder: "Add an idea: “why the sky on Mars is blue at sunset”", "aria-label": "New idea" });
-  const add = async () => { if (!input.value.trim()) return; await attempt(() => post("/api/topics/add", { channel: pick.value, topic: input.value, to: 1 }), "Added. It is made next."); input.value = ""; rerender(); };
+  const add = async () => { if (!input.value.trim()) { input.focus(); toast("Type an idea in the box first."); return; } await attempt(() => post("/api/topics/add", { channel: pick.value, topic: input.value, to: 1 }), "Added. It is made next."); input.value = ""; rerender(); };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
   const rerender = async () => { const fresh = await upnextTab(); box.replaceWith(fresh); };
   box.replaceChildren(h("div", { style: "display:contents" },

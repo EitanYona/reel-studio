@@ -165,7 +165,7 @@ function screen({ who, q, help, body, primary, secondary, backTo = true, side = 
   $("body").classList.toggle("solo", solo);
   const main = $("main");
   const kids = [];
-  if (who !== false) kids.push(el("div", { class: "who" }, el("img", { src: "/static/rocco-head.png", alt: "" }),
+  if (who !== false) kids.push(el("div", { class: "who" }, el("img", { src: "/static/rocco-wave.png", alt: "" }),
     typeof who === "string" || who === undefined ? el("span", {}, who || "Rocco") : who));
   if (q) kids.push(el("h1", { class: "q" }, q));
   if (help) kids.push(el("p", { class: "help" }, help));
@@ -238,7 +238,7 @@ function renderSide(kind) {
   if (kind === "none") return side.replaceChildren();
   if (kind === "telegram") {
     return side.replaceChildren(el("div", { class: "phone" }, el("div", { class: "tg" },
-      el("div", { class: "hd" }, el("img", { src: "/static/rocco-head.png", alt: "" }), el("div", {}, el("b", {}, "reel-studio"), el("br"), el("span", { class: "note" }, "bot"))),
+      el("div", { class: "hd" }, el("img", { src: "/static/rocco-wave.png", alt: "" }), el("div", {}, el("b", {}, "reel-studio"), el("br"), el("span", { class: "note" }, "bot"))),
       el("div", { class: "ms" },
         el("div", { class: "m" }, el("b", {}, "🎬 Episode 2 is ready"), el("br"), el("span", {}, `${channelName()} · ${S.ans.story || "your first story"}`), el("i")),
         el("div", { class: "m" }, el("b", {}, "✅ Posted"), el("br"), el("span", {}, "Episode 1 is live on YouTube")),
@@ -616,7 +616,7 @@ function openDrawer(ta) {
         closeDrawer();
         SCREENS.channel();
       } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; input.focus(); } }, "Make it darker")))
-      : el("div", { class: "bub " + t.role }, t.text)));
+      : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null }, t.text)));
     msgs.scrollTop = msgs.scrollHeight;
   };
   const send = async (e) => {
@@ -629,9 +629,15 @@ function openDrawer(ta) {
     const w = waitRow("Claude is thinking");
     msgs.append(w.node);
     try {
-      const r = await quick("idea_chat", { turns: drawerTurns.map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
+      const r = await quick("idea_chat", { turns: drawerTurns.filter((t) => !t.error).map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
       drawerTurns.push(r.draft ? { role: "claude", text: r.reply || "Here's a draft for your channel:", draft: r.draft } : { role: "claude", text: r.reply || "Tell me more." });
-    } catch (err) { drawerTurns.push({ role: "claude", text: `That didn't work: ${err.error || err}. Try again.` }); }
+    } catch (err) {
+      // Claude not connected (the fake LLM): say so with the fix. Error bubbles are never sent back as Claude turns.
+      const off = /isn't connected/i.test(err.error || "");
+      drawerTurns.push({ role: "claude", error: true, text: off
+        ? `${err.error}. Nothing here was answered by Claude. To connect it, run: ${err.hint || "./studio.sh auth claude-code"}`
+        : `That didn't work: ${err.error || err}.${err.hint ? ` ${err.hint}.` : ""} Try again.` });
+    }
     w.node.remove();
     draw();
   };
@@ -790,11 +796,18 @@ SCREENS.skillok = () => {
     }
     if (!live(gen)) return;
     const checks = r.checks || [];
-    const ok = checks.every((c) => c.ok);
+    // only the required checks block; the others are notes (a ✗ there would read as a failure)
+    const ok = r.passed !== undefined ? !!r.passed : checks.filter((c) => c.required !== false).every((c) => c.ok);
+    const LABEL = { skill_md: "The skill", agent_workers: "Video workers", format: "Video shape", follows_folder: "Changes" };
     $("main").querySelector(".q").textContent = ok ? `${a.skillName} is ready.` : `${a.skillName} needs a look.`;
-    holder.append(el("div", { class: "plan" }, checks.map((c) => el("div", { class: "pl", style: "grid-template-columns:120px 1fr auto" },
-      el("span", {}, c.name), el("span", {}, c.detail || "", c.fix && !c.ok ? el("div", { class: "note" }, c.fix) : null),
-      el("span", { class: c.ok ? "okt" : "badt" }, c.ok ? "✓" : "✗")))),
+    holder.append(el("div", { class: "plan" }, checks.map((c) => {
+      const note = !c.ok && c.required === false;
+      const mark = c.ok ? el("span", { class: "okt" }, "✓") : note ? el("span", { class: "note", title: "Good to know, not a problem" }, "i")
+        : el("span", { class: "badt" }, "✗");
+      const fix = c.fix && !c.ok ? el("div", { class: "note" }, note ? "" : "Fix: ", el("code", {}, c.fix)) : null;
+      return el("div", { class: "pl", style: "grid-template-columns:120px 1fr auto" },
+        el("span", {}, LABEL[c.name] || c.name), el("span", {}, c.detail || "", fix), mark);
+    })),
       el("p", { class: "note", style: "margin-top:14px" }, "Your skill can be swapped any time in the channel settings. Built-in looks stay one click away."));
     if (ok) setPrimary("Continue", async () => {
       setPrimary("Saving…", null, true);

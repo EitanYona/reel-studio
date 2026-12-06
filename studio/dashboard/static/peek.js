@@ -214,7 +214,7 @@ RS.settingsPage = async function (tab) {
   const body = tab === "connections" ? await connections() : tab === "channels" ? channelsTab() : tab === "notifications" ? await notifications()
     : tab === "budget" ? budgetTab() : tab === "workers" ? workersTab() : generalTab();
   return h("div", {}, RS.topbarFor("Settings"), h("div", { class: "page" }, h("h1", { class: "title" }, TABS.find((t) => t[0] === tab)?.[1] || "Settings"),
-    h("div", { class: "tabs" }, h("span", { class: "dim", style: "padding:6px 10px 6px 0" }, "Studio"), TABS.map(([k, w]) => h("a", { href: `#/settings/${k}`, class: tab === k ? "on" : "" }, w))), body));
+    h("div", { class: "tabs" }, TABS.map(([k, w]) => h("a", { href: `#/settings/${k}`, class: tab === k ? "on" : "" }, w))), body));
 };
 function generalTab() {
   const d = RS.data || {};

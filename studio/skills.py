@@ -344,9 +344,8 @@ def check(source: str, fmt: str = "shorts", docker: Any = None, fetched: Path | 
         follows = not is_url(source)
         checks.append({
             "name": "follows_folder", "ok": False, "required": False,
-            "detail": ("reel-studio copies the skill into channels/<slug>/skill/ when the channel is made; "
-                       + ("later edits in this folder reach the next video after the update command"
-                          if follows else "later pushes to the repo reach the next video after the update command")),
-            "fix": "./studio.sh channel create <slug> ... --skill " + source + " --update"})
+            "detail": ("The channel keeps its own copy of this skill. When you change the skill"
+                       + (" here" if follows else " in its repo") + ", run this once and the next video uses it:"),
+            "fix": "./studio.sh channel create <slug> --skill " + source + " --update"})
     passed = all(c["ok"] for c in checks if c["required"])
     return {"passed": passed, "skill": skill, "format": fmt, "checks": checks}

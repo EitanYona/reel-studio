@@ -92,12 +92,20 @@ def cmd_init(args, out: Out) -> int:
         wanted.update(COMPOSE_PROFILES="", DATABASE_URL=args.database_url)
     elif not envfile.is_set(env, "DATABASE_URL"):
         wanted.update(COMPOSE_PROFILES="db", DATABASE_URL=f"postgresql://studio:{password}@postgres:5432/studio")
+    # a provider named on the command line is a choice: it replaces the old one (switching from the fake
+    # LLM to Claude must work without --force); one not named keeps what .env has, else the default
+    chosen = {k: v for k, v in (("LLM_PROVIDER", args.llm), ("TTS_PROVIDER", args.tts),
+                                ("PUBLISH_PROVIDER", args.publish)) if v}
+    args.llm = args.llm or env.get("LLM_PROVIDER") or "claude-code"
+    args.tts = args.tts or env.get("TTS_PROVIDER") or "kokoro"
+    args.publish = args.publish or env.get("PUBLISH_PROVIDER") or "none"
     wanted.update(LLM_PROVIDER=args.llm, TTS_PROVIDER=args.tts, PUBLISH_PROVIDER=args.publish)
     if created:
         envfile.write_text(path, f"# Written by `studio init` on {datetime.now():%Y-%m-%d %H:%M}. "
                                  "Secrets: ./studio.sh auth ... (never commit this file)\n")
     # COMPOSE_PROFILES may be legitimately empty: treat "present" as set for it
-    present = {k for k in wanted if envfile.is_set(env, k) or (k == "COMPOSE_PROFILES" and k in env)}
+    present = {k for k in wanted if (envfile.is_set(env, k) or (k == "COMPOSE_PROFILES" and k in env))
+               and k not in chosen}
     if args.force:
         written = envfile.set_keys(path, wanted)
     else:
@@ -630,9 +638,9 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(sub, "init", cmd_init, "Write .env: generated database password and URL, provider choices",
              "Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and never "
              "printed unless --force. Reports which secrets are still missing and the command for each.")
-    p.add_argument("--llm", choices=LLMS, default="claude-code", help="LLM provider")
-    p.add_argument("--tts", choices=TTSS, default="kokoro", help="voice provider")
-    p.add_argument("--publish", choices=PUBLISHERS, default="none", help="publishing provider")
+    p.add_argument("--llm", choices=LLMS, default=None, help="LLM provider (default: what .env has, else claude-code); naming one switches to it")
+    p.add_argument("--tts", choices=TTSS, default=None, help="voice provider (default: what .env has, else kokoro); naming one switches to it")
+    p.add_argument("--publish", choices=PUBLISHERS, default=None, help="publishing provider (default: what .env has, else none); naming one switches to it")
     p.add_argument("--database-url", help="your own Postgres (direct/session URL); default: bundled Postgres")
     p.add_argument("--force", action="store_true", help="replace the values init manages (the database "
                    "password is kept)")

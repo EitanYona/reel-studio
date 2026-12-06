@@ -4,6 +4,7 @@ Every provider may also expose `check() -> str` (raises on failure), used by `st
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
@@ -22,6 +23,34 @@ def _pick(settings: dict[str, Any], section: str, valid: tuple[str, ...]) -> tup
     if name not in valid:
         raise ValueError(f"unknown {section}.provider {name!r}; valid: {', '.join(valid)}")
     return name, conf
+
+
+CONNECT_CLAUDE = "./studio.sh auth claude-code, then ./studio.sh init --llm claude-code"
+
+
+class ClaudeNotConnected(RuntimeError):
+    """The install runs the fake LLM (LLM_PROVIDER=fake), so a feature that shows Claude's answer to a
+    person has nothing real to show. Carries the fix as `hint` (the CLI prints it)."""
+
+    hint = CONNECT_CLAUDE
+
+    def __init__(self) -> None:
+        super().__init__("Claude isn't connected: this install uses the fake LLM (LLM_PROVIDER=fake), "
+                         "which only gives canned test text")
+
+
+def fake_llm_allowed() -> bool:
+    """STUDIO_FAKE_LLM=1 (tests, demos) lets Claude-facing features use the fake LLM's canned text."""
+    return os.environ.get("STUDIO_FAKE_LLM") == "1"
+
+
+def make_claude(settings: dict[str, Any]) -> LLM:
+    """make_llm for features whose answer a person reads as Claude's (idea chat, refine, channel parse,
+    topic ideas, research, season bibles). Raises ClaudeNotConnected on the fake LLM unless
+    STUDIO_FAKE_LLM=1, so canned text is never passed off as a real answer."""
+    if (settings.get("llm") or {}).get("provider") == "fake" and not fake_llm_allowed():
+        raise ClaudeNotConnected()
+    return make_llm(settings)
 
 
 def make_llm(settings: dict[str, Any]) -> LLM:
