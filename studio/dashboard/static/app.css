@@ -564,3 +564,13 @@ button.tlhead:hover { background: var(--hover); }
 .day.canadd { cursor: copy; }
 .day.canadd:hover { background: var(--hover); outline: 1px solid var(--accent); outline-offset: -1px; }
 .day.canadd .pi, .day.canadd button { cursor: pointer; }
+/* drag like the design (owner 2026-12-06): the target hour lights blue with a ghost card and a "Move to …" pill */
+.tcell.drop { background: var(--blue-bg); outline: 1px solid var(--blue); outline-offset: -1px; border-radius: 4px; }
+.tcell .tlguide { position: absolute; top: auto; bottom: 4px; left: 50%; right: auto; transform: translateX(-50%); border: 1px solid var(--blue); border-radius: 6px; background: var(--blue-bg); color: var(--text); font: 500 11.5px var(--sans); padding: 2px 8px; z-index: 5; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; }
+.tcell .tlguide.bad { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+.tghost { pointer-events: none; border-color: var(--blue) !important; border-left-color: var(--blue) !important; box-shadow: 0 8px 20px rgba(0, 0, 0, .5); transform: rotate(-1.5deg); opacity: .95; }
+.tp.saving { opacity: .7; border-style: dashed; }
+.tl .tp b, .tl .tp span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1279px) { .tlside { grid-template-columns: minmax(0, 1fr); } .tltray { border-left: 0; border-top: 1px solid var(--line); } }
+.tcell.drop, .tcell.nodrop { z-index: 6; }
+.tcell .tlguide { bottom: calc(100% + 4px); max-width: none; white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
