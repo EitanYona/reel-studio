@@ -157,7 +157,9 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     assert code == 200 and "HttpOnly" in hdrs["Set-Cookie"] and "Secure" in hdrs["Set-Cookie"]
     cookie = hdrs["Set-Cookie"].split(";")[0]
     assert call(port, "/", headers={"Cookie": cookie})[0] == 200
-    assert call(port, "/api/hello", headers={"Cookie": cookie})[0] == 200
+    code, _, out = call(port, "/api/hello", headers={"Cookie": cookie})
+    assert code == 200 and json.loads(out)["user"] == "o@example.com"
+    assert json.loads(call(port, "/api/hello", host="localhost:4020")[2])["user"] is None
     assert json.loads(call(port, "/auth/state", headers={"Cookie": cookie})[2])["signed_in"] is True
 
     code, hdrs, _ = call(port, "/auth/logout", method="POST", body={}, headers={"Cookie": cookie})

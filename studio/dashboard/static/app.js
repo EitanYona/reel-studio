@@ -60,7 +60,7 @@ const icon = (d) => { const s = document.createElementNS("http://www.w3.org/2000
   s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2.2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
   s.setAttribute("aria-hidden", "true"); for (const p of d.split("|")) { const e = document.createElementNS("http://www.w3.org/2000/svg", "path"); e.setAttribute("d", p); s.append(e); } return s; };
 const ICONS = { floor: "M3 20V10l6 4v-4l6 4V5h6v15z", cal: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4",
-  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1z" };
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", out: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4|M10 17l5-5-5-5|M15 12H3", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1z" };
 
 // ---------- talking to the server ----------
 async function api(path) {
@@ -71,7 +71,11 @@ async function api(path) {
 }
 async function hello() {
   const d = await api("/api/hello");
-  RS.token = d.token; RS.setup = d.setup;
+  RS.token = d.token; RS.setup = d.setup; RS.user = d.user || null;
+}
+async function signOut() {      // the public address only (studio/dashboard/auth.py); localhost has no login
+  try { await fetch("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) { /* gone anyway */ }
+  location.replace("/login");
 }
 async function post(path, body, raw) {
   if (!RS.token) await hello();
@@ -225,7 +229,9 @@ function sidebar() {
         flagWord[c.flags.find((f) => f !== "off") || c.flags[0]] || "") : null)),
     h("a", { class: "nav chan", href: RS.setup || "http://localhost:4019/?mode=channel", target: "_blank", rel: "noopener",
       title: "Opens the setup chat (./setup.sh --gui) to add a channel" }, h("span", { class: "grow faint" }, "+ New channel")),
-    h("a", { class: `${route[0] === "settings" && route[1] !== "connections" ? "nav on" : "nav"} side-foot`, href: "#/settings/general" }, icon(ICONS.gear), h("span", { class: "grow" }, "Settings"))));
+    h("a", { class: `${route[0] === "settings" && route[1] !== "connections" ? "nav on" : "nav"} side-foot`, href: "#/settings/general" }, icon(ICONS.gear), h("span", { class: "grow" }, "Settings")),
+    RS.user ? h("button", { class: "nav signout", type: "button", title: `Signed in as ${RS.user}`, onclick: signOut },
+      icon(ICONS.out), h("span", { class: "grow" }, "Sign out")) : null));
 }
 function topbar(crumbs) {
   const d = RS.data;

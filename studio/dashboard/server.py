@@ -3,7 +3,8 @@ changes things only through the same functions and commands as the CLI (AGENTS.m
 
 Reads (GET):
   /                           the page (static/index.html, app.css, app.js)
-  /api/hello                  {"token"}: the per-run token every write must carry (X-Studio-Token)
+  /api/hello                  {"token", "user"}: the per-run token every write must carry (X-Studio-Token);
+                              user: the signed-in email on the public address (null on localhost)
   /api/status                 every video by status (status.overview) + the top figures + needs
   /api/needs                  what needs you (studio/needs.py)
   /api/videos[?stage&channel&since]   every video (Table; cli_floor.videos)
@@ -661,7 +662,8 @@ def make_handler(app: App):
                 if path.startswith("/oauth/") or path.startswith("/api/accounts"):
                     return self._connect(_connect_web(), "GET", path, query)
                 if path == "/api/hello":
-                    return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel"},
+                    return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel",
+                                       "user": self._who() if self._public() else None},
                                       extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"
                                                            + ("; Secure" if self._public() else "")})
                 if m := MEDIA.match(path):
