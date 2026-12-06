@@ -87,6 +87,9 @@ run_plain() {
     case "$a" in --from-env=*) envs+=(-e "${a#--from-env=}") ;; esac
     prev="$a"
   done
+  # the usage-count off switches (docs/telemetry.md), when set in the shell
+  [ -z "${STUDIO_TELEMETRY:-}" ] || envs+=(-e STUDIO_TELEMETRY)
+  [ -z "${DO_NOT_TRACK:-}" ] || envs+=(-e DO_NOT_TRACK)
   docker run --rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     --add-host host.docker.internal:host-gateway \
     -v "$PWD:/repo" -w /repo -e STUDIO_CONFIG=/repo/studio.yaml \
