@@ -86,12 +86,12 @@ def test_helper_runs_tell_studio_sh_to_leave_the_start_to_it(monkeypatch):
         return subprocess.CompletedProcess(args, 0, stdout='{"ok": true}\n', stderr="")
     monkeypatch.setattr(channelhost.subprocess, "run", fake_run)
     assert channelhost.run_studio("/r", ["channel", "look", "s"])["ok"]
-    assert seen["STUDIO_CHANNEL_HELPER"] == "1"
+    assert seen["STUDIO_AGENT_FOLLOW"] == "0"
 
 
 # ---------- studio.sh agent_workers_follow, with docker and up stubbed ----------
 
-def follow(tmp_path, *, running, skill, agents, helper=False):
+def follow(tmp_path, *, running, skill, agents, caller_starts=False):
     """Run studio.sh's agent_workers_follow alone; returns (did it start up, what it said)."""
     script = (ROOT / "studio.sh").read_text()
     body = script[script.index("agent_workers_follow() {"):]
@@ -105,7 +105,7 @@ def follow(tmp_path, *, running, skill, agents, helper=False):
         f"uses_skill() {{ {'true' if skill else 'false'}; }}",
         f"agent_running() {{ {'true' if agents else 'false'}; }}",
         body, "agent_workers_follow", "wait", "echo done"])
-    env = dict(os.environ, STUDIO_CHANNEL_HELPER="1" if helper else "0")
+    env = dict(os.environ, STUDIO_AGENT_FOLLOW="0" if caller_starts else "1")
     out = subprocess.run(["bash", "-c", sh], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=20)
     assert out.returncode == 0 and out.stdout.strip() == "done", out.stderr
     return (tmp_path / "started").exists(), out.stderr
@@ -119,7 +119,47 @@ def test_follow_starts_up_when_a_running_stack_has_no_agent_workers(tmp_path):
 @pytest.mark.parametrize("kw", [dict(running=False, skill=True, agents=False),   # up starts them later
                                 dict(running=True, skill=False, agents=False),   # no skill channel
                                 dict(running=True, skill=True, agents=True),     # already running
-                                dict(running=True, skill=True, agents=False, helper=True)])  # the helper does it
+                                dict(running=True, skill=True, agents=False, caller_starts=True)])  # helper, setup chat
 def test_follow_does_nothing_otherwise(tmp_path, kw):
     started, said = follow(tmp_path, **kw)
     assert not started and said == ""
+
+
+
+def fn(script, name):
+    body = script[script.index(f"{name}() {{"):]
+    return body[:body.index("\n}\n") + 3]
+
+
+def channel_cmd(tmp_path, argv, ok=True):
+    """Run studio.sh's cmd_channel_with_skill with the CLI, fetching and docker stubbed; did it start up?"""
+    script = (ROOT / "studio.sh").read_text()
+    (tmp_path / "studio.sh").write_text("#!/bin/sh\necho up >started\n")
+    os.chmod(tmp_path / "studio.sh", 0o755)
+    sh = "\n".join([
+        "set -euo pipefail",
+        'say() { printf "%s\\n" "$*" >&2; }',
+        'has_flag() { local f="$1" a; shift; for a in "$@"; do [ "$a" = "$f" ] && return 0; done; return 1; }',
+        f"run_plain() {{ {'true' if ok else 'false'}; }}",
+        "ensure_image() { :; }", 'fetch_skill() { mkdir -p "$2"; }', "cleanup_skill_stage() { :; }",
+        "stack_running() { true; }", "uses_skill() { true; }", "agent_running() { false; }",
+        fn(script, "cmd_channel_with_skill"), fn(script, "agent_workers_follow"),
+        "cmd_channel_with_skill " + " ".join(argv) + " || exit 3", "wait", "echo done"])
+    env = dict(os.environ, STUDIO_AGENT_FOLLOW="1")
+    out = subprocess.run(["bash", "-c", sh], cwd=tmp_path, capture_output=True, text=True, env=env, timeout=20)
+    assert out.stdout.strip() == ("done" if ok else ""), out.stderr
+    return (tmp_path / "started").exists()
+
+
+@pytest.mark.parametrize("argv", [["create", "space", "--skill", "./lemo"], ["look", "space", "--skill=./lemo"],
+                                  ["look", "space", "--skill", "x", "--skill-from", "stage/src"]])
+def test_a_skill_change_starts_the_agent_workers(tmp_path, argv):
+    assert channel_cmd(tmp_path, argv)
+
+
+def test_no_skill_starts_nothing(tmp_path):
+    assert not channel_cmd(tmp_path, ["look", "space", "--look", "ocean"])
+
+
+def test_a_failed_change_starts_nothing(tmp_path):
+    assert not channel_cmd(tmp_path, ["create", "space", "--skill", "./lemo"], ok=False)

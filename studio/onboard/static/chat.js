@@ -609,7 +609,7 @@ function channelParams() {
   return { slug: S.slug || undefined, niche: a.niche, idea: a.text || a.niche, audience: a.audience || "everyone",
     language: a.language || "en", telling: a.telling, format: a.format === "series" ? "series" : "shorts",
     per_day: a.perDay, episodes: a.format === "series" ? a.episodes : undefined, platforms: a.platforms,
-    look: a.look || undefined, skill: a.skill || undefined, voice: a.voice || undefined };
+    look: a.look || undefined, skill: a.skill || undefined, voice: a.voice || undefined, up_later: MODE === "setup" || undefined };
 }
 // ---- the head start: from the end of the channel chat, the slow work runs while the user answers ----
 // The channel is made, Claude researches the niche and proposes the first ideas, then writes the first
@@ -623,6 +623,7 @@ function preStart() {
   PRE.chan = S.slug ? Promise.resolve() : run("channel_create", channelParams()).then((r) => {
     S.slug = r.channel || S.slug;
     S.endingLines = r.ending_lines || S.endingLines;
+    skillChannelMade();
     save();
   });
   const ideas = { t0: Date.now(), cur, promise: (async () => {
@@ -675,11 +676,15 @@ async function waitPre(where, pre, title, flavour, opts = {}) {
   })();
   try { return await pre.promise; } finally { on = false; if (w.stop) w.stop(); w.node.remove(); }
 }
+// a skill renders on agent workers, which up starts only for a skill channel: if the studio began
+// starting before this channel had its skill, start it again at the end (as for a new key)
+function skillChannelMade() { if (MODE === "setup" && S.ans.skill && S.upJob) S.upStale = true; }
 async function saveChannel(where, title) {
   if (PRE.chan && !S.slug) { try { await PRE.chan; } catch (_) { /* made below */ } }
   const r = await work(where, title || (S.slug ? "Saving the channel" : "Making your channel"), "channel_create", channelParams());
   S.slug = r.channel || S.slug;
   S.endingLines = r.ending_lines || S.endingLines;
+  skillChannelMade();
   save();
   renderSide("phone");
   return r;

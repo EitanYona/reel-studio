@@ -78,8 +78,8 @@ def run_studio(repo: str, argv: list[str], timeout: float = TIMEOUT,
     args = [os.path.join(repo, "studio.sh"), *argv]
     if "--json" not in args:
         args.append("--json")
-    # STUDIO_CHANNEL_HELPER: studio.sh leaves starting the agent workers to this helper (skill_switch)
-    env = dict(os.environ, INTERACTIVE="0", STUDIO_CHANNEL_HELPER="1", **(extra_env or {}))
+    # STUDIO_AGENT_FOLLOW=0: studio.sh leaves starting the agent workers to this helper (skill_switch)
+    env = dict(os.environ, INTERACTIVE="0", STUDIO_AGENT_FOLLOW="0", **(extra_env or {}))
     try:
         proc = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=timeout, env=env,
                               stdin=subprocess.DEVNULL)

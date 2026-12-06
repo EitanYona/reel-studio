@@ -180,6 +180,13 @@ def test_channel_create_new_flags():
     assert a[a.index("--telling") + 1] == "narrator" and a[a.index("--language") + 1] == "en"
 
 
+def test_first_setup_leaves_the_agent_workers_to_its_own_up():
+    # the chat's up at the end starts them (upStale in chat.js), so studio.sh must not start a second up
+    spec = build("channel_create", niche="dinos", audience="kids", format="shorts", per_day=1, up_later=True)
+    assert spec.env == {"STUDIO_AGENT_FOLLOW": "0"}
+    assert not build("channel_create", niche="dinos", audience="kids", format="shorts", per_day=1).env
+
+
 def test_eleven_actions_argv():
     assert build("voice_sample", voices=["af_heart"]).argv == ["./studio.sh", "voices", "sample", "af_heart", "--json"]
     assert build("voice_design", describe="a calm narrator with a low voice").argv == \

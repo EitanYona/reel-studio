@@ -703,7 +703,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             argv += ["--voice-later"]
         if p.get("idea"):
             argv += ["--idea", text(p, "idea", 2000)]
-        return Spec(studio(*argv))
+        # first setup: the chat's own up at the end starts the agent workers a skill needs, not studio.sh
+        return Spec(studio(*argv), env={"STUDIO_AGENT_FOLLOW": "0"} if p.get("up_later") else {})
     # -- the first story (10/10b) and the sample (11/11b)
     if name == "research":
         return Spec(studio("topics", "research", slug(p)))

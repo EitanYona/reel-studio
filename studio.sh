@@ -332,10 +332,11 @@ cmd_channel_with_skill() { # channel create|look ... --skill SRC: fetch SRC here
 # A channel that now makes its videos with a skill renders on agent workers, which only up starts. When
 # the stack already runs without them (the channel got its skill after up: the setup chat, the CLI,
 # Claude), start them now, in the background like the dashboard's "Start the agent workers": a skill
-# video would otherwise wait in the queue with nothing to take it. The channel helper starts them
-# itself (studio/channelhost.py), so the dashboard can show "starting".
+# video would otherwise wait in the queue with nothing to take it. STUDIO_AGENT_FOLLOW=0: the caller
+# starts them itself: the channel helper (studio/channelhost.py, so the dashboard shows "starting") and
+# the setup chat (its own up at the end, so two ups never run at once).
 agent_workers_follow() {
-  [ "${STUDIO_CHANNEL_HELPER:-0}" = 1 ] && return 0
+  [ "${STUDIO_AGENT_FOLLOW:-1}" = 0 ] && return 0
   stack_running && uses_skill && ! agent_running || return 0
   say "this channel's videos are made by a skill: starting the agent workers in the background" \
     "(the first time builds their image: a few minutes; progress in .agent-up.log)"
