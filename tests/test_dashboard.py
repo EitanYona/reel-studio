@@ -285,6 +285,7 @@ def test_upnext_added_topics_and_season_channels(db, tmp_path):
     assert not [a for a in out["attention"] if a.get("kind") in ("topics_out", "topics_low")]
 
 
+@needs_db
 def test_upnext_out_of_topics_and_daily_limit(db, tmp_path):
     chans = {"demo": make_channel(tmp_path, topics=("A",))}
     add_story(db, "A", status="done")
