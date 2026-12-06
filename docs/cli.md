@@ -1931,7 +1931,7 @@ Remove an account and sign it out.
 
 Read every connected account and its live posts now.
 
-Saves today's reading (the orchestrator does this once a day by itself). --json: {accounts: [{id, platform, handle, ok, posts, error?, missing?: {scope, unlocks}}], posts}
+Saves today's reading (the orchestrator does this every hour by itself). --json: {accounts: [{id, platform, handle, ok, posts, error?, missing?: {scope, unlocks}}], posts}
 
 ```sh
 ./studio.sh analytics collect [options]

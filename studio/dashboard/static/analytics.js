@@ -8,6 +8,28 @@
   const short = (v) => (v == null ? "—" : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}K` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : String(v));
   const pct = (v) => (v == null ? "—" : `${v}%`);
   const pdot = (p) => h("span", { class: `pdot p-${p}` });
+  // "5 min ago", so anyone can tell how fresh the numbers are
+  const ago = (iso) => {
+    if (!iso) return "";
+    const m = Math.round((Date.now() - new Date(iso)) / 60000);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  };
+  const clockOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  // The line under the title: when the numbers were last updated and when the next update comes.
+  function updatedLine(d) {
+    const r = d.last_run, every = d.every_minutes || 60;
+    const style = "display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);margin:-6px 0 14px";
+    const dot = (c) => h("span", { style: `width:8px;height:8px;border-radius:50%;background:var(${c});display:inline-block` });
+    if (!r) return h("div", { style }, dot("--faint"), "Not updated yet. The studio reads the connected accounts every hour.");
+    if (!r.done) return h("div", { style }, dot("--yellow"), "Updating now… the numbers below are from the last update.");
+    const next = new Date(new Date(r.at).getTime() + every * 60000);
+    const failed = ((r.result || {}).accounts || []).filter((a) => !a.ok);
+    return h("div", { style, title: "Views, likes, comments and followers are read from each connected account every hour." },
+      dot(failed.length ? "--yellow" : "--green"),
+      h("span", {}, "Last updated ", h("b", { style: "color:var(--text);font-weight:600" }, `${when(r.at)}`), ` (${ago(r.at)})`),
+      h("span", { class: "faint" }, `· next update about ${clockOf(next)} · updates every hour`),
+      failed.length ? h("span", { style: "color:var(--yellow)" }, `· ${failed.length} account${failed.length > 1 ? "s" : ""} couldn't be read`) : null);
+  }
 
   RS.an = RS.an || { days: 30, channel: "", platform: "", sort: "posted", dir: -1, cache: {} };
   async function load(q) {
@@ -109,7 +131,7 @@
   function accountTable(accounts) {
     return h("div", { class: "tblwrap" }, h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", {}, "Posts for"), h("th", { class: "num" }, "Followers"),
-        h("th", { class: "num" }, "This week"), h("th", { class: "num" }, "Account views"), h("th", {}, "Read"))),
+        h("th", { class: "num" }, "This week"), h("th", { class: "num" }, "Account views"), h("th", {}, "Last updated"))),
       h("tbody", {}, accounts.map((a) => h("tr", { onclick: () => { location.hash = "#/settings/connections"; } },
         h("td", {}, pdot(a.platform), `${PNAME[a.platform] || a.platform} · ${a.handle}`),
         h("td", {}, (a.channels || []).map(chName).join(", ") || "—"),
@@ -117,7 +139,7 @@
         h("td", { class: `num${a.followers_week > 0 ? " up" : a.followers_week < 0 ? " down" : ""}` },
           a.followers_week == null ? "—" : `${a.followers_week > 0 ? "+" : ""}${n(a.followers_week)}`),
         h("td", { class: "num" }, n(a.views)),
-        h("td", { class: "dim" }, a.status !== "connected" ? "signed out" : a.missing && a.followers == null ? `needs ${a.missing.scope}` : a.read || "not yet"))))));
+        h("td", { class: "dim" }, a.status !== "connected" ? "signed out" : a.missing && a.followers == null ? `needs ${a.missing.scope}` : (a.updated ? `${when(a.updated)} · ${ago(a.updated)}` : "not yet")))))));
   }
 
   // The whole view, for all channels or one (opts.channel).
@@ -137,16 +159,16 @@
       opts.channel ? null : sel("Channel", t.channel, [["", "Channel: all"], ...(RS.data.channels || []).map((c) => [c.slug, c.name])], (v) => { t.channel = v; }),
       sel("Platform", t.platform, [["", "Platform: all"], ...PLATS], (v) => { t.platform = v; }),
       h("span", { class: "sp" }),
-      h("span", { class: "faint small" }, d.last_run ? `Read ${when(d.last_run.at)} · once a day` : "Not read yet: the studio reads the accounts once a day"));
+      null)
     const T = d.totals || {};
     const fig = (label, value, hint) => h("div", { class: "fig", title: hint || "" }, h("span", {}, label), h("b", {}, value));
     const figs = h("div", { class: "figs anfigs" }, fig("Views", short(T.views)), fig("Likes", short(T.likes)), fig("Comments", short(T.comments)),
       fig("Engagement", pct(T.engagement), "likes, comments, shares and saves per 100 views"), fig("Videos posted", n(T.videos)), fig("Avg views a video", short(T.avg_views)));
     const nothing = !d.videos.length && !(d.accounts || []).length;
     const fill = (...kids) => box.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
-    fill(filters, needsNote(d.accounts),
+    fill(updatedLine(d), filters, needsNote(d.accounts),
       nothing ? h("div", { class: "empty" }, h("b", {}, "No numbers yet"),
-        h("p", {}, "Connect an account in ", h("a", { href: "#/settings/connections" }, "Connections"), ". Once videos are live, the studio reads their views, likes and comments every day.")) : [
+        h("p", {}, "Connect an account in ", h("a", { href: "#/settings/connections" }, "Connections"), ". Once videos are live, the studio reads their views, likes and comments every hour.")) : [
         figs,
         h("h2", { class: "sub" }, "Views by posting day"), h("p", { class: "faint small", style: "margin:-4px 0 8px" }, "Today's views of the videos posted each day."),
         h("div", { class: "anbox" }, bars(d.daily || []), legend(d.daily || [])),
@@ -178,9 +200,10 @@
         return h("div", { class: "perfrow" },
           h("div", { class: "perfhead" }, pdot(p.platform), h("b", {}, PNAME[p.platform] || p.platform), h("span", { class: "dim small" }, ` ${p.handle}`),
             h("span", { class: "sp" }), p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener", class: "small" }, "Open ↗") : null),
+          p.updated ? h("p", { class: "faint small", style: "margin:0 0 6px" }, `Last updated ${when(p.updated)} · ${ago(p.updated)} · updates every hour`) : null,
           p.read ? h("div", { class: "perfnums" }, cell("Views", p.views), cell("Likes", p.likes), cell("Comments", p.comments),
             p.shares != null ? cell("Shares", p.shares) : null, p.saves != null ? cell("Saves", p.saves) : null)
-            : h("p", { class: "dim small" }, "Not read yet: the studio reads it within a day."),
+            : h("p", { class: "dim small" }, "Not read yet: the studio reads it within the hour."),
           vs != null ? h("p", { class: `small ${vs >= 1 ? "up" : "dim"}` }, `${vs >= 1 ? `${vs.toFixed(1)}×` : `${Math.round(vs * 100)}% of`} the channel's typical ${PNAME[p.platform]} video (${n(p.typical_views)} views)`) : null,
           p.missing ? h("p", { class: "faint small" }, `${p.missing.unlocks} need ${p.missing.scope}: reconnect the account once reel-studio asks for it.`) : null);
       }));

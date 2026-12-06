@@ -1,11 +1,11 @@
 """Analytics: how every posted video and every connected account is doing.
 
 Read only from the accounts reel-studio posts to itself (studio/connect, the `accounts` table), with
-the access those accounts were given at sign-in. One reading a day: `account_stats` per account and
+the access those accounts were given at sign-in. Read every hour; the latest reading of each day is kept: `account_stats` per account and
 `target_stats` per live post target (migration 012). What an account's access can't read yet is
 written down in raw.missing, so the page can say "reconnect to see this" instead of showing a zero.
 
-collect() reads the platforms; maybe_collect() runs it at most once a day from the orchestrator.
+collect() reads the platforms; maybe_collect() runs it about once an hour from the orchestrator.
 overview() and post_stats() are what the dashboard and `studio analytics show` print.
 """
 from __future__ import annotations
@@ -20,8 +20,8 @@ from psycopg.types.json import Jsonb
 
 log = logging.getLogger(__name__)
 
-LOOKBACK_DAYS = 120          # posts older than this are no longer read every day
-EVERY_HOURS = 20             # maybe_collect: a new run once the last one is this old
+LOOKBACK_DAYS = 120          # posts older than this are no longer read
+EVERY_MINUTES = 59           # maybe_collect: a new run once the last one is this old (ticks are 60 s)
 YT_API = "https://www.googleapis.com/youtube/v3"
 
 # What each platform needs beyond the scopes reel-studio asks for today, and what it unlocks.
@@ -232,14 +232,14 @@ _thread: threading.Thread | None = None
 
 
 def maybe_collect(conn: psycopg.Connection, settings: dict[str, Any], now: datetime | None = None) -> bool:
-    """From the orchestrator tick: start a background run when the last one is EVERY_HOURS old.
+    """From the orchestrator tick: start a background run when the last one is EVERY_MINUTES old.
     Never waits. False when nothing was started."""
     global _thread
     if _thread is not None and _thread.is_alive():
         return False
     now = now or _now()
     last = conn.execute("select max(started_at) as t from analytics_runs").fetchone()["t"]
-    if last and now - last < timedelta(hours=EVERY_HOURS):
+    if last and now - last < timedelta(minutes=EVERY_MINUTES):
         return False
     if not conn.execute("select 1 from accounts where status = 'connected' limit 1").fetchone():
         return False
@@ -260,7 +260,7 @@ def maybe_collect(conn: psycopg.Connection, settings: dict[str, Any], now: datet
 
 # ---------- reading what was saved ----------
 
-LATEST = ("select distinct on (target_id) target_id, day, views, likes, comments, shares, saves, reach"
+LATEST = ("select distinct on (target_id) target_id, day, taken, views, likes, comments, shares, saves, reach"
           " from target_stats order by target_id, day desc")
 
 
@@ -284,7 +284,7 @@ def videos(conn: psycopg.Connection, days: int = 30, channel: str | None = None,
         "select p.id as post_id, p.story_id, p.channel, coalesce(p.posted_at, p.slot_at) as posted,"
         " coalesce(p.title, (select a.meta->>'title' from artifacts a where a.story_id = s.id"
         "  and a.files ? 'script.json' order by a.id desc limit 1), s.topic) as title,"
-        " t.id as target_id, t.platform, t.url, a.handle, l.day, l.views, l.likes, l.comments, l.shares,"
+        " t.id as target_id, t.platform, t.url, a.handle, l.day, l.taken, l.views, l.likes, l.comments, l.shares,"
         " l.saves, l.reach"
         " from post_targets t join posts p on p.id = t.post_id join stories s on s.id = p.story_id"
         " join accounts a on a.id = t.account_id"
@@ -297,7 +297,8 @@ def videos(conn: psycopg.Connection, days: int = 30, channel: str | None = None,
                                           "platforms": []})
         v["platforms"].append({k: r[k] for k in ("target_id", "platform", "url", "handle", "views", "likes",
                                                  "comments", "shares", "saves", "reach")}
-                              | {"read": r["day"].isoformat() if r["day"] else None})
+                              | {"read": r["day"].isoformat() if r["day"] else None,
+                                 "updated": r["taken"].isoformat() if r["taken"] else None})
     for v in out.values():
         for k in ("views", "likes", "comments", "shares", "saves"):
             v[k] = _sum(v["platforms"], k)
@@ -315,7 +316,7 @@ def account_rows(conn: psycopg.Connection, channel: str | None = None) -> list[d
     accs = conn.execute(f"select * from accounts a where {where} order by platform, handle", params).fetchall()
     out = []
     for a in accs:
-        st = conn.execute("select day, followers, views, videos from account_stats where account_id = %s"
+        st = conn.execute("select day, taken, followers, views, videos from account_stats where account_id = %s"
                           " order by day desc limit 1", (a["id"],)).fetchone()
         week = conn.execute("select followers from account_stats where account_id = %s and day <= %s"
                             " and followers is not null order by day desc limit 1",
@@ -326,6 +327,7 @@ def account_rows(conn: psycopg.Connection, channel: str | None = None) -> list[d
                     "avatar_url": a.get("avatar_url"), "channels": chans,
                     "followers": st["followers"] if st else None, "views": st["views"] if st else None,
                     "videos": st["videos"] if st else None, "read": st["day"].isoformat() if st else None,
+                    "updated": st["taken"].isoformat() if st else None,
                     "followers_week": (st["followers"] - week["followers"])
                     if st and st["followers"] is not None and week else None,
                     "missing": missing(a)})
@@ -375,6 +377,7 @@ def overview(conn: psycopg.Connection, channels: dict[str, dict[str, Any]] | Non
             "daily": [{"day": d, **v} for d, v in daily.items()],
             "by_channel": group("channel"), "by_platform": group("platform"),
             "videos": vids, "accounts": account_rows(conn, channel),
+            "every_minutes": EVERY_MINUTES + 1,
             "last_run": {"at": last["started_at"].isoformat(),
                          "done": last["finished_at"].isoformat() if last["finished_at"] else None,
                          "result": last["result"]} if last else None}
@@ -392,7 +395,7 @@ def post_stats(conn: psycopg.Connection, post_id: int) -> dict[str, Any]:
                       " where t.post_id = %s order by t.platform", (post_id,)).fetchall()
     out = []
     for t in ts:
-        hist = conn.execute("select day, views, likes, comments, shares, saves, reach from target_stats"
+        hist = conn.execute("select day, taken, views, likes, comments, shares, saves, reach from target_stats"
                             " where target_id = %s order by day", (t["id"],)).fetchall()
         avg = conn.execute(
             f"select round(avg(l.views)) as v from ({LATEST}) l join post_targets x on x.id = l.target_id"
@@ -402,6 +405,7 @@ def post_stats(conn: psycopg.Connection, post_id: int) -> dict[str, Any]:
         out.append({"platform": t["platform"], "handle": t["handle"], "url": t["url"], "status": t["status"],
                     **{k: last.get(k) for k in ("views", "likes", "comments", "shares", "saves", "reach")},
                     "read": last["day"].isoformat() if last else None,
+                    "updated": last["taken"].isoformat() if last else None,
                     "typical_views": int(avg) if avg is not None else None,
                     "history": [{"day": h["day"].isoformat(), "views": h["views"], "likes": h["likes"],
                                  "comments": h["comments"]} for h in hist],

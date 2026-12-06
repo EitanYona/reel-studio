@@ -231,7 +231,7 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
         refill.check(conn, settings, channels, enabled, notify)
     except Exception:
         log.exception("topic refill check failed")
-    try:                                  # once a day, in the background: views, likes, followers
+    try:                                  # every hour, in the background: views, likes, followers
         from studio import analytics
         analytics.maybe_collect(conn, settings)
     except Exception:

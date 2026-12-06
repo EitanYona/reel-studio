@@ -1,6 +1,6 @@
 """`studio analytics ...`: how the posted videos and connected accounts are doing.
 
-Read from the accounts reel-studio posts to itself (Direct Connect), once a day by the orchestrator,
+Read from the accounts reel-studio posts to itself (Direct Connect), every hour by the orchestrator,
 or now with `analytics collect`. Runs in the stack (database and token store).
 """
 from __future__ import annotations
@@ -70,7 +70,7 @@ def add_parsers(sub, leaf) -> None:
     an = sub.add_parser("analytics", help="Views, likes and followers from the connected accounts")
     asub = an.add_subparsers(dest="analytics_cmd", required=True, metavar="{collect,show}")
     p = leaf(asub, "collect", cmd_analytics_collect, "Read every connected account and its live posts now",
-             "Saves today's reading (the orchestrator does this once a day by itself). --json: "
+             "Saves today's reading (the orchestrator does this every hour by itself). --json: "
              "{accounts: [{id, platform, handle, ok, posts, error?, missing?: {scope, unlocks}}], posts}")
     p.add_argument("--account", type=int, help="only this account id (./studio.sh account list)")
     p = leaf(asub, "show", cmd_analytics_show, "Totals, every video and every account, from the saved readings",
