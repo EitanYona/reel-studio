@@ -159,6 +159,79 @@ RS.fullPage = async function (kind, id) {
   } catch (e) { return h("div", { class: "page" }, h("div", { class: "alert" }, e.message)); }
 };
 
+// ---------- channel page: the Visual (a built-in look or a skill) ----------
+const shortSource = (src) => String(src || "").replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/^.*\/\.claude\/skills\//, "~/.claude/skills/");
+function lookLabel(lk) {
+  if (!lk) return "midnight";
+  return lk.kind === "skill" ? `${lk.skill || "skill"}${lk.style ? ` · ${lk.style}` : ""}` : `${lk.colors} (built-in)`;
+}
+function swatches(lk) {
+  return h("span", { class: "swatches", "aria-hidden": "true" }, [...(lk.palette || []).slice(0, 4), lk.accent].map((c) => h("i", { style: `background:${c}` })));
+}
+async function agentCheck() {   // a skill renders on agent workers: offer to start them when none runs
+  const st = await api("/api/host").catch(() => null);
+  if (!st || st.ok === false || st.agent_workers) return;
+  if (st.starting) { toast("Agent workers are starting. Skill videos render once they're up."); return; }
+  const go = await confirmBox({ title: "Start the agent workers?", text: "Videos made by a skill render on agent workers, and none are running. Starting them takes a few minutes (the first time builds their image).", ok: "Start them" });
+  if (go) await attempt(() => post("/api/host/up", {}), "Starting the agent workers. This takes a few minutes.");
+}
+RS.pickVisual = async function (slug, c) {
+  const data = await api("/api/looks").catch(() => ({ looks: [], skills: [] }));
+  const cur = c.look || { kind: "builtin", colors: "midnight" };
+  const changed = await dialog((box, close) => {
+    const status = h("p", { class: "dim small", role: "status" });
+    let busy = false;
+    const apply = async (args, okText) => {
+      if (busy) return;
+      busy = true; box.classList.add("busy"); status.textContent = args.includes("--skill") ? "Loading the skill… (a GitHub repo can take a minute)" : "Saving…";
+      const r = await attempt(() => run(["channel", "look", slug, ...args]), okText);
+      busy = false; box.classList.remove("busy"); status.textContent = "";
+      if (r) close(r);
+    };
+    const builtins = h("div", { class: "lookgrid" }, data.looks.map((lk) => {
+      const on = cur.kind === "builtin" && cur.colors === lk.name;
+      return h("button", { class: `lookcard${on ? " on" : ""}`, "aria-pressed": String(on), onclick: () => on ? close(null) : apply(["--look", lk.name], `Visual set to ${lk.name}.`) },
+        swatches(lk), h("b", {}, lk.name), h("small", {}, lk.description));
+    }));
+    const skillRow = (name, desc, src, where) => {
+      const on = cur.kind === "skill" && cur.source === src;
+      return h("div", { class: `acct${on ? " on" : ""}` }, h("span", { class: "av" }, "SK"),
+        h("span", {}, name, desc ? h("div", { class: "dim small clamp" }, desc) : null, h("div", { class: "faint small" }, where || shortSource(src))),
+        h("span"), on ? h("span", { class: "tag green" }, "in use")
+          : h("button", { class: "btn sm", onclick: () => apply(["--skill", src], `Visual set to ${name}.`) }, "Use"));
+    };
+    const used = h("div", { class: "list" }, data.skills.map((s) => skillRow(s.name, s.description, s.source, `used by ${s.channels.join(", ")}`)));
+    const local = h("div", { class: "list" }, h("p", { class: "faint small" }, "Looking for video skills on this computer…"));
+    run(["skills", "list"]).then((r) => {
+      const known = new Set(data.skills.map((s) => s.source));
+      const items = (r.skills || []).filter((s) => !known.has(s.path));
+      local.replaceChildren(...(items.length ? items.map((s) => skillRow(s.name, s.description, s.path)) : [h("p", { class: "faint small" }, "No other video skills in ~/.claude/skills.")]));
+    }).catch((e) => local.replaceChildren(h("p", { class: "faint small" }, e.data?.no_host ? "Start ./studio.sh up to list the skills on this computer." : e.message)));
+    const src = h("input", { placeholder: "https://github.com/owner/repo  or  ~/skills/my-look", "aria-label": "Skill folder or GitHub address", style: "width:100%" });
+    const style = h("input", { placeholder: "style (optional), e.g. neon", "aria-label": "Skill style", style: "width:100%;margin-top:6px" });
+    const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } apply(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
+    src.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
+    const tune = cur.kind === "skill" ? (() => {
+      const st = h("input", { value: cur.style || "", placeholder: "the skill's default", "aria-label": "Style", style: "width:160px" });
+      const col = h("select", { "aria-label": "Caption colours" }, data.looks.map((lk) => h("option", { value: lk.name, selected: lk.name === cur.colors }, lk.name)));
+      return h("div", {}, h("h4", {}, "This skill"),
+        h("div", { class: "row" }, h("label", { class: "small" }, "Style ", st), h("label", { class: "small" }, " Caption colours ", col),
+          h("button", { class: "btn sm", onclick: () => apply(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")));
+    })() : null;
+    box.classList.add("wide");
+    box.append(...[h("h3", {}, `Visual for ${c.name}`),
+      h("p", {}, "How this channel's videos look. Videos already rendering finish in the old look; the next ones use the new one."),
+      tune,
+      h("h4", {}, "Built-in looks"), builtins,
+      data.skills.length ? h("h4", {}, "Skills your channels use") : null, data.skills.length ? used : null,
+      h("h4", {}, "Video skills on this computer"), local,
+      h("h4", {}, "Load a new visual"), h("p", { class: "small" }, "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo."), src, style,
+      h("div", { class: "acts" }, status, h("button", { class: "btn", onclick: () => close(null) }, "Close"), h("button", { class: "btn primary", onclick: load }, "Load"))].filter(Boolean));
+  });
+  if (changed && changed.look?.kind === "skill") await agentCheck();
+  return changed;
+};
+
 // ---------- channel page ----------
 RS.channelPage = async function (slug) {
   const c = await api(`/api/channels/${slug}`).catch((e) => ({ error: e.message }));
@@ -185,6 +258,8 @@ RS.channelPage = async function (slug) {
         h("span", {}, "Posting times"), h("span", {}, `${c.slots.join(" · ") || "none"} ${c.timezone}`),
         h("span", {}, "Plans ahead"), h("span", {}, `${c.days_ahead} days`),
         h("span", {}, "Finished videos"), h("span", {}, c.auto ? "Schedule automatically" : "Hold for me"),
+        h("span", {}, "Visual"), h("span", {}, c.look?.kind === "skill" ? h("span", {}, lookLabel(c.look), h("span", { class: "dim small" }, ` skill · ${shortSource(c.look.source)}`)) : lookLabel(c.look), " ",
+          h("button", { class: "btn sm", disabled: c.can.look === false, onclick: () => RS.pickVisual(slug, c).then((r) => { if (r) reload(); }) }, "Change")),
         h("span", {}, "Review"), h("span", {}, c.review_human ? "A person approves each video before it posts" : "Off"),
         h("span", {}, "Daily limit"), h("span", {}, c.budget != null ? money(c.budget) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget(slug).then(reload) }, "Change"))),
       h("h2", { class: "sub" }, "Where it posts"), h("p", { class: "dim small" }, "Turn an account off to stop posting there without disconnecting it."),

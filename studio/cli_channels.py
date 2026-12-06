@@ -556,6 +556,102 @@ def cmd_channel_slots(args, out: Out) -> int:
     return 0
 
 
+def look_of(ch: dict[str, Any]) -> dict[str, Any]:
+    """What a channel's videos look like: {"kind": "builtin"|"skill", "colors", "skill", "source", "style"}."""
+    from studio import skills
+    look = ch.get("look")
+    if isinstance(look, dict) and look.get("skill"):
+        folder = Path(ch["dir"]) / str(look["skill"])
+        return {"kind": "skill", "colors": look.get("colors") or "midnight", "source": look.get("source"),
+                "style": look.get("style"), "skill": skills.skill_name(folder) if (folder / "SKILL.md").is_file() else None,
+                "description": skills.describe(folder) if (folder / "SKILL.md").is_file() else ""}
+    return {"kind": "builtin", "colors": look if isinstance(look, str) and look else "midnight",
+            "source": None, "style": None, "skill": None, "description": ""}
+
+
+def cmd_channel_look(args, out: Out) -> int:
+    """Show or change how a channel's videos look: a built-in look, or a Claude Code skill."""
+    from studio import channelgen, looks, skills
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    skill = (args.skill or "").strip() or None
+    style = args.skill_style.strip() if args.skill_style is not None else None
+    picks = [bool(args.look), bool(skill), bool(args.no_skill)]
+    if sum(picks) > 1:
+        raise CliError("give one of --look, --skill or --no-skill", "e.g. --look ocean, or --skill ~/skills/neon")
+    if args.look and args.look not in looks.LOOKS:
+        raise CliError(f"unknown look {args.look!r}", f"looks: {', '.join(looks.LOOKS)} (./studio.sh looks list)")
+    if args.colors and args.colors not in looks.LOOKS:
+        raise CliError(f"unknown colors {args.colors!r}", f"looks: {', '.join(looks.LOOKS)}")
+    if skill:
+        skill, page_style = skills.resolve_pages(skill)
+        style = style if style is not None else page_style
+    if style and not re.fullmatch(r"[\w .()-]{1,60}", style):
+        raise CliError(f"bad --skill-style {style!r}", "a style name, e.g. scifi-toon")
+    if args.skill_from and not skill:
+        raise CliError("--skill-from needs --skill")
+    cur = look_of(ch)
+    if style is not None and not skill and cur["kind"] != "skill":
+        raise CliError("--skill-style needs a channel made by a skill", "add one with --skill <folder-or-URL>")
+    dest = Path(ch["dir"])
+    skill_dir = dest / skills.SKILL_DIR
+    backup, installed = None, False
+    if skill:
+        try:
+            got = skills.install(skill, skill_dir, Path(args.skill_from) if args.skill_from else None)
+        except skills.SkillError as e:
+            raise CliError(str(e), e.hint) from None
+        except OSError as e:
+            raise CliError(f"cannot write {rel(skill_dir)}: {e.strerror or e}", _write_hint(args.slug, "look")) from None
+        backup, installed = got["backup"], True
+    to_skill = bool(skill) or (cur["kind"] == "skill" and not args.look and not args.no_skill)
+    colors = args.colors or args.look or cur["colors"]
+
+    def change(data: dict[str, Any]) -> None:
+        if to_skill:
+            old = data.get("look") if isinstance(data.get("look"), dict) else {}
+            new = {"colors": colors, "skill": skills.SKILL_DIR, "source": skill or old.get("source")}
+            st = style if style is not None else (None if skill else old.get("style"))
+            if st:
+                new["style"] = st
+            data["look"] = new
+        else:
+            data["look"] = colors
+        pipes = [data.get("pipeline")] + [(b or {}).get("pipeline") for b in (data.get("formats") or {}).values()]
+        for pipe in pipes:
+            if not isinstance(pipe, list):
+                continue
+            for i, e in enumerate(pipe):
+                if not isinstance(e, dict) or e.get("stage") != "render":
+                    continue
+                if to_skill:   # keep a render stage's own model/timeout when it already used a skill
+                    pipe[i] = {**(e if e.get("skill") else {}), **channelgen.skill_render("skill")}
+                else:
+                    pipe[i] = channelgen.skill_render(None)
+
+    try:
+        ch, changed = _edit(ch, change, "look")
+    except BaseException:
+        if installed:
+            skills.restore(skill_dir, backup)
+        raise
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
+    if not to_skill and skill_dir.exists():
+        shutil.rmtree(skill_dir, ignore_errors=True)
+        changed = True
+    now = look_of(ch)
+    out.set(channel=args.slug, look=now, changed=changed or installed)
+    if now["kind"] == "skill":
+        out.say(f"{args.slug}: videos are made by the skill {now['skill']!r}"
+                f"{' (style ' + now['style'] + ')' if now.get('style') else ''}, colours {now['colors']}; from {now['source']}")
+        out.say("videos already rendering finish in the old look; the next renders use this one."
+                " Skills render on agent workers: ./studio.sh up starts them")
+    else:
+        out.say(f"{args.slug}: built-in look {now['colors']}")
+    return 0
+
+
 def cmd_channel_posting(args, out: Out) -> int:
     """Post by itself (auto) or hold every video for you, and on which days."""
     settings = _settings(args)
@@ -1032,7 +1128,7 @@ def cmd_channel_parse(args, out: Out) -> int:
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,telling,ending,website,parse,slots,posting,skill-check,list,on,off,new,templates}")
+                             metavar="{create,show,telling,ending,website,parse,slots,look,posting,skill-check,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
@@ -1121,6 +1217,19 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--remove", action="append", metavar="HH:MM", help="remove a posting time (repeatable)")
     p.add_argument("--set", metavar='"HH:MM,HH:MM"', help="replace all posting times")
     p.add_argument("--format", choices=list(FORMATS), help="which format's times (channels with formats)")
+    p = leaf(csub, "look", cmd_channel_look, "Show or change how a channel's videos look",
+             "A built-in look (--look midnight|ocean|ember|forest|paper), or videos made by a Claude Code "
+             "skill (--skill <folder-or-git-URL[#subdir]>, copied to channels/<slug>/skill/; --skill-style "
+             "picks one style of it; --colors sets the caption and cover colours). --no-skill goes back to "
+             "the built-in look. Videos already rendering finish in the old look. "
+             '--json: {"look": {kind, colors, skill, source, style, description}, "changed"}.')
+    p.add_argument("slug", help="channel")
+    p.add_argument("--look", help="a built-in look (drops the channel's skill)")
+    p.add_argument("--skill", metavar="FOLDER_OR_URL", help="make the videos with this Claude Code skill")
+    p.add_argument("--skill-style", metavar="NAME", help="the skill's style to use ('' clears it)")
+    p.add_argument("--colors", help="built-in colours for captions and covers")
+    p.add_argument("--no-skill", action="store_true", help="back to the built-in look")
+    p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
     p = leaf(csub, "posting", cmd_channel_posting, "Post by itself or hold every video for you; which days",
              "Writes publish.auto (--auto: videos are scheduled by themselves; --hold: each waits for you) "
              "and publish.days (the days the channel posts; all seven: the key is left out). "

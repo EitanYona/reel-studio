@@ -313,6 +313,21 @@ files are in subfolders works when it has exactly one; with several, the error l
 one with `URL#subdir` or the path to that subfolder (from a git URL, the one skill named after the
 repo is picked without asking). Anything without a `SKILL.md` is refused.
 
+Change it later, on its own, with `channel look` (the channel page's **Visual → Change** runs the same):
+
+```bash
+./studio.sh channel look space --look ocean                      # a built-in look (drops the skill)
+./studio.sh channel look space --skill ~/skills/neon --skill-style glow
+./studio.sh channel look space --skill-style "" --colors paper   # tune the skill's style and caption colours
+./studio.sh channel look space --no-skill                        # back to the built-in look
+```
+
+Videos already rendering finish in the old look; every video that has not reached its render step yet
+uses the new one. The dashboard can't write `channels/` itself (the stack mounts it read-only), so
+`./studio.sh up` starts the **channel helper** on your computer (`studio/channelhost.py`, 127.0.0.1:4033,
+a token on every request; `STUDIO_CHANNEL_HOST=0` turns it off). It runs only `channel look`, `channel slots`,
+`channel posting` and `skills list` for the page.
+
 The channel.yaml then has:
 
 ```yaml

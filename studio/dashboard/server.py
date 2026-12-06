@@ -84,8 +84,13 @@ RUNNABLE = {
     "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
     "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
     "notify status", "notify events", "notify test", "publish status", "needs list", "video list",
-    "view save", "view list", "view delete", "topics move",
+    "view save", "view list", "view delete", "topics move", "channel look", "skills list",
 }
+# These change files on this computer (channels/ is read-only in the stack) or read its ~/.claude/skills:
+# the dashboard hands them to the channel helper that ./studio.sh up starts (studio/channelhost.py).
+ON_HOST = {"channel slots", "channel posting", "channel look", "skills list"}
+READS_ONLY = {"channel slots": ("--add", "--remove", "--set"), "channel posting": ("--auto", "--hold", "--days"),
+              "channel look": ("--look", "--skill", "--skill-style", "--colors", "--no-skill")}
 BY_YOU = {"post move", "post book", "post unschedule", "post fill", "post now", "post undo"}
 
 
@@ -177,6 +182,12 @@ class App:
         if not self.has_command(words):
             return {"ok": False, "error": f"this build has no {words!r} command yet",
                     "hint": "update reel-studio (git pull, ./studio.sh up)"}
+        if words in ON_HOST and self._changes(words, argv):
+            data = self.host("POST", "/v1/run", {"argv": argv})
+            if words.startswith("channel "):
+                self.channels(fresh=True)
+            data.setdefault("command", "./studio.sh " + shlex.join(argv))
+            return data
         if words in BY_YOU and "--by" not in argv:
             argv += ["--by", "you"]
         if "--json" not in argv:
@@ -196,6 +207,27 @@ class App:
             self.channels(fresh=True)
         data.setdefault("command", "./studio.sh " + shlex.join([a for a in argv if a != "--json"]))
         return data
+
+    @staticmethod
+    def _changes(words: str, argv: list[str]) -> bool:
+        """Does this command write (or need this computer)? Plain reads run here, in the stack."""
+        flags = READS_ONLY.get(words)
+        return flags is None or any(a.split("=")[0] in flags for a in argv)
+
+    def host(self, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 620.0) -> dict[str, Any]:
+        """A call to the channel helper on this computer (CHANNEL_HOST_URL/TOKEN, set by ./studio.sh up)."""
+        url, token = os.environ.get("CHANNEL_HOST_URL", ""), os.environ.get("CHANNEL_HOST_TOKEN", "")
+        if not url or not token:
+            return {"ok": False, "error": "the channel helper is not running, so the page can't change channel files",
+                    "hint": "run ./studio.sh up on your computer (it starts the helper), then try again", "no_host": True}
+        try:
+            r = httpx.request(method, url.rstrip("/") + path, json=body, timeout=timeout,
+                              headers={"X-Channel-Token": token})
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            return {"ok": False, "error": f"the channel helper did not answer ({type(e).__name__})",
+                    "hint": "run ./studio.sh up on your computer, then try again", "no_host": True}
+        return data if isinstance(data, dict) else {"ok": False, "error": "the channel helper answered oddly"}
 
     def media_path(self, key: str) -> Path:
         """A local file for a storage key: the file itself for local storage, else a cached copy."""
@@ -224,6 +256,11 @@ def _day(text: str | None, default: date) -> date:
         return date.fromisoformat(text) if text else default
     except ValueError:
         return default
+
+
+def _look(ch: dict[str, Any]) -> dict[str, Any]:
+    from studio.cli_channels import look_of
+    return look_of(ch)
 
 
 def make_handler(app: App):
@@ -323,6 +360,8 @@ def make_handler(app: App):
                 from studio import telemetry
                 telemetry.page_event("dashboard", body)
                 return self._json({"ok": True})
+            if path == "/api/host/up":
+                return self._json(app.host("POST", "/v1/up", {}, timeout=10))
             if path == "/api/run":
                 argv = body.get("argv")
                 if isinstance(argv, str):
@@ -494,6 +533,13 @@ def make_handler(app: App):
                 return calendar.post_detail(conn, channels, int(m.group(1)), storage=app.storage)
             if m := CHANNEL.match(path):
                 return self._channel(conn, channels, m.group(1))
+            if path == "/api/host":
+                return app.host("GET", "/health", timeout=10)
+            if path == "/api/looks":
+                from studio import looks
+                return {"looks": [{"name": n, "description": v.get("description", ""), "accent": v.get("accent"),
+                                   "palette": v.get("palette"), "text": v.get("text")} for n, v in looks.LOOKS.items()],
+                        "skills": self._skills_in_use(channels)}
             if path == "/api/connections":
                 return self._connections()
             if path == "/api/views":
@@ -525,6 +571,18 @@ def make_handler(app: App):
                 lines.append(line)
             return lines
 
+        def _skills_in_use(self, channels) -> list[dict[str, Any]]:
+            """Skills the channels already use (one entry per source), to reuse on another channel."""
+            from studio.cli_channels import look_of
+            seen: dict[str, dict[str, Any]] = {}
+            for slug, ch in channels.items():
+                lk = look_of(ch)
+                if lk["kind"] == "skill" and lk.get("source"):
+                    seen.setdefault(lk["source"], {"name": lk["skill"] or lk["source"], "source": lk["source"],
+                                                   "description": lk.get("description") or "", "channels": []})
+                    seen[lk["source"]]["channels"].append(slug)
+            return list(seen.values())
+
         def _channel(self, conn, channels, slug: str) -> dict[str, Any] | None:
             from studio.dashboard import calendar
             ch = channels.get(slug)
@@ -543,8 +601,10 @@ def make_handler(app: App):
                                  for p in pub.get("platforms") or [] if isinstance(p, dict)],
                     "budget": (ch.get("budget") or {}).get("daily_usd"),
                     "review_human": bool((ch.get("review") or {}).get("human")),
+                    "look": _look(ch),
                     "file": f"channels/{slug}/channel.yaml",
                     "can": {"slots": app.has_command("channel slots"), "posting": app.has_command("channel posting"),
+                            "look": app.has_command("channel look"),
                             "accounts": app.has_command("account list")}}
 
         def _connections(self) -> dict[str, Any]:
