@@ -53,6 +53,8 @@ never appear in any output.
 | [`channel parse`](#channel-parse) | Split a free-text channel idea into niche, audience, tone, avoid | stack-write |
 | [`channel slots`](#channel-slots) | Show or change a channel's posting times | plain |
 | [`channel look`](#channel-look) | Show or change how a channel's videos look | plain |
+| [`channel edit`](#channel-edit) | Change single settings of a channel (the rest of channel.yaml stays) | plain |
+| [`channel prompt`](#channel-prompt) | Show, replace or reset a channel's writer or reviewer prompt | plain |
 | [`channel posting`](#channel-posting) | Post by itself or hold every video for you; which days | plain |
 | [`channel skill-check`](#channel-skill-check) | Check a video skill before a channel uses it (host) | host |
 | [`channel list`](#channel-list) | Channels and whether they are on | stack |
@@ -618,6 +620,54 @@ A built-in look (--look midnight|ocean|ember|forest|paper), or videos made by a 
 | `--skill-style` |  |  |  | the skill's style to use ('' clears it) |
 | `--colors` |  |  |  | built-in colours for captions and covers |
 | `--no-skill` |  |  |  | back to the built-in look |
+
+### channel edit
+
+Change single settings of a channel (the rest of channel.yaml stays).
+
+Name, niche, audience, idea, language, narrator voice and speed, pace (--per-day/--per-week), days planned ahead, platforms, script length (--lines MIN-MAX), review rounds and the human review gate. --format limits the format settings to one format (default: every format). --json: {"changed", "settings": {...everything the channel page shows}}.
+
+```sh
+./studio.sh channel edit <slug> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--name` |  |  |  |  |
+| `--niche` |  |  |  |  |
+| `--audience` |  |  |  |  |
+| `--idea` |  |  |  | the channel idea in the creator's words ('' removes it) |
+| `--language` |  |  |  | a language code, e.g. en, he, pt-BR |
+| `--voice` |  |  |  | narrator voice id (./studio.sh voices list) |
+| `--speed` |  |  |  | narration speed, 0.5 to 2.0 |
+| `--per-day` |  |  |  | videos a day (shorts, series) |
+| `--per-week` |  |  |  | videos a week (long) |
+| `--days-ahead` |  |  |  | days of posting times planned ahead, 1 to 30 |
+| `--platforms` |  |  |  | comma list: youtube,tiktok,instagram,facebook |
+| `--lines` |  |  |  | script length in lines, e.g. 4-7 |
+| `--review-rounds` |  |  |  | times the reviewer may send a script back, 0 to 5 |
+| `--human-review` |  |  |  | a person approves each video before it posts |
+| `--no-human-review` |  | `True` |  |  |
+| `--format` |  |  | shorts, long | change only this format's pace, platforms and lines |
+
+### channel prompt
+
+Show, replace or reset a channel's writer or reviewer prompt.
+
+The Markdown prompt file the script (writer) or review (reviewer) stage uses. --set replaces its text, --reset copies the template's again. New scripts use it. --json: {"file", "text", "changed"}.
+
+```sh
+./studio.sh channel prompt <slug> <role> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `role` | yes |  | writer, reviewer | writer or reviewer |
+| `--format` |  |  | shorts, long | which format's prompt (default shorts or the first) |
+| `--set` |  |  |  | the new prompt text |
+| `--reset` |  |  |  | back to the template's prompt |
 
 ### channel posting
 

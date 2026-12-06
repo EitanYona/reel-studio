@@ -652,6 +652,175 @@ def cmd_channel_look(args, out: Out) -> int:
     return 0
 
 
+PLATFORM_NAMES = ("youtube", "tiktok", "instagram", "facebook")
+PROMPT_ROLES = {"writer": "script", "reviewer": "review"}
+
+
+def _fmt_blocks(data: dict[str, Any], fmt: str | None) -> list[tuple[str, dict[str, Any]]]:
+    """(name, block) of channel.yaml's formats to change: --format, else every format (or the top level)."""
+    formats = data.get("formats") or {}
+    if not formats:
+        return [("default", data)]
+    if fmt:
+        if fmt not in formats:
+            raise ValueError(f"no {fmt} format; formats: {', '.join(formats)}")
+        return [(fmt, formats[fmt])]
+    return list(formats.items())
+
+
+def settings_of(ch: dict[str, Any]) -> dict[str, Any]:
+    """Everything the channel settings page shows, from a loaded channel."""
+    from studio import ending
+    fmts = {}
+    for f in (_formats_of(ch) or {"default": None}):
+        view = _view(ch, None if f == "default" else f)
+        pub = view.get("publish") or {}
+        script = next((e for e in view.get("pipeline") or [] if e.get("stage") == "script"), {})
+        fmts[f] = {"per_day": view.get("per_day", view.get("max_per_day")), "per_week": view.get("per_week", view.get("max_per_week")),
+                   "slots": pub.get("slots") or [], "timezone": pub.get("timezone"), "days_ahead": pub.get("days_ahead", 7),
+                   "auto": pub.get("auto", True), "days": pub.get("days"),
+                   "platforms": [p.get("platform") for p in pub.get("platforms") or [] if isinstance(p, dict)],
+                   "lines": script.get("lines"),
+                   "prompts": {r: e.get("prompt") for r, st in PROMPT_ROLES.items()
+                               for e in view.get("pipeline") or [] if e.get("stage") == st and e.get("prompt")}}
+    voice = ch.get("voice") if isinstance(ch.get("voice"), dict) else {}
+    site = ch.get("website") if isinstance(ch.get("website"), dict) else None
+    return {"slug": ch["slug"], "name": ch.get("name") or ch["slug"], "niche": ch.get("niche") or "",
+            "audience": ch.get("audience") or "", "idea": ch.get("idea") or "", "language": ch.get("language") or "en",
+            "voice": {"name": voice.get("name"), "speed": float(voice.get("speed") or 1.0)},
+            "telling": voices.telling(ch), "formats": fmts,
+            "review": {"max_rounds": (ch.get("review") or {}).get("max_rounds", 2), "human": bool((ch.get("review") or {}).get("human"))},
+            "budget": (ch.get("budget") or {}).get("daily_usd"),
+            "ending": ending.of(ch), "website": site, "look": look_of(ch)}
+
+
+def _per(v: int | None, flag: str) -> int | None:
+    if v is not None and not 1 <= v <= 50:
+        raise CliError(f"{flag} must be 1 to 50")
+    return v
+
+
+def cmd_channel_edit(args, out: Out) -> int:
+    """Change single settings of a channel; every other key of channel.yaml stays as it is."""
+    ch, _ = _channel(_settings(args), args.slug)
+    if args.language is not None and not re.fullmatch(r"[a-z]{2}(-[A-Za-z]{2,4})?", args.language):
+        raise CliError(f"bad --language {args.language!r}", "a language code such as en, de or pt-BR")
+    if args.speed is not None and not 0.5 <= args.speed <= 2.0:
+        raise CliError("--speed must be 0.5 to 2.0")
+    if args.days_ahead is not None and not 1 <= args.days_ahead <= 30:
+        raise CliError("--days-ahead must be 1 to 30")
+    if args.review_rounds is not None and not 0 <= args.review_rounds <= 5:
+        raise CliError("--review-rounds must be 0 to 5")
+    _per(args.per_day, "--per-day"), _per(args.per_week, "--per-week")
+    lines = None
+    if args.lines is not None:
+        m = re.fullmatch(r"\s*(\d{1,2})\s*-\s*(\d{1,2})\s*", args.lines)
+        if not m or not 1 <= int(m.group(1)) <= int(m.group(2)) <= 60:
+            raise CliError(f"bad --lines {args.lines!r}", "MIN-MAX script lines, e.g. 4-7")
+        lines = [int(m.group(1)), int(m.group(2))]
+    plats = None
+    if args.platforms is not None:
+        plats = [p.strip().lower() for p in args.platforms.split(",") if p.strip()]
+        bad = [p for p in plats if p not in PLATFORM_NAMES]
+        if bad or not plats:
+            raise CliError(f"bad --platforms {args.platforms!r}", f"a comma list of {', '.join(PLATFORM_NAMES)}")
+    texts = {"name": args.name, "niche": args.niche, "audience": args.audience, "idea": args.idea}
+    for k, v in texts.items():
+        if v is not None and k != "idea" and not v.strip():
+            raise CliError(f"--{k} must not be empty")
+
+    def change(data: dict[str, Any]) -> None:
+        for k, v in texts.items():
+            if v is not None:
+                if k == "idea" and not v.strip():
+                    data.pop("idea", None)
+                else:
+                    data[k] = " ".join(v.split()) if k != "idea" else v.strip()
+        if args.language is not None:
+            data["language"] = args.language
+        if args.voice is not None or args.speed is not None:
+            voice = data.get("voice") if isinstance(data.get("voice"), dict) else {}
+            if args.voice is not None:
+                voice["name"] = args.voice.strip()
+            if args.speed is not None:
+                voice["speed"] = round(float(args.speed), 2)
+            data["voice"] = voice
+        if args.review_rounds is not None:
+            data.setdefault("review", {})["max_rounds"] = args.review_rounds
+        if args.human_review is not None:
+            rv = data.setdefault("review", {})
+            if args.human_review:
+                rv["human"] = True
+            else:
+                rv.pop("human", None)
+        for _, block in _fmt_blocks(data, args.format):
+            if args.per_day is not None:
+                block["per_day" if data.get("formats") else "max_per_day"] = args.per_day
+            if args.per_week is not None:
+                block["per_week" if data.get("formats") else "max_per_week"] = args.per_week
+            if args.days_ahead is not None and isinstance(block.get("publish"), dict):
+                block["publish"].pop("days_ahead", None)          # one value for the channel: the top level
+            if plats is not None:
+                pub = block.setdefault("publish", {})
+                old = {p.get("platform"): p for p in pub.get("platforms") or [] if isinstance(p, dict)}
+                pub["platforms"] = [old.get(p) or {"platform": p} for p in plats]
+            if lines is not None:
+                for e in block.get("pipeline") or []:
+                    if isinstance(e, dict) and e.get("stage") == "script":
+                        e["lines"] = list(lines)
+
+    def change_all(data: dict[str, Any]) -> None:
+        change(data)
+        if args.days_ahead is not None:
+            data.setdefault("publish", {})["days_ahead"] = args.days_ahead
+
+    try:
+        ch, changed = _edit(ch, change_all, "edit")
+    except ValueError as e:
+        raise CliError(str(e)) from None
+    out.set(channel=args.slug, changed=changed, settings=settings_of(ch))
+    out.say(f"{args.slug}: {'saved' if changed else 'no change'}")
+    return 0
+
+
+def cmd_channel_prompt(args, out: Out) -> int:
+    """Show, replace or reset a channel's writer or reviewer prompt file."""
+    from studio import channelgen
+    settings = _settings(args)
+    ch, _ = _channel(settings, args.slug)
+    fmt = args.format or (("shorts" if "shorts" in _formats_of(ch) else next(iter(_formats_of(ch)))) if _formats_of(ch) else None)
+    view = _view(ch, fmt)
+    entry = next((e for e in view.get("pipeline") or [] if e.get("stage") == PROMPT_ROLES[args.role] and e.get("prompt")), None)
+    if entry is None:
+        raise CliError(f"{args.slug} has no {args.role} stage{' for ' + fmt if fmt else ''}")
+    folder = Path(ch["dir"])
+    file = (folder / entry["prompt"]).resolve()
+    if folder.resolve() not in file.parents:
+        raise CliError(f"the prompt file {entry['prompt']} is outside the channel folder")
+    changed = False
+    if args.set is not None or args.reset:
+        if args.reset:
+            tmpl = Path(settings["templates_dir"]) / channelgen.TEMPLATE / "prompts" / (fmt or "shorts") / file.name
+            if not tmpl.is_file():
+                raise CliError(f"no template for {file.name}", f"looked in {rel(tmpl)}")
+            text = tmpl.read_text()
+        else:
+            text = args.set.replace("\r\n", "\n")
+            if len(text.strip()) < 20:
+                raise CliError("the prompt is too short", "at least a sentence or two")
+            if not text.endswith("\n"):
+                text += "\n"
+        if text != file.read_text():
+            try:
+                file.write_text(text)
+            except OSError as e:
+                raise CliError(f"cannot write {rel(file)}: {e.strerror or e}", _write_hint(args.slug, "prompt")) from None
+            changed = True
+    out.set(channel=args.slug, role=args.role, format=fmt, file=rel(file), text=file.read_text(), changed=changed)
+    out.say(f"{rel(file)}{' (saved)' if changed else ''}")
+    return 0
+
+
 def cmd_channel_posting(args, out: Out) -> int:
     """Post by itself (auto) or hold every video for you, and on which days."""
     settings = _settings(args)
@@ -1181,7 +1350,7 @@ def cmd_channel_parse(args, out: Out) -> int:
 def add_parsers(sub, leaf) -> None:
     ch = sub.add_parser("channel", help="Create, inspect and switch channels")
     csub = ch.add_subparsers(dest="channel_cmd", required=True,
-                             metavar="{create,show,telling,ending,website,parse,slots,look,posting,skill-check,list,on,off,new,templates}")
+                             metavar="{create,show,edit,prompt,telling,ending,website,parse,slots,look,posting,skill-check,list,on,off,new,templates}")
     p = leaf(csub, "create", cmd_channel_create, "Create (or --update) a channel from a niche and audience",
              "Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty topics.txt "
              "(an existing topics.txt is kept). The channel starts off. Same spec again: no change. "
@@ -1283,6 +1452,38 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--colors", help="built-in colours for captions and covers")
     p.add_argument("--no-skill", action="store_true", help="back to the built-in look")
     p.add_argument("--skill-from", help=argparse.SUPPRESS)   # ./studio.sh: where it fetched --skill on the host
+    p = leaf(csub, "edit", cmd_channel_edit, "Change single settings of a channel (the rest of channel.yaml stays)",
+             "Name, niche, audience, idea, language, narrator voice and speed, pace (--per-day/--per-week), "
+             "days planned ahead, platforms, script length (--lines MIN-MAX), review rounds and the human review "
+             "gate. --format limits the format settings to one format (default: every format). "
+             '--json: {"changed", "settings": {...everything the channel page shows}}.')
+    p.add_argument("slug", help="channel")
+    p.add_argument("--name"), p.add_argument("--niche"), p.add_argument("--audience")
+    p.add_argument("--idea", help="the channel idea in the creator's words ('' removes it)")
+    p.add_argument("--language", help="a language code, e.g. en, he, pt-BR")
+    p.add_argument("--voice", help="narrator voice id (./studio.sh voices list)")
+    p.add_argument("--speed", type=float, help="narration speed, 0.5 to 2.0")
+    p.add_argument("--per-day", type=int, help="videos a day (shorts, series)")
+    p.add_argument("--per-week", type=int, help="videos a week (long)")
+    p.add_argument("--days-ahead", type=int, help="days of posting times planned ahead, 1 to 30")
+    p.add_argument("--platforms", help="comma list: youtube,tiktok,instagram,facebook")
+    p.add_argument("--lines", metavar="MIN-MAX", help="script length in lines, e.g. 4-7")
+    p.add_argument("--review-rounds", type=int, help="times the reviewer may send a script back, 0 to 5")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--human-review", dest="human_review", action="store_true", default=None,
+                   help="a person approves each video before it posts")
+    g.add_argument("--no-human-review", dest="human_review", action="store_false")
+    p.add_argument("--format", choices=list(FORMATS), help="change only this format's pace, platforms and lines")
+    p = leaf(csub, "prompt", cmd_channel_prompt, "Show, replace or reset a channel's writer or reviewer prompt",
+             "The Markdown prompt file the script (writer) or review (reviewer) stage uses. --set replaces its "
+             "text, --reset copies the template's again. New scripts use it. "
+             '--json: {"file", "text", "changed"}.')
+    p.add_argument("slug", help="channel")
+    p.add_argument("role", choices=list(PROMPT_ROLES), help="writer or reviewer")
+    p.add_argument("--format", choices=list(FORMATS), help="which format's prompt (default shorts or the first)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--set", metavar="TEXT", help="the new prompt text")
+    g.add_argument("--reset", action="store_true", help="back to the template's prompt")
     p = leaf(csub, "posting", cmd_channel_posting, "Post by itself or hold every video for you; which days",
              "Writes publish.auto (--auto: videos are scheduled by themselves; --hold: each waits for you) "
              "and publish.days (the days the channel posts; all seven: the key is left out). "

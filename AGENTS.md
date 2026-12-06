@@ -37,6 +37,7 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Find and check a video skill | `./studio.sh skills list --json`, `./studio.sh channel skill-check <folder-or-URL> --format shorts --json` |
 | Videos made by the user's own Claude Code skill | `channel create <slug> ... --skill <folder-or-git-URL[#subdir]> --json` (any skill the user brings, a folder with SKILL.md; renders on agent workers, which `up` adds; see docs/configuration.md#videos-made-by-your-own-skill) |
 | Pick a look | `./studio.sh looks list --json`, `./studio.sh looks preview --json` (PNGs in `previews/looks/`) |
+| Change single channel settings | `./studio.sh channel edit <slug> --voice am_adam --speed 1.1 --per-day 2 --lines 4-7 --platforms youtube,instagram --json` (also --name, --niche, --audience, --idea, --language, --days-ahead, --review-rounds, --human-review); prompts: `./studio.sh channel prompt <slug> writer [--set TEXT \| --reset] --json`. The dashboard's channel Settings window runs these |
 | Change a channel's visual | `./studio.sh channel look <slug> --look ocean --json`, or `--skill <folder-or-git-URL> [--skill-style S]`, `--no-skill` (the dashboard's Visual row does the same through the channel helper) |
 | Fill the topic bank | `./studio.sh topics generate <slug> --count 20 --json` |
 | Add or list topics | `./studio.sh topics add <slug> "topic" --json`, `./studio.sh topics list <slug> --json` |

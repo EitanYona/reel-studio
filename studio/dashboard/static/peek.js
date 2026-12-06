@@ -175,90 +175,251 @@ async function agentCheck() {   // a skill renders on agent workers: offer to st
   const go = await confirmBox({ title: "Start the agent workers?", text: "Videos made by a skill render on agent workers, and none are running. Starting them takes a few minutes (the first time builds their image).", ok: "Start them" });
   if (go) await attempt(() => post("/api/host/up", {}), "Starting the agent workers. This takes a few minutes.");
 }
-RS.pickVisual = async function (slug, c) {
+// ---------- channel settings: one window, a tab per area (General ... Production) ----------
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const TELL = { narrator: "One narrator tells it", dialogue: "The characters talk, each in their own voice", both: "A narrator plus the characters' voices" };
+const PLATS = [["youtube", "YouTube"], ["instagram", "Instagram"], ["facebook", "Facebook"], ["tiktok", "TikTok"]];
+RS.pickVisual = (slug, c) => RS.channelSettings(slug, c, c.look?.kind === "skill" ? "current" : "looks");
+RS.channelSettings = async function (slug, c, start) {
   const data = await api("/api/looks").catch(() => ({ looks: [], skills: [] }));
-  const cur = c.look || { kind: "builtin", colors: "midnight" };
-  const changed = await dialog((box, close) => {
+  let S = c.settings || {};
+  let cur = c.look || { kind: "builtin", colors: "midnight" };
+  const fmt = c.format;
+  const F = () => (S.formats || {})[fmt] || Object.values(S.formats || {})[0] || {};
+  const fmtArgs = Object.keys(S.formats || {}).length > 1 && fmt ? ["--format", fmt] : [];
+  let visualChanged = false, anyChange = false;
+  const result = await dialog((box, close) => {
     box.className = "dialog settings";
     const status = h("span", { class: "dim small", role: "status" });
-    let busy = false;
-    const apply = async (args, okText) => {
-      if (busy) return;
-      busy = true; box.classList.add("busy"); status.textContent = args.includes("--skill") ? "Loading the skill… (a GitHub repo can take a minute)" : "Saving…";
-      const r = await attempt(() => run(["channel", "look", slug, ...args]), okText);
-      busy = false; box.classList.remove("busy"); status.textContent = "";
-      if (r) close(r);
+    let busy = false, current = start;
+    const say = (t) => { status.textContent = t; if (t === "Saved.") setTimeout(() => { if (status.textContent === t) status.textContent = ""; }, 2500); };
+    // run one channel command; refresh what the window shows from its answer
+    const save = async (argv, okText, opts = {}) => {
+      if (busy) return null;
+      busy = true; box.classList.add("busy"); say(opts.wait || "Saving…");
+      const r = await attempt(() => run(argv), okText);
+      busy = false; box.classList.remove("busy");
+      if (!r) { say(""); return null; }
+      anyChange = true; say("Saved.");
+      if (r.settings) S = r.settings;
+      else { const fresh = await api(`/api/channels/${slug}`).catch(() => null); if (fresh) { S = fresh.settings || S; c = fresh; } }
+      if (r.look) { cur = r.look; visualChanged = true; }
+      if (opts.rerender !== false) show(current);
+      return r;
     };
-    // one settings row: title + description on the left, the control on the right
+    const edit = (args, ok) => save(["channel", "edit", slug, ...args], ok);
+    const applyLook = (args, okText) => save(["channel", "look", slug, ...args], okText, { wait: args.includes("--skill") ? "Loading the skill… (a GitHub repo can take a minute)" : "Saving…" });
+
+    // building blocks: a settings row, text that saves when you leave it, a select, a switch
     const row = (title, desc, control, extra) => h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title, extra || null), desc ? h("div", { class: "sdesc" }, desc) : null), h("div", { class: "sctl" }, control));
+    const field = (value, onSave, attrs = {}) => {
+      const el = attrs.multiline ? h("textarea", { rows: attrs.rows || 3, "aria-label": attrs.label || "" }, value ?? "") : h("input", { value: value ?? "", "aria-label": attrs.label || "", placeholder: attrs.placeholder || "", style: attrs.width ? `width:${attrs.width}` : "" });
+      const commit = () => { if (el.value !== String(value ?? "")) { value = el.value; onSave(el.value); } };
+      el.addEventListener("blur", commit);
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !attrs.multiline) { e.preventDefault(); el.blur(); } });
+      return el;
+    };
+    const select = (value, options, onChange, label) => {
+      const el = h("select", { "aria-label": label || "" }, options.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
+      el.addEventListener("change", () => onChange(el.value));
+      return el;
+    };
+    const toggle = (on, onChange, label) => h("button", { class: `switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(!!on), "aria-label": label || "", onclick: () => onChange(!on) });
+    const head = (t, intro) => [h("h2", { class: "shead" }, t), intro ? h("p", { class: "sintro" }, intro) : null];
+    const sub = (t) => h("h3", { class: "ssub" }, t);
     const inUse = () => h("span", { class: "tag green" }, "In use");
-    const useBtn = (args, name) => h("button", { class: "btn", onclick: () => apply(args, `Visual set to ${name}.`) }, "Use");
+    const useBtn = (args, name) => h("button", { class: "btn", onclick: () => applyLook(args, `Visual set to ${name}.`) }, "Use");
 
     const pages = {};
-    pages.looks = () => [h("h2", { class: "shead" }, "Built-in looks"),
-      h("p", { class: "sintro" }, "Colour sets drawn by reel-studio itself. Picking one stops using a skill."),
-      ...data.looks.map((lk) => {
-        const on = cur.kind === "builtin" && cur.colors === lk.name;
-        return row(lk.name, lk.description, on ? inUse() : useBtn(["--look", lk.name], lk.name), swatches(lk));
-      })];
+    pages.general = () => [...head("General", "What the channel is about. The writers and the topic ideas follow these."),
+      row("Name", "Shown on the dashboard and in Telegram messages.", field(S.name, (v) => edit(["--name", v]), { label: "Name" })),
+      row("Niche", "What the videos are about.", field(S.niche, (v) => edit(["--niche", v]), { label: "Niche" })),
+      row("Audience", "Who they are for.", field(S.audience, (v) => edit(["--audience", v]), { label: "Audience" })),
+      row("Language", "A code such as en, he or pt-BR. Scripts, research and voices follow it.", field(S.language, (v) => edit(["--language", v.trim()]), { label: "Language", width: "90px" })),
+      h("div", { class: "srow col" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, "The channel idea"), h("div", { class: "sdesc" }, "In your own words: the tone, what a viewer gets, what to avoid.")),
+        field(S.idea, (v) => edit(["--idea", v]), { multiline: true, rows: 6, label: "Channel idea" }))];
+
+    pages.narrator = () => {
+      const list = h("div", {}, h("div", { class: "srow" }, h("div", { class: "sdesc" }, "Loading the voices…")));
+      const search = h("input", { placeholder: "Search voices", "aria-label": "Search voices", style: "width:220px" });
+      let rows = [];
+      let audio = null;
+      const play = (id, btn) => {
+        if (audio) { audio.pause(); document.querySelectorAll(".settings .play.on").forEach((b) => b.classList.remove("on")); if (audio.dataset.id === id) { audio = null; return; } }
+        audio = new Audio(`/api/voices/${encodeURIComponent(id)}/sample.mp3`); audio.dataset.id = id;
+        btn.classList.add("on"); audio.onended = () => btn.classList.remove("on");
+        audio.play().catch(() => { btn.classList.remove("on"); toast("Could not play that sample.", { err: true }); });
+      };
+      const draw = () => {
+        const q = search.value.trim().toLowerCase();
+        const shown = rows.filter((v) => !q || `${v.id} ${v.name} ${v.description}`.toLowerCase().includes(q));
+        list.replaceChildren(...shown.map((v) => {
+          const on = v.id === S.voice?.name;
+          const btn = h("button", { class: "btn play", "aria-label": `Play ${v.name}`, onclick: () => play(v.id, btn) }, "▶");
+          return row(v.name || v.id, `${v.description || ""}${v.name !== v.id ? ` · ${v.id}` : ""}`, h("span", { class: "row" }, btn, on ? inUse() : h("button", { class: "btn", onclick: () => edit(["--voice", v.id], `Narrator set to ${v.name || v.id}.`) }, "Use")));
+        }));
+        if (!shown.length) list.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, "No voice matches.")));
+      };
+      search.addEventListener("input", draw);
+      api("/api/voices").then((r) => { rows = r.voices || []; draw(); }).catch((e) => list.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, e.message))));
+      const speeds = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.3].map((x) => [x, `${x}×`]);
+      return [...head("Narrator", "Who tells the videos and how. New scripts and voice-overs follow it; finished videos stay."),
+        row("How it's told", TELL[S.telling] || "", select(S.telling, Object.entries({ narrator: "Narrator", dialogue: "Dialogue", both: "Both" }), (v) => save(["channel", "telling", slug, v], "Saved."), "How it's told")),
+        row("Speed", "How fast the narrator speaks.", select(S.voice?.speed ?? 1, speeds, (v) => edit(["--speed", v]), "Speed")),
+        h("div", { class: "ssubrow" }, sub("Voice"), search), list];
+    };
+
+    pages.writing = () => {
+      const f = F();
+      const [lo, hi] = f.lines || [4, 7];
+      const nums = (n, to) => Array.from({ length: to - n + 1 }, (_, i) => [n + i, String(n + i)]);
+      const min = select(lo, nums(1, 20), (v) => edit(["--lines", `${v}-${Math.max(+v, +max.value)}`, ...fmtArgs]), "Fewest lines");
+      const max = select(hi, nums(1, 30), (v) => edit(["--lines", `${Math.min(+min.value, +v)}-${v}`, ...fmtArgs]), "Most lines");
+      const prompt = (role, title, desc) => {
+        const ta = h("textarea", { rows: 14, class: "mono", "aria-label": title }, "Loading…");
+        let orig = "";
+        run(["channel", "prompt", slug, role, ...fmtArgs]).then((r) => { orig = r.text; ta.value = r.text; }).catch((e) => { ta.value = e.message; });
+        return h("div", { class: "srow col" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title), h("div", { class: "sdesc" }, desc)), ta,
+          h("div", { class: "row end" },
+            h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: `Reset the ${role} prompt?`, text: "It goes back to the template's text. Your changes are lost.", ok: "Reset", danger: true })) save(["channel", "prompt", slug, role, "--reset", ...fmtArgs], "Prompt reset."); } }, "Reset to template"),
+            h("button", { class: "btn primary", onclick: () => { if (ta.value === orig) { say("No change."); return; } save(["channel", "prompt", slug, role, "--set", ta.value, ...fmtArgs], "Prompt saved."); } }, "Save prompt")));
+      };
+      return [...head("Writing", "How scripts are written and checked. New scripts follow it."),
+        row("Script length", "Lines of narration in each video.", h("span", { class: "row" }, min, h("span", { class: "dim small" }, "to"), max, h("span", { class: "dim small" }, "lines"))),
+        row("Review rounds", "How many times the reviewer may send a script back for a rewrite.", select(S.review?.max_rounds ?? 2, [0, 1, 2, 3, 4, 5].map((n) => [n, String(n)]), (v) => edit(["--review-rounds", v]), "Review rounds")),
+        prompt("writer", "Writer prompt", "What the writer is told for every script (Markdown)."),
+        prompt("reviewer", "Reviewer prompt", "What the reviewer checks before a script is voiced.")];
+    };
+
+    pages.posting = () => {
+      const f = F();
+      const days = f.days || DAYS;
+      const times = h("span", { class: "row wrap" }, (f.slots || []).map((t) => h("span", { class: "time" }, t, h("button", { "aria-label": `Remove ${t}`, onclick: () => save(["channel", "slots", slug, "--remove", t, ...fmtArgs], `Removed ${t}.`) }, "×"))),
+        h("button", { class: "btn", onclick: async () => { const t = await promptBox({ title: "Add a posting time", text: `HH:MM, in ${f.timezone}.`, value: "12:00" }); if (t) save(["channel", "slots", slug, "--add", t, ...fmtArgs], `Added ${t}.`); } }, "+ Add time"));
+      const dayBtns = h("span", { class: "days" }, DAYS.map((d) => h("button", { class: `dayb${days.includes(d) ? " on" : ""}`, "aria-pressed": String(days.includes(d)), onclick: () => {
+        const next = days.includes(d) ? days.filter((x) => x !== d) : DAYS.filter((x) => days.includes(x) || x === d);
+        if (!next.length) { say("A channel needs at least one day."); return; }
+        save(["channel", "posting", slug, "--days", next.join(",")], "Saved.");
+      } }, d.slice(0, 2))));
+      const plats = f.platforms || [];
+      return [...head("Posting", "When and where finished videos go. They show as free slots on the calendar."),
+        row("Posting times", `In ${f.timezone || "the channel's time zone"}. A finished video takes the next free one.`, times),
+        row("Days", "The days this channel posts.", dayBtns),
+        row("When a video is finished", f.auto === false ? "It waits under \"Ready, no slot\" until you place it." : "It takes the next free time. You can still move it.",
+          select(f.auto === false ? "hold" : "auto", [["auto", "Schedule automatically"], ["hold", "Hold for me"]], (v) => save(["channel", "posting", slug, v === "auto" ? "--auto" : "--hold"], "Saved."), "When a video is finished")),
+        row("Plans ahead", "How many days of posting times the calendar holds.", select(f.days_ahead ?? 7, [1, 2, 3, 5, 7, 10, 14, 21, 30].map((n) => [n, `${n} day${n > 1 ? "s" : ""}`]), (v) => edit(["--days-ahead", v]), "Plans ahead")),
+        sub("Platforms"),
+        ...PLATS.map(([id, name]) => row(name, plats.includes(id) ? "Videos go here." : "Not posting here.", toggle(plats.includes(id), (on) => {
+          const next = on ? [...plats, id] : plats.filter((x) => x !== id);
+          if (!next.length) { say("Keep at least one platform."); return; }
+          edit(["--platforms", next.join(","), ...fmtArgs]);
+        }, `Post to ${name}`))),
+        h("p", { class: "sintro" }, "Accounts are connected under Settings → Connections.")];
+    };
+
+    pages.ending = () => {
+      const e = S.ending || { kind: "none" };
+      const end = (k, v) => save(["channel", "ending", slug, `--ending${k ? `-${k}` : ""}`, v], "Saved.");
+      const site = S.website;
+      const url = h("input", { value: site?.url || "", placeholder: "https://your-site.com", "aria-label": "Website" });
+      return [...head("Ending & website", "How every video ends, and the site the scripts may point to."),
+        row("Ending", { follow: "Ask viewers to follow.", link: "Send viewers to a link.", product: "Point to a product.", none: "No special ending." }[e.kind || "none"],
+          select(e.kind || "none", [["none", "None"], ["follow", "Follow"], ["link", "Link"], ["product", "Product"]], (v) => end("", v), "Ending")),
+        (e.kind && e.kind !== "none") ? row("Last line", "What the narrator says (or the card shows) last.", field(e.line, (v) => end("line", v), { label: "Last line" })) : null,
+        (e.kind && e.kind !== "none") ? row("Shown as", null, select(e.mode || "voice+screen", [["voice+screen", "Voice and end card"], ["screen", "End card only"]], (v) => end("mode", v), "Shown as")) : null,
+        (e.kind === "link" || e.kind === "product") ? row("Link", "Where viewers go. It goes in the caption and on the end card.", field(e.url, (v) => end("url", v.trim()), { label: "Link", placeholder: "https://" })) : null,
+        sub("Website"),
+        row("Website", site?.brief ? `Read. The writers use ${site.brief}${site.promote === false ? " but don't promote it" : ""}.` : site?.url ? "Noted, not read yet." : "Claude reads a few pages and writes a brief for the writers.",
+          h("span", { class: "row" }, url, h("button", { class: "btn", onclick: () => { const v = url.value.trim(); if (!v) { url.focus(); return; } save(["channel", "website", slug, v], "Website read.", { wait: "Reading the site… (about a minute)" }); } }, site?.brief ? "Read again" : "Read it")))];
+    };
+
+    pages.production = () => {
+      const f = F();
+      const per = fmt === "long" ? "per_week" : "per_day";
+      const budget = h("input", { value: S.budget ?? "", "aria-label": "Daily limit", style: "width:90px", placeholder: "none" });
+      budget.addEventListener("change", () => { const v = budget.value.trim(); if (!(+v > 0)) { say("A number of dollars, e.g. 4."); return; } save(["budget", "set", "--daily", v, "--channel", slug], "Saved."); });
+      return [...head("Production", "How much the channel makes and spends."),
+        row("Making videos", c.enabled ? "On: it writes and makes videos at its pace." : "Off: nothing new is started. Previews still work.", toggle(c.enabled, async (on) => {
+          await RS.lineOn(slug, on); const fresh = await api(`/api/channels/${slug}`).catch(() => null); if (fresh) c = fresh; anyChange = true; show("production");
+        }, "Making videos")),
+        row(fmt === "long" ? "Videos a week" : "Videos a day", "A hard limit: it never starts more.", select(f[per] ?? 1, Array.from({ length: 10 }, (_, i) => [i + 1, String(i + 1)]), (v) => edit([`--${per.replace("_", "-")}`, v, ...fmtArgs]), "Pace")),
+        row("Daily limit", "US dollars a day. Scripts wait until midnight once it is reached.", h("span", { class: "row" }, h("span", { class: "dim" }, "$"), budget)),
+        row("A person approves each video", "Every finished video waits in Needs you until you approve it.", toggle(S.review?.human, (on) => edit([on ? "--human-review" : "--no-human-review"]), "Human review"))];
+    };
+
+    // the visual tabs
+    pages.looks = () => [...head("Built-in looks", "Colour sets drawn by reel-studio itself. Picking one stops using a skill."),
+      ...data.looks.map((lk) => { const on = cur.kind === "builtin" && cur.colors === lk.name; return row(lk.name, lk.description, on ? inUse() : useBtn(["--look", lk.name], lk.name), swatches(lk)); }),
+      h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, "Try it"), h("div", { class: "sdesc" }, "Render a short test (up to 10 seconds) in the saved look. Never posted.")), h("div", { class: "sctl" }, h("button", { class: "btn", onclick: () => { close(true); startTest(slug); } }, "Render a test")))];
     pages.skills = () => {
-      const known = new Set(data.skills.map((s) => s.source));
+      const known = new Set(data.skills.map((x) => x.source));
       const local = h("div", {}, h("div", { class: "srow" }, h("div", { class: "sdesc" }, "Looking for video skills on this computer…")));
       run(["skills", "list"]).then((r) => {
-        const items = (r.skills || []).filter((s) => !known.has(s.path));
-        local.replaceChildren(...(items.length ? items.map((s) => row(s.name, s.description, useBtn(["--skill", s.path], s.name)))
+        const items = (r.skills || []).filter((x) => !known.has(x.path));
+        local.replaceChildren(...(items.length ? items.map((x) => row(x.name, x.description, (cur.kind === "skill" && cur.source === x.path) ? inUse() : useBtn(["--skill", x.path], x.name)))
           : [h("div", { class: "srow" }, h("div", { class: "sdesc" }, "No other video skills in ~/.claude/skills."))]));
       }).catch((e) => local.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, e.data?.no_host ? "Run ./studio.sh up to list the skills on this computer." : e.message))));
-      const used = data.skills.map((s) => {
-        const on = cur.kind === "skill" && cur.source === s.source;
-        return row(s.name, s.description || `Used by ${s.channels.join(", ")}`, on ? inUse() : useBtn(["--skill", s.source], s.name));
-      });
-      return [h("h2", { class: "shead" }, "Skills"),
-        h("p", { class: "sintro" }, "Claude Code skills that make the whole video. They render on agent workers."),
-        used.length ? h("h3", { class: "ssub" }, "Used by your channels") : null, ...used,
-        h("h3", { class: "ssub" }, "On this computer"), local];
+      const used = data.skills.map((x) => row(x.name, x.description || `Used by ${x.channels.join(", ")}`, (cur.kind === "skill" && cur.source === x.source) ? inUse() : useBtn(["--skill", x.source], x.name)));
+      return [...head("Skills", "Claude Code skills that make the whole video. They render on agent workers."),
+        used.length ? sub("Used by your channels") : null, ...used, sub("On this computer"), local];
     };
     pages.load = () => {
       const src = h("input", { placeholder: "https://github.com/owner/repo", "aria-label": "Skill folder or GitHub address" });
       const style = h("input", { placeholder: "optional, e.g. neon", "aria-label": "Skill style" });
-      const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } apply(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
+      const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } applyLook(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
       src.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
-      return [h("h2", { class: "shead" }, "Load a new visual"),
-        h("p", { class: "sintro" }, "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo of one."),
+      return [...head("Load a new visual", "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo of one."),
         row("Where it is", "A GitHub address, a GitHub Pages page, or a folder on this computer.", src),
         row("Style", "If the skill has several styles, the one to use.", style),
         row("", null, h("button", { class: "btn primary", onclick: load }, "Load and use"))];
     };
-    if (cur.kind === "skill") pages.current = () => {
+    pages.current = () => {
+      if (cur.kind !== "skill") return pages.looks();
       const st = h("input", { value: cur.style || "", placeholder: "the skill's default", "aria-label": "Style" });
       const col = h("select", { "aria-label": "Caption colours" }, data.looks.map((lk) => h("option", { value: lk.name, selected: lk.name === cur.colors }, lk.name)));
-      return [h("h2", { class: "shead" }, cur.skill || "This skill"),
-        h("p", { class: "sintro" }, cur.description || shortSource(cur.source)),
+      return [...head(cur.skill || "This skill", cur.description || shortSource(cur.source)),
         row("Source", null, h("span", { class: "dim small mono" }, shortSource(cur.source))),
         row("Style", "The skill's style this channel uses.", st),
         row("Caption colours", "Captions and covers are drawn by reel-studio in these colours.", col),
-        row("", null, h("button", { class: "btn primary", onclick: () => apply(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")),
-        row("Stop using this skill", "Go back to a built-in look.", h("button", { class: "btn", onclick: () => apply(["--no-skill"], "Back to the built-in look.") }, "Stop"))];
+        row("", null, h("button", { class: "btn primary", onclick: () => applyLook(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")),
+        row("Stop using this skill", "Go back to a built-in look.", h("button", { class: "btn", onclick: () => applyLook(["--no-skill"], "Back to the built-in look.") }, "Stop"))];
     };
-    const NAV = [["current", "This skill", "M12 3l9 5-9 5-9-5z|M3 13l9 5 9-5"], ["looks", "Built-in looks", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
-      ["skills", "Skills", "M4 7h16M4 12h16M4 17h10"], ["load", "Load new", "M12 4v12M6 10l6 6 6-6|M4 20h16"]].filter(([k]) => pages[k]);
+
+    const NAV = [
+      ["general", "General", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0"],
+      ["narrator", "Narrator", "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z|M5 11a7 7 0 0 0 14 0M12 18v3"],
+      ["writing", "Writing", "M4 20h4L19 9l-4-4L4 16z"], "-",
+      ["current", "This skill", "M12 3l9 5-9 5-9-5z|M3 13l9 5 9-5", () => cur.kind === "skill"],
+      ["looks", "Built-in looks", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
+      ["skills", "Skills", "M4 7h16M4 12h16M4 17h10"],
+      ["load", "Load new visual", "M12 4v12M6 10l6 6 6-6|M4 20h16"], "-",
+      ["posting", "Posting", "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4"],
+      ["ending", "Ending & website", "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"],
+      ["production", "Production", "M3 20V10l6 4v-4l6 4V5h6v15z"]];
     const pane = h("div", { class: "spane" });
     const nav = h("nav", { class: "snav" });
-    const show = (key) => {
-      nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.k === key));
-      pane.replaceChildren(...pages[key]().filter(Boolean));
-      pane.scrollTop = 0;
+    const note = h("div", { class: "snote" });
+    const drawNav = () => {
+      nav.replaceChildren(...NAV.filter((n) => n === "-" || !n[3] || n[3]()).map((n) => n === "-" ? h("div", { class: "ssep" })
+        : h("button", { "data-k": n[0], class: n[0] === current ? "on" : "", onclick: () => show(n[0]) }, RS.icon(n[2]), n[1])), note);
+      note.replaceChildren("Look: ", h("b", {}, lookLabel(cur)), h("br"), "Voice: ", h("b", {}, S.voice?.name || "default"), h("br"), "Changes save as you make them.");
     };
-    NAV.forEach(([k, label, d]) => nav.append(h("button", { "data-k": k, onclick: () => show(k) }, RS.icon ? RS.icon(d) : null, label)));
-    nav.append(h("div", { class: "snote" }, "Now: ", h("b", {}, lookLabel(cur)), h("br"), "Videos already rendering keep their old look."));
-    box.append(h("header", { class: "shdr" }, h("h3", {}, `Visual · ${c.name}`), status,
-      h("button", { class: "x", "aria-label": "Close", onclick: () => close(null) }, "×")),
+    function show(key) {
+      if (key === "current" && cur.kind !== "skill") key = "looks";
+      current = key; drawNav();
+      const top = pane.scrollTop;
+      pane.replaceChildren(...pages[key]().filter(Boolean));
+      pane.scrollTop = top;
+    }
+    box.append(h("header", { class: "shdr" }, h("h3", {}, `${c.name} · Settings`), status,
+      h("button", { class: "x", "aria-label": "Close", onclick: () => close(true) }, "×")),
       h("div", { class: "sbody" }, nav, pane));
-    show(pages.current ? "current" : "looks");
+    nav.addEventListener("click", () => { pane.scrollTop = 0; }, true);
+    show(start || "general");
   });
-  if (changed && changed.look?.kind === "skill") await agentCheck();
-  if (changed && await confirmBox({ title: "Try the new visual?", text: "Render a short test (up to 10 seconds) in this look. It takes a few minutes and is never posted.", ok: "Render a test" })) await startTest(slug);
-  return changed;
+  if (visualChanged && cur.kind === "skill") await agentCheck();
+  if (visualChanged && await confirmBox({ title: "Try the new visual?", text: "Render a short test (up to 10 seconds) in this look. It takes a few minutes and is never posted.", ok: "Render a test" })) await startTest(slug);
+  return anyChange || visualChanged || result;
 };
 
 // ---------- channel page: a 10-second test of the visual (a preview story: never posted) ----------
@@ -315,7 +476,9 @@ RS.channelPage = async function (slug) {
   }
   const fm = c.per_day ? `${c.per_day} a day` : "";
   return h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
-    h("div", { class: "page" }, h("h1", { class: "title" }, c.name), c.niche ? h("p", { class: "lede" }, c.niche) : null,
+    h("div", { class: "page" }, h("div", { class: "titlerow" }, h("h1", { class: "title" }, c.name),
+        h("button", { class: "btn", onclick: () => RS.channelSettings(slug, c, "general").then((r) => { if (r) reload(); }) }, RS.icon("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"), " Settings")),
+      c.niche ? h("p", { class: "lede" }, c.niche) : null,
       h("div", { class: "props", style: "max-width:720px" },
         h("span", {}, "Line"), h("span", {}, c.enabled ? "Running" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : "", " ",
           h("button", { class: "btn sm", onclick: () => RS.lineOn(slug, !c.enabled).then(reload) }, c.enabled ? "Turn off" : "Turn on")),
