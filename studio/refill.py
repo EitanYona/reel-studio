@@ -183,8 +183,9 @@ def refill(conn: psycopg.Connection, settings: dict[str, Any], channel: dict[str
     if missing <= 0:
         return []
     if llm is None:
+        from studio import ledger
         from studio.providers import make_llm
-        llm = make_llm(settings)
+        llm = ledger.recorded(make_llm(settings), settings, "refill", channel)
     brief = recent_research(conn, channel)
     if brief is None:
         r = topics.research(settings, channel, llm, write=False)

@@ -192,7 +192,10 @@ def test_run_once_rewrites_then_finishes(conn, tmp_path):
     rewrite_prompt = prov["llm"].prompts[2]
     assert "- shorter hook" in rewrite_prompt and '"title": "T"' in rewrite_prompt
     assert '{"keep": "braces"}' in prov["llm"].prompts[1]
-    assert conn.execute("select count(*) as n from costs").fetchone()["n"] == 4
+    kinds = {r["kind"]: r["n"] for r in conn.execute("select kind, count(*) as n from costs group by kind")}
+    assert kinds == {"llm": 4, "tts": 1}       # script, review, script, review; the voice's characters
+    stages_ = [r["stage"] for r in conn.execute("select stage from costs where kind = 'llm' order by id")]
+    assert stages_ == ["script", "review", "script", "review"]
 
 
 def test_run_once_parks_when_rounds_exhausted(conn, tmp_path):

@@ -76,7 +76,7 @@ class _Heartbeat:
 
 
 def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, workdir: Path,
-                 settings: dict[str, Any]):
+                 settings: dict[str, Any], stage: str | None = None, channel: str | None = None):
     def load_artifact(kind: str):
         row = conn.execute("select * from artifacts where story_id = %s and kind = %s",
                            (story_id, kind)).fetchone()
@@ -123,10 +123,12 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
         return made
 
     def add_cost(result: LLMResult) -> None:
-        conn.execute("insert into costs (job_id, story_id, provider, model, input_tokens,"
-                     " output_tokens, usd) values (%s, %s, %s, %s, %s, %s, %s)",
-                     (job_id, story_id, settings.get("llm", {}).get("provider", "llm"),
-                      result.model, result.input_tokens, result.output_tokens, result.usd))
+        from studio import ledger
+        provider = settings.get("llm", {}).get("provider", "llm")
+        if ledger.kind_of(result) == "agent":
+            provider = (settings.get("agent") or {}).get("provider") or "claude-code"
+        ledger.insert(conn, result, provider=provider, stage=stage, channel=channel,
+                      story_id=story_id, job_id=job_id)
 
     return load_artifact, save_artifact, add_cost, spawn_episodes
 
@@ -143,12 +145,29 @@ def _track(event: str, job: dict[str, Any], story: dict[str, Any] | None,
         "seconds": round(time.monotonic() - began, 1), **extra})
 
 
+def _cpu_seconds() -> float:
+    """CPU time of this process and of the children it waited for (ffmpeg, the claude CLI and
+    what they started). Work done in other containers (the Kokoro server) is not in it."""
+    import resource
+    me, kids = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+    return me.ru_utime + me.ru_stime + kids.ru_utime + kids.ru_stime
+
+
+def _save_cpu(conn: psycopg.Connection, job_id: int, cpu0: float) -> None:
+    try:
+        conn.execute("update jobs set cpu_seconds = coalesce(cpu_seconds, 0) + %s where id = %s",
+                     (round(_cpu_seconds() - cpu0, 2), job_id))
+    except Exception:  # noqa: BLE001 - a missing column (old database) never fails a job
+        log.debug("could not save the CPU time of job %s", job_id, exc_info=True)
+
+
 def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[str, Any],
                 channels: dict[str, dict[str, Any]], providers: dict[str, Any]) -> bool:
     """Run one claimed job. Returns True when the stage succeeded."""
     story = conn.execute("select * from stories where id = %s", (job["story_id"],)).fetchone()
     notify = providers.get("notify")
     began = time.monotonic()
+    cpu0 = _cpu_seconds()
     channel = None
     try:
         channel = pipeline.story_channel(channels, story)
@@ -167,7 +186,7 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
                 _Heartbeat(settings, job["id"]):
             workdir = Path(tmp)
             load, save, cost, spawn = _artifact_io(conn, story["id"], job["id"], providers["storage"],
-                                            workdir, settings)
+                                            workdir, settings, stage=job["stage"], channel=story["channel"])
             ctx = StageContext(story=story, channel=channel, settings=settings, workdir=workdir,
                                llm=providers.get("llm"), tts=providers.get("tts"),
                                storage=providers["storage"], render=providers.get("render"),
@@ -195,6 +214,8 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
                 notify("problem", f"❌ story #{job['story_id']} failed at {job['stage']}: {str(exc)[:300]}"
                                   f"\n{story['topic'] if story else ''}")
         return False
+    finally:
+        _save_cpu(conn, job["id"], cpu0)
     queue.complete(conn, job["id"])
     log.info("job %s done: %s for story %s", job["id"], job["stage"], job["story_id"])
     _track("pipeline_stage_completed", job, story, channel, began)

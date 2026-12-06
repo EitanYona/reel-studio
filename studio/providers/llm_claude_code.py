@@ -29,7 +29,7 @@ from studio.contracts import LLMResult, ProviderError
 from studio.providers.llm_anthropic import strict_schema
 
 # what `claude -p` may see of the worker's environment
-ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+ENV_ALLOW = ("PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
              "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
              "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 TOKEN_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -111,7 +111,7 @@ class ClaudeCodeLLM:
             return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
                                     effort=effort, web=False, timeout=self.timeout)
         args = [self.binary, "-p", "--output-format", "json",
-                "--tools", "", "--strict-mcp-config",
+                "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
                 "--json-schema", json.dumps(strict_schema(schema))]
@@ -147,7 +147,7 @@ class ClaudeCodeLLM:
         web = "WebSearch,WebFetch"
         args = [self.binary, "-p", "--output-format", "stream-json" if progress else "json",
                 *(["--verbose"] if progress else []),
-                "--tools", web, "--allowedTools", web, "--strict-mcp-config",
+                "--tools", web, "--allowedTools", web, "--strict-mcp-config", "--setting-sources", "",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
                 "--json-schema", json.dumps(strict_schema(schema))]
@@ -246,9 +246,34 @@ def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMRe
         except json.JSONDecodeError as e:
             raise ProviderError(f"claude -p returned no structured output: {e}") from e
 
-    usage = r.get("usage") or {}
     used = next(iter(r.get("modelUsage") or {}), None) or model
+    inp, out, read, write = cli_tokens(r)
     return LLMResult(data=data, model=used,
-                     input_tokens=int(usage.get("input_tokens") or 0),
-                     output_tokens=int(usage.get("output_tokens") or 0),
-                     usd=float(r.get("total_cost_usd") or 0.0))
+                     input_tokens=inp,
+                     output_tokens=out,
+                     usd=float(r.get("total_cost_usd") or 0.0),
+                     cache_read_tokens=read, cache_write_tokens=write)
+
+
+def cache_tokens(usage: dict[str, Any]) -> tuple[int, int]:
+    """(cache reads, cache writes) of a Claude usage object; `input_tokens` there counts neither."""
+    return (int(usage.get("cache_read_input_tokens") or 0),
+            int(usage.get("cache_creation_input_tokens") or 0))
+
+
+def cli_tokens(r: dict[str, Any]) -> tuple[int, int, int, int]:
+    """(all input, output, cache reads, cache writes) of a CLI result, every model of the run summed.
+    `usage` covers only the main model; `modelUsage` also has the others the CLI ran (an advisor, a
+    subagent), which `total_cost_usd` charges for."""
+    per_model = [u for u in (r.get("modelUsage") or {}).values()
+                 if isinstance(u, dict) and ("inputTokens" in u or "outputTokens" in u)]
+    if per_model:
+        def total(key):
+            return sum(int(u.get(key) or 0) for u in per_model)
+        inp, out = total("inputTokens"), total("outputTokens")
+        read, write = total("cacheReadInputTokens"), total("cacheCreationInputTokens")
+    else:
+        usage = r.get("usage") or {}
+        inp, out = int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
+        read, write = cache_tokens(usage)
+    return inp + read + write, out, read, write

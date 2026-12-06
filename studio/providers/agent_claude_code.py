@@ -67,12 +67,12 @@ def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) ->
             raise ProviderError(f"claude is not logged in: {msg}. Agent workers need a token: run `claude setup-token`"
                                 " on your computer, then ./studio.sh auth claude", retryable=False)
         raise ProviderError(f"agent failed: {msg}", retryable=True)
-    usage = r.get("usage") or {}
+    from studio.providers.llm_claude_code import cli_tokens
     used = next(iter(r.get("modelUsage") or {}), None) or model
+    inp, out, read, write = cli_tokens(r)
     return AgentResult(text=str(r.get("result") or ""), session_id=str(r.get("session_id") or ""),
                        model=used,
-                       input_tokens=int(usage.get("input_tokens") or 0)
-                       + int(usage.get("cache_read_input_tokens") or 0)
-                       + int(usage.get("cache_creation_input_tokens") or 0),
-                       output_tokens=int(usage.get("output_tokens") or 0),
-                       usd=float(r.get("total_cost_usd") or 0.0))
+                       input_tokens=inp,
+                       output_tokens=out,
+                       usd=float(r.get("total_cost_usd") or 0.0),
+                       cache_read_tokens=read, cache_write_tokens=write)

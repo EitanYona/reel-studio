@@ -323,6 +323,9 @@ def voice_unit(rt: Runtime, unit_dir: str) -> float:
             with wave.open(str(p)) as r:
                 w.writeframes(r.readframes(r.getnframes()))
     duration = round(_wav_seconds(full), 3)
+    if rt.ctx.add_cost:     # the characters sent to the voice provider (docs/costs.md)
+        from studio import ledger
+        rt.ctx.add_cost(ledger.tts_usage(rt.ctx.settings, sum(len(L["text"]) for L in lines)))
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(full), "-b:a", "192k",
                     str(ud / "vo/full.mp3")], check=True)
     (ud / "timing.json").write_text(json.dumps(

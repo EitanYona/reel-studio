@@ -121,8 +121,9 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
     if not 1 <= int(count) <= 100:
         raise ValueError("count must be between 1 and 100")
     if llm is None:
+        from studio import ledger
         from studio.providers import make_claude
-        llm = make_claude(settings)
+        llm = ledger.recorded(make_claude(settings), settings, "topics", channel)
     conf = settings.get("llm") or {}
     model = (conf.get("models") or {}).get("write") or "claude-sonnet-5-5"
     effort = (conf.get("effort") or {}).get("check") or "medium"
@@ -349,8 +350,9 @@ def research(settings: dict[str, Any], channel: dict[str, Any], llm=None, write:
     database). Returns {brief, trending, sources, web}. A web research that fails or times
     out falls back to Claude's own knowledge, so onboarding never stops here."""
     if llm is None:
+        from studio import ledger
         from studio.providers import make_claude
-        llm = make_claude(settings)
+        llm = ledger.recorded(make_claude(settings), settings, "research", channel)
     model, effort = _models(settings)
     timeout = float((settings.get("llm") or {}).get("research_timeout_seconds") or RESEARCH_TIMEOUT)
     import datetime
@@ -411,8 +413,9 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     if not 1 <= int(count) <= 20:
         raise ValueError("count must be between 1 and 20")
     if llm is None:
+        from studio import ledger
         from studio.providers import make_claude
-        llm = make_claude(settings)
+        llm = ledger.recorded(make_claude(settings), settings, "topics", channel)
     if not brief:
         brief = read_research(channel)
     if not brief:
@@ -448,8 +451,9 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
     from studio import stages
     from studio.config import channel_view
     if llm is None:
+        from studio import ledger
         from studio.providers import make_claude
-        llm = make_claude(settings)
+        llm = ledger.recorded(make_claude(settings), settings, "sample", channel)
     formats = list(channel.get("formats") or {})
     view = channel_view(channel, ("shorts" if "shorts" in formats else formats[0]) if formats else None)
     pipe = view.get("pipeline") or []
