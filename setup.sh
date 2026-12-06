@@ -14,9 +14,9 @@
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
-#          --terminal (ask in this terminal)   --gui (ask in the browser; needs python3 >= 3.9)
+#          --terminal (ask in this terminal)   --gui (ask in the browser; finds or installs Python 3.9+)
 #          Any option except --gui uses the terminal. Without options the browser is used when
-#          this is a terminal and python3 >= 3.9 is installed.
+#          this is a terminal (setup finds a Python 3.9+, or offers to install one).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -51,15 +51,28 @@ done
 # The browser chat (studio/onboard) is the default for a plain interactive run. It runs the same
 # ./studio.sh commands; --terminal, or any option that scripts the run, keeps the menus below.
 if [ "$UI_MODE" != terminal ] && { [ "$UI_MODE" = gui ] || [ "$SCRIPTED" = 0 ]; }; then
-  why=""
+  # shellcheck source=scripts/python.sh
+  . scripts/python.sh
+  why=""; PY=""
   if [ "$UI_MODE" != gui ] && [ "$SCRIPTED" = 1 ]; then why="options given"
   elif [ "$UI_MODE" != gui ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then why="not a terminal"
-  elif ! command -v python3 >/dev/null 2>&1; then why="python3 not found"
-  elif ! python3 -c 'import sys; sys.exit(sys.version_info < (3,9))' 2>/dev/null; then why="python3 is older than 3.9"
+  elif ! PY="$(studio_find_python)"; then
+    # No Python 3.9+ anywhere: install one, so every Docker user gets the chat at localhost:4019.
+    # Asked in a terminal (Enter = yes); --gui without a terminal (an agent started it) installs.
+    ok=1
+    if [ -t 0 ] && [ -t 1 ]; then
+      printf 'The setup chat needs Python 3.9 or newer, and this computer has none.\n'
+      printf 'Install Python %s now? It goes in your home folder; your system and conda Python stay as they are. [Y/n] ' "$STUDIO_PY_INSTALL_VERSION"
+      read -r ans || ans=n
+      case "$ans" in [nN]*) ok=0 ;; esac
+    fi
+    if [ "$ok" = 1 ] && PY="$(studio_install_python)"; then :
+    else PY=""; why="no Python 3.9 or newer (install one, then run ./setup.sh again)"; fi
   fi
   if [ -z "$why" ]; then
-    if [ -n "${SETUP_PORT:-}" ]; then exec python3 -m studio.onboard --port "$SETUP_PORT" ${OPEN_AT[@]+"${OPEN_AT[@]}"}; fi
-    exec python3 -m studio.onboard ${OPEN_AT[@]+"${OPEN_AT[@]}"}
+    export STUDIO_PYTHON="$PY"   # studio.sh's host helpers, started from the chat, use the same one
+    if [ -n "${SETUP_PORT:-}" ]; then exec "$PY" -m studio.onboard --port "$SETUP_PORT" ${OPEN_AT[@]+"${OPEN_AT[@]}"}; fi
+    exec "$PY" -m studio.onboard ${OPEN_AT[@]+"${OPEN_AT[@]}"}
   fi
   if [ "$UI_MODE" = gui ]; then echo "setup: can't open the browser chat ($why); using the terminal"; fi
 fi

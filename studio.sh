@@ -19,6 +19,11 @@ set -euo pipefail
 ORIG_PWD="$PWD"     # relative --skill folders are relative to where you ran this
 cd "$(dirname "$0")"
 
+# shellcheck source=scripts/python.sh
+. scripts/python.sh
+# the Python 3.9+ the host helpers run with (STUDIO_PYTHON overrides; empty when there is none)
+PY="$(studio_find_python || true)"
+
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
@@ -209,31 +214,31 @@ gpu_health() { # the helper's /health JSON (exit non-zero when it doesn't answer
 }
 
 gpu_why() { # one line from `prepare` JSON on stdin: why no renderer has a hardware GPU
-  python3 -c 'import json,sys
+  "$PY" -c 'import json,sys
 try: d=json.loads(sys.stdin.read() or "{}")
 except ValueError: d={}
 r=d.get("renderers") or {}
-print("; ".join(n+": "+(v.get("error") or ("software graphics ("+(v.get("gpu") or "none")+")")) for n,v in r.items()) or "no channel skill has a GPU renderer")' 2>/dev/null || echo "python3 failed"
+print("; ".join(n+": "+(v.get("error") or ("software graphics ("+(v.get("gpu") or "none")+")")) for n,v in r.items()) or "no channel skill has a GPU renderer")' 2>/dev/null || echo "Python failed"
 }
 
 gpu_helper_up() { # start the helper; export GPU_RENDER_URL/TOKEN for the agent workers when it has a GPU
   export GPU_RENDER_URL="" GPU_RENDER_TOKEN=""
   if [ "${STUDIO_GPU_HELPER:-1}" = 0 ]; then say "GPU helper: off (STUDIO_GPU_HELPER=0): skill videos render on the CPU"; return 0; fi
-  if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-    say "GPU helper: needs python3 and curl on this computer: skill videos render on the CPU"; return 0
+  if [ -z "$PY" ] || ! command -v curl >/dev/null 2>&1; then
+    say "GPU helper: needs Python 3.9+ and curl on this computer: skill videos render on the CPU"; return 0
   fi
   mkdir -p "$GPU_DIR" && chmod 700 "$GPU_DIR"
-  if [ ! -s "$GPU_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$GPU_DIR/token"); fi
+  if [ ! -s "$GPU_DIR/token" ]; then (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(24))' >"$GPU_DIR/token"); fi
   say "GPU helper: getting the skill's renderer ready on this computer (the first time downloads it: a few minutes)"
   local prep i
-  prep="$(python3 -m studio.gpuhost prepare --root "$GPU_DIR" --channels channels 2>>"$GPU_DIR/prepare.log" | tail -n 1 || true)"
+  prep="$("$PY" -m studio.gpuhost prepare --root "$GPU_DIR" --channels channels 2>>"$GPU_DIR/prepare.log" | tail -n 1 || true)"
   gpu_stop
   if ! printf '%s' "$prep" | grep -q '"hardware": true'; then
     say "GPU helper: not used ($(printf '%s' "$prep" | gpu_why)): skill videos render on the CPU"
     return 0
   fi
   GPU_BIND="$(gpu_bind)"
-  nohup python3 -m studio.gpuhost serve --port "$GPU_PORT" --bind "$GPU_BIND" --root "$GPU_DIR" --token-file "$GPU_DIR/token" \
+  nohup "$PY" -m studio.gpuhost serve --port "$GPU_PORT" --bind "$GPU_BIND" --root "$GPU_DIR" --token-file "$GPU_DIR/token" \
     >"$GPU_DIR/server.log" 2>&1 </dev/null &
   echo $! >"$GPU_DIR/server.pid"
   disown 2>/dev/null || true
@@ -347,15 +352,15 @@ claude_bridge_stop() {
 
 claude_bridge_up() {
   bridge_wanted || { claude_bridge_stop; return 0; }
-  if ! command -v python3 >/dev/null 2>&1 || ! command -v claude >/dev/null 2>&1; then
-    say "Claude: needs python3 and Claude Code (claude) on this computer, or ./studio.sh auth key"; return 0
+  if [ -z "$PY" ] || ! command -v claude >/dev/null 2>&1; then
+    say "Claude: needs Python 3.9+ and Claude Code (claude) on this computer, or ./studio.sh auth key"; return 0
   fi
   mkdir -p "$BRIDGE_DIR" && chmod 700 "$BRIDGE_DIR"
-  if [ ! -s "$BRIDGE_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$BRIDGE_DIR/token"); fi
+  if [ ! -s "$BRIDGE_DIR/token" ]; then (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(24))' >"$BRIDGE_DIR/token"); fi
   claude_bridge_stop
   local bind i
   bind="$(gpu_bind)"
-  nohup python3 -m studio.claudehost serve --port "$BRIDGE_PORT" --bind "$bind" --token-file "$BRIDGE_DIR/token" \
+  nohup "$PY" -m studio.claudehost serve --port "$BRIDGE_PORT" --bind "$bind" --token-file "$BRIDGE_DIR/token" \
     >"$BRIDGE_DIR/server.log" 2>&1 </dev/null &
   echo $! >"$BRIDGE_DIR/server.pid"
   disown 2>/dev/null || true
@@ -405,15 +410,15 @@ channel_host_up() {
   if [ "${STUDIO_CHANNEL_HOST:-1}" = 0 ]; then channel_host_stop; return 0; fi
   # the helper itself runs `up` for the dashboard: keep it (and its token) as it is
   if [ "${STUDIO_KEEP_CHANNEL_HOST:-0}" = 1 ] && chost_pid >/dev/null; then channel_host_env; return 0; fi
-  if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-    say "channel helper: needs python3 and curl on this computer: the dashboard can't change channel settings"; return 0
+  if [ -z "$PY" ] || ! command -v curl >/dev/null 2>&1; then
+    say "channel helper: needs Python 3.9+ and curl on this computer: the dashboard can't change channel settings"; return 0
   fi
   mkdir -p "$CHOST_DIR" && chmod 700 "$CHOST_DIR"
-  if [ ! -s "$CHOST_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$CHOST_DIR/token"); fi
+  if [ ! -s "$CHOST_DIR/token" ]; then (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(24))' >"$CHOST_DIR/token"); fi
   channel_host_stop
   local bind i
   bind="$(gpu_bind)"
-  nohup python3 -m studio.channelhost serve --port "$CHOST_PORT" --bind "$bind" --token-file "$CHOST_DIR/token" --repo "$PWD" \
+  nohup "$PY" -m studio.channelhost serve --port "$CHOST_PORT" --bind "$bind" --token-file "$CHOST_DIR/token" --repo "$PWD" \
     >"$CHOST_DIR/server.log" 2>&1 </dev/null &
   echo $! >"$CHOST_DIR/server.pid"
   disown 2>/dev/null || true
@@ -429,10 +434,10 @@ channel_host_up() {
   channel_host_stop
 }
 
-host_python() { # commands that need this computer: python3 -m studio.hostcli
-  command -v python3 >/dev/null 2>&1 || fail "python3 is needed on this computer for '$1'" "install Python 3.9 or newer"
+host_python() { # commands that need this computer: $PY -m studio.hostcli
+  [ -n "$PY" ] || fail "Python 3.9 or newer is needed on this computer for '$1'" "install one (./setup.sh offers to), or set STUDIO_PYTHON"
   local repo="$PWD"
-  (cd "$ORIG_PWD" && PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}" python3 -m studio.hostcli "$@")
+  (cd "$ORIG_PWD" && PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m studio.hostcli "$@")
 }
 
 # ---------- host verbs ----------

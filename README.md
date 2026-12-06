@@ -55,7 +55,7 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`./setup.sh` opens a chat with Rocco the raccoon in your browser at http://localhost:4019 (`SETUP_PORT` changes the port). It checks this machine, connects Claude, asks about your first channel, shows trending ideas and a sample script, then starts the stack and sends you to the dashboard at http://localhost:4020. It needs Python 3.9 or newer. To try it without installing anything: `python3 -m studio.onboard --fake`. What it asks, in order: [docs/onboarding.md](docs/onboarding.md).
+`./setup.sh` opens a chat with Rocco the raccoon in your browser at http://localhost:4019 (`SETUP_PORT` changes the port). It checks this machine, connects Claude, asks about your first channel, shows trending ideas and a sample script, then starts the stack and sends you to the dashboard at http://localhost:4020. It needs Python 3.9 or newer: setup finds one on this computer even when the first `python3` is older (Anaconda, for example), and offers to install Python 3.12 in your home folder when there is none. To try it without installing anything: `python3 -m studio.onboard --fake`. What it asks, in order: [docs/onboarding.md](docs/onboarding.md).
 
 `./setup.sh --terminal` keeps the menus in the terminal, described below; any other option (`--yes`, `--llm`, `--services`, ...) also uses the terminal.
 
