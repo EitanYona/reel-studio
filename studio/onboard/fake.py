@@ -52,7 +52,33 @@ LOGS = {
     "voice_save": ["saving the voice in your ElevenLabs library"],
     "account_connect": ["opened the sign-in page in your browser", "waiting for you to allow it"],
     "telegram_wait": ["waiting for Start in Telegram"],
+    "connect_check": ["checking the sign-in address", "checking your app's keys"],
+    "tunnel_auto": ["installing ngrok", "saving the address"],
+    "tunnel_start": ["starting the tunnel", "waiting until it answers"],
 }
+
+# Direct Connect in fake mode: nothing is set up until the panel's buttons are pressed.
+CONNECT = {"addr": False, "running": False, "app": set()}
+
+
+def _connect_check(plat: str) -> Dict[str, Any]:
+    app = {"facebook": "meta", "instagram": "meta"}.get(plat, plat)
+    url = "https://my-studio.ngrok-free.app" if CONNECT["addr"] else ""
+    checks = [{"name": "tunnel address", "ok": CONNECT["addr"], "warning": False, "detail": url or "not saved",
+               "fix": "" if CONNECT["addr"] else "./studio.sh tunnel auto"}]
+    if CONNECT["addr"]:
+        checks.append({"name": "tunnel reaches this studio", "ok": CONNECT["running"], "warning": False,
+                       "detail": f"{url} reaches the sign-in port" if CONNECT["running"] else f"{url} is not reachable",
+                       "fix": "" if CONNECT["running"] else "./studio.sh tunnel start"})
+    has = app in CONNECT["app"]
+    checks.append({"name": f"{app} app keys saved", "ok": has, "warning": False, "detail": "saved" if has else "not saved",
+                   "fix": "" if has else f"./studio.sh auth {app}-app"})
+    if has and app == "meta":
+        checks.append({"name": "meta app keys valid", "ok": True, "warning": False, "detail": "app accepts the keys", "fix": ""})
+    bad = [c for c in checks if not c["ok"]]
+    res = {"app": app, "ready": not bad, "checks": checks, "redirect_uri": f"{url}/oauth/{app}/callback" if url else None,
+           "next": bad[0]["fix"] if bad else f"./studio.sh account connect {plat}"}
+    return res if not bad else {"ok": False, "error": f"{bad[0]['name']}: {bad[0]['detail']}", "hint": bad[0]["fix"], **res}
 
 LOOKS = [
     {"name": "midnight", "description": "Dark navy with a bright lime accent", "accent": "#c6f432",
@@ -367,7 +393,20 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         vid = "Fk" + hashlib.sha1(str(p.get("id")).encode()).hexdigest()[:18]
         return {"ok": True, "voice_id": vid, "name": p.get("name") or "My voice"}
     if name == "key_in_terminal":
+        if p.get("which") in ("meta", "youtube", "tiktok"):
+            CONNECT["app"].add(p["which"])
         return {"ok": True, "where": "this terminal"}
+    if name == "connect_check":
+        return _connect_check(str(p.get("platform")))
+    if name == "tunnel_auto":
+        CONNECT["addr"] = True
+        return {"ok": True, "url": "https://my-studio.ngrok-free.app", "tool": p.get("tool")}
+    if name == "tunnel_start":
+        CONNECT["running"] = True
+        return {"ok": True, "reachable": True}
+    if name == "tunnel_stop":
+        CONNECT["running"] = False
+        return {"ok": True, "stopped": True}
     if name == "account_list":
         return {"ok": True, "accounts": [
             {"id": "acc1", "platform": "youtube", "handle": "Strange History", "kind": "channel",

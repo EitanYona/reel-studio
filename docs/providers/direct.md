@@ -37,7 +37,9 @@ The tunnel goes to port **4021**, the sign-in port. It answers only the platform
 (`/oauth/<app>/callback`) and `/oauth/ping`; the dashboard (4020), its files and its API are not
 reachable through it.
 
-**The quick way:** in Claude Code, type `/connect` and it does this whole page with you. Or let the
+**The quick way:** in Claude Code, type `/connect` and it does this whole page with you. Or run
+`./setup.sh --connect`: the setup chat opens on its Go live step and walks you through the address and
+the app with buttons (keys still go into a hidden Terminal prompt). Or let the
 studio make the tunnel (it installs the tool with Homebrew if needed):
 
 ```sh

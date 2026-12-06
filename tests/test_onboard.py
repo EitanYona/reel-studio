@@ -488,7 +488,7 @@ def test_http_channel_mode_page(live):
     conn.close()
     assert r.status == 200 and "chat.js" in body
     js = (server.STATIC / "chat.js").read_text()
-    assert 'get("mode") === "channel"' in js and "account_assign" in js
+    assert '{ channel: "channel", connect: "connect" }' in js and "account_assign" in js and "connect_check" in js
     for name in ("rocco-wave.png", "rocco-cheer.png", "chat.css"):
         code, _ = call(port, "GET", "/static/" + name)
         assert code == 200
@@ -539,3 +539,32 @@ def test_fake_answers_follow_the_contracts():
         sample = actions.sample_rows(fake.result("sample", {"standalone": standalone}, actions.Spec()))
         assert {x["role"] for x in sample["rows"]} <= set(actions.ROLES)
         assert sample["checks"]["ending"] == ("payoff_loop" if standalone else "cliffhanger")
+
+
+def test_connect_actions_build_fixed_commands():
+    assert build("connect_check", platform="instagram").argv == ["./studio.sh", "connect", "check", "meta", "--json"]
+    assert build("connect_check", platform="youtube").argv == ["./studio.sh", "connect", "check", "youtube", "--json"]
+    assert build("tunnel_auto", tool="cloudflare", hostname="https://Studio.Example.com/").argv == \
+        ["./studio.sh", "tunnel", "auto", "--tool", "cloudflare", "--hostname", "studio.example.com", "--json"]
+    assert build("tunnel_auto", tool="ngrok", domain="me.ngrok-free.app").func is not None
+    assert build("tunnel_start").argv == ["./studio.sh", "tunnel", "start", "--json"]
+    assert build("tunnel_stop").argv == ["./studio.sh", "tunnel", "stop", "--json"]
+    assert actions.TERMINAL_AUTH["meta"][0] == ["auth", "meta-app"]
+    for bad in ({"tool": "cloudflare", "hostname": "x; rm -rf /"}, {"tool": "ngrok", "domain": "-x.com"},
+                {"tool": "frp", "hostname": "a.com"}):
+        with pytest.raises(ValueError):
+            build("tunnel_auto", **bad)
+    with pytest.raises(ValueError):
+        build("connect_check", platform="x")
+
+
+def test_fake_connect_panel_walks_to_ready():
+    fake.CONNECT.update(addr=False, running=False, app=set())
+    spec = build("connect_check", platform="facebook")
+    first = fake.result("connect_check", {"platform": "facebook"}, spec)
+    assert first["ok"] is False and not first["ready"] and first["redirect_uri"] is None
+    fake.result("tunnel_auto", {"tool": "ngrok", "domain": "me.ngrok-free.app"}, spec)
+    fake.result("tunnel_start", {}, spec)
+    fake.result("key_in_terminal", {"which": "meta"}, spec)
+    done = fake.result("connect_check", {"platform": "instagram"}, spec)
+    assert done["ready"] and done["redirect_uri"].endswith("/oauth/meta/callback")
