@@ -8,6 +8,15 @@ def _no_telemetry(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_browser(monkeypatch):
+    """Tests never open a real browser: `account connect` used to open fake Google and Facebook
+    sign-in pages in the owner's Chrome on every test run (owner, 2026-12-06)."""
+    import webbrowser
+    for name in ("open", "open_new", "open_new_tab"):
+        monkeypatch.setattr(webbrowser, name, lambda *a, **k: True)
+
+
+@pytest.fixture(autouse=True)
 def _fake_llm_ok(monkeypatch):
     """Tests run Claude features on the fake LLM (tests/test_ideas.py turns this off to check the refusal)."""
     monkeypatch.setenv("STUDIO_FAKE_LLM", "1")
