@@ -1041,6 +1041,52 @@ def _final_files(conn, story_id: int) -> dict[str, str]:
     return found
 
 
+TEST_SECONDS = 10
+
+
+def queue_preview(conn, settings: dict[str, Any], channels: dict[str, dict[str, Any]], slug: str,
+                  fmt: str | None = None, topic: str | None = None, seconds: float | None = TEST_SECONDS) -> dict[str, Any]:
+    """A preview story (never posted, uses up no topic or limit) queued for the stack's workers: it
+    returns at once. Made to try a channel's visual: meta.look_test marks it. Raises CliError."""
+    from studio import pipeline
+    from studio.orchestrator import sync_channels
+    if slug not in channels:
+        raise CliError(f"unknown channel: {slug}")
+    ch = channels[slug]
+    fmts = _formats_of(ch)
+    if fmt and fmts and fmt not in fmts:
+        raise CliError(f"channel {slug} has no {fmt} format", f"formats: {', '.join(fmts)}")
+    if not fmt and fmts:
+        fmt = "shorts" if "shorts" in fmts else next(iter(fmts))
+    if seconds is not None and seconds < 5:
+        raise CliError("--seconds must be at least 5")
+    if not topic:
+        left = unused_topics(conn, ch, fmt)
+        if not left:
+            raise CliError(f"channel {slug} has no unused topics",
+                           f"./studio.sh topics generate {slug} --count 20, or pass --topic")
+        topic = left[0]
+    meta: dict[str, Any] = {"preview": True, "look_test": True}
+    if seconds is not None:
+        meta["preview_seconds"] = float(seconds)
+    sync_channels(conn, channels)
+    story_id = pipeline.add_story(conn, slug, topic, format=fmt, meta=meta)
+    pipeline.advance(conn, story_id, channels, settings)
+    return {"story_id": story_id, "channel": slug, "format": fmt, "topic": topic, "seconds": seconds,
+            "look": look_of(ch)}
+
+
+def preview_state(conn, story_id: int) -> dict[str, Any] | None:
+    """Where a preview story is: status, the stage it is at, the note, and final.mp4 once made."""
+    s = conn.execute("select id, channel, topic, status, stage, note, meta from stories where id = %s",
+                     (story_id,)).fetchone()
+    if s is None or not (s["meta"] or {}).get("preview"):
+        return None
+    files = _final_files(conn, story_id)
+    return {"story_id": s["id"], "channel": s["channel"], "topic": s["topic"], "status": s["status"],
+            "stage": s["stage"], "note": s["note"], "video": f"/media/{s['id']}/final.mp4" if files.get("video") else None}
+
+
 def cmd_preview(args, out: Out) -> int:
     from studio import db
     from studio.worker import drive_story
@@ -1058,6 +1104,13 @@ def cmd_preview(args, out: Out) -> int:
     if seconds is not None and seconds < 5:
         raise CliError("--seconds must be at least 5")
     conn = db.connect(settings)
+    if args.queue:      # hand it to the stack's workers and return at once
+        res = queue_preview(conn, settings, channels, ch["slug"], fmt, args.topic,
+                            args.seconds if args.seconds is not None else TEST_SECONDS)
+        out.set(**res, status="active", queued=True)
+        out.say(f"story {res['story_id']}: queued ({res['seconds']} s of {res['topic']!r}); the workers make it."
+                f" Get it with ./studio.sh export {res['story_id']} --out previews once it is done")
+        return 0
     topic = args.topic
     if not topic:
         left = unused_topics(conn, ch, fmt)
@@ -1366,6 +1419,9 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--format", choices=list(FORMATS), help="format (default: shorts if the channel has it)")
     p.add_argument("--topic", help="topic (default: the next unused one)")
     p.add_argument("--seconds", type=int, help="cut the script to about this long (default 60 for long, none for shorts)")
+    p.add_argument("--queue", action="store_true",
+                   help=f"queue it for the running stack's workers and return at once (default --seconds {TEST_SECONDS}:"
+                        " a quick test of the channel's look)")
     p = leaf(sub, "export", cmd_export, "Copy a story's final.mp4 (and cover) out of storage",
              "Writes <out>/<channel>-<story>.mp4 and the cover next to it.")
     p.add_argument("story_id", type=int, help="story id")

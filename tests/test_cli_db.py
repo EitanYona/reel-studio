@@ -125,3 +125,19 @@ def test_doctor_wants_an_agent_worker_for_a_skill_channel(repo, capsys):
         worker.execute("select set_config('application_name', 'studio-worker-agent', false)")
         rc, data, _ = run(capsys, "doctor", "--json")
         assert next(c for c in data["checks"] if c["name"] == "agent workers")["ok"]
+
+
+def test_preview_queue_returns_at_once(repo, capsys, conn):  # noqa: F811
+    from studio.cli_channels import preview_state
+    make_channel(capsys)
+    run(capsys, "topics", "add", "space", "Saturn's rings")
+    rc, data, cap = run(capsys, "preview", "space", "--queue", "--json")
+    assert rc == 0, cap.err
+    assert data["queued"] and data["seconds"] == 10 and data["look"]["kind"] == "builtin"
+    story = conn.execute("select * from stories where id = %s", (data["story_id"],)).fetchone()
+    assert story["status"] == "active" and story["meta"] == {"preview": True, "look_test": True, "preview_seconds": 10.0}
+    assert conn.execute("select count(*) as n from jobs where story_id = %s", (story["id"],)).fetchone()["n"] == 1
+    st = preview_state(conn, story["id"])
+    assert st["status"] == "active" and st["video"] is None and st["topic"] == "Saturn's rings"
+    rc, data, _ = run(capsys, "preview", "space", "--queue", "--seconds", "3", "--json")
+    assert rc == 1 and "at least 5" in data["error"]
