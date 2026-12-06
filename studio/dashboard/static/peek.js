@@ -7,6 +7,26 @@ const PLATFORMS = [["youtube", "YouTube", "Title, privacy"], ["instagram", "Inst
 const peek = document.getElementById("peek");
 let current = null;
 
+// Voice samples: fetched once per page load, in list order, so Play starts at once.
+const voiceSamples = new Map();   // id -> Promise<blob URL>
+function loadSample(id) {
+  if (!voiceSamples.has(id)) {
+    const p = fetch(`/api/voices/${encodeURIComponent(id)}/sample.mp3`).then(async (r) => {
+      if (!r.ok) throw new Error((await r.text().catch(() => "")) || `HTTP ${r.status}`);
+      return URL.createObjectURL(await r.blob());
+    });
+    p.catch(() => voiceSamples.delete(id));   // a failed one is tried again on the next click
+    voiceSamples.set(id, p);
+  }
+  return voiceSamples.get(id);
+}
+async function preloadSamples(ids, alive) {
+  for (const id of ids) {
+    if (!alive()) return;
+    await loadSample(id).catch(() => {});
+  }
+}
+
 // ---------- the video panel (a story without a post yet) ----------
 function sec(title, ...kids) { return h("div", { class: "sec" }, h("h4", {}, title), ...kids); }
 function timeline(v) {
@@ -269,9 +289,10 @@ RS.channelSettings = async function (slug, c, start) {
         const again = audio?.dataset.id === id;
         if (audio) { audio.pause(); pane.querySelectorAll(".play.on").forEach((b) => b.classList.remove("on")); audio = null; }
         if (again) return;
-        audio = new Audio(`/api/voices/${encodeURIComponent(id)}/sample.mp3`); audio.dataset.id = id;
-        btn.classList.add("on"); audio.onended = () => btn.classList.remove("on");
-        audio.play().catch(() => { btn.classList.remove("on"); toast("Could not play that sample.", { err: true }); });
+        const a = new Audio(); a.dataset.id = id; audio = a;
+        btn.classList.add("on"); a.onended = () => btn.classList.remove("on");
+        loadSample(id).then((url) => { if (audio !== a) return; a.src = url; return a.play(); })
+          .catch(() => { if (audio !== a) return; btn.classList.remove("on"); audio = null; toast("Could not play that sample.", { err: true }); });
       };
       const draw = () => {
         const q = search.value.trim().toLowerCase();
@@ -284,7 +305,7 @@ RS.channelSettings = async function (slug, c, start) {
         }) : [note("No voice matches.")]));
       };
       search.addEventListener("input", draw);
-      api("/api/voices").then((r) => { rows = r.voices || []; draw(); }).catch((e) => list.replaceChildren(note(e.message)));
+      api("/api/voices").then((r) => { rows = r.voices || []; draw(); preloadSamples(rows.map((v) => v.id), () => list.isConnected); }).catch((e) => list.replaceChildren(note(e.message)));
       const speeds = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.3].map((x) => [x, `${x}×`]);
       return [...head("Narrator", "Who tells the videos and how. New voice-overs follow it; finished videos stay."),
         row("How it's told", TELL[S.telling] || "", select(S.telling, [["narrator", "Narrator"], ["dialogue", "Dialogue"], ["both", "Both"]], (v) => local(() => { S.telling = v; save(["channel", "telling", slug, v]); }), "How it's told")),
