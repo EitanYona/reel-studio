@@ -55,9 +55,10 @@ def write(conn, storage, row: dict[str, Any], data: dict[str, Any]) -> None:
     _set_files(conn, art, "post.json")
 
 
-def _need_ours(row: dict[str, Any]) -> None:
-    if row["status"] not in ("ready", "scheduled"):
-        raise CliError(f"post #{row['id']} was already handed to the publisher", "change it on the platform now")
+def _need_ours(conn, row: dict[str, Any]) -> None:
+    """Ours, or handed but not live yet (studio/release.py): the change is then sent to the platforms."""
+    from studio import release
+    release.need_open(conn, row)
 
 
 def channel_platforms(conf: dict[str, Any]) -> list[str]:
@@ -67,13 +68,16 @@ def channel_platforms(conf: dict[str, Any]) -> list[str]:
 def set_platforms(conn, storage, row: dict[str, Any], conf: dict[str, Any], *, add: list[str] | None = None,
                   remove: list[str] | None = None, only: list[str] | None = None) -> dict[str, Any]:
     """Which of the channel's platforms this post goes to. `only` replaces the list; `add`/`remove` change it."""
-    _need_ours(row)
+    _need_ours(conn, row)
     have = channel_platforms(conf)
     data = read(conn, storage, row)
     cur = list(data["platforms"]) if data["platforms"] is not None else list(have)
     for p in (only or []) + (add or []):
         if p not in have:
             raise CliError(f"channel {row['channel']} doesn't post to {p}", f"it posts to: {', '.join(have) or 'nothing'}")
+        if row["status"] == "handed" and p not in cur:
+            raise CliError(f"post #{row['id']} was already uploaded, so {p} can't be added now",
+                           "after the upload a platform can only be taken off; duplicate the post to send it there too")
     if only is not None:
         cur = [p for p in have if p in only]
     for p in add or []:
@@ -101,7 +105,7 @@ def _onoff(v: str | None, name: str) -> bool | None:
 def set_settings(conn, storage, row: dict[str, Any], platform: str, values: dict[str, Any],
                  clear: bool = False) -> dict[str, Any]:
     """Plain per-platform settings (FIELDS). None leaves a field; "" removes it; clear drops them all."""
-    _need_ours(row)
+    _need_ours(conn, row)
     if platform not in FIELDS:
         raise CliError(f"unknown platform {platform}", "youtube, tiktok, facebook or instagram")
     data = read(conn, storage, row)

@@ -30,3 +30,13 @@ class FakePublisher:
         self.published.append(req)
         return PublishResult(ref=f"fake-{req.story_id}-{int(req.when.timestamp())}",
                              detail={"platforms": platforms, "date": date})
+
+    # studio/release.py: a handed post changed or taken back before its time
+    def update(self, post: dict[str, Any], *, title: str, caption: str, platforms: list[dict[str, Any]]) -> dict[str, Any]:
+        log.info("fake update post %s: %r (nothing sent)", post.get("id"), title)
+        self.updated = getattr(self, "updated", []) + [{"post": post.get("id"), "title": title, "caption": caption}]
+        return {"changed": [{"platform": p.get("platform")} for p in platforms], "kept": []}
+
+    def remove(self, post: dict[str, Any], *, platforms: list[str] | None = None) -> dict[str, Any]:
+        log.info("fake remove post %s from %s (nothing sent)", post.get("id"), platforms or "every platform")
+        return {"removed": [{"platform": p} for p in (platforms or ["fake"])], "kept": []}

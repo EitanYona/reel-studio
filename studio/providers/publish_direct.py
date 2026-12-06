@@ -214,6 +214,104 @@ class DirectPublisher:
                                 "publish_at": s.get("publish_at")})
         return {"changed": changed, "kept": kept}
 
+    # ---------- after the upload, before it goes live (studio/release.py; owner 2026-12-06) ----------
+
+    # target settings a person sets (post caption / post settings); the rest is upload progress, kept
+    EDITABLE = ("caption", "title", "tags", "privacy", "made_for_kids", "privacy_level", "disable_comment",
+                "disable_duet", "disable_stitch", "share_to_feed")
+
+    def _held_rows(self, c, post_id: int) -> list[dict[str, Any]]:
+        return [dict(r) for r in c.execute(
+            "select t.*, a.status as account_status, a.token_ref, a.handle from post_targets t"
+            " join accounts a on a.id = t.account_id where t.post_id = %s order by t.id", (post_id,))]
+
+    def update(self, post: dict[str, Any], *, title: str, caption: str, platforms: list[dict[str, Any]]) -> dict[str, Any]:
+        """Send a new caption, title and settings to every platform of the post that hasn't posted it yet.
+        {"changed": [{"platform"}], "kept": [{"platform", "reason"}]}."""
+        from studio import release
+        c = self.conn()
+        try:
+            now = self._now()
+            slot = post.get("slot_at") or now
+            wanted = {str(p.get("platform") or "").lower(): dict(p.get("settings") or {}) for p in platforms}
+            changed: list[dict[str, Any]] = []
+            kept: list[dict[str, Any]] = []
+            for t in self._held_rows(c, post["id"]):
+                can, why = release.target_can(t)
+                if t["status"] in ("failed", "skipped"):
+                    continue
+                if "caption" not in can:
+                    kept.append({"platform": t["platform"], "reason": why or "it can't change there"})
+                    continue
+                s = {k: v for k, v in (t["settings"] or {}).items() if k not in self.EDITABLE}
+                s.update({k: v for k, v in wanted.get(t["platform"], {}).items() if k in self.EDITABLE})
+                upd: dict[str, Any] = {"settings": s}
+                try:
+                    if t.get("remote_id"):
+                        acc = {"id": t["account_id"], "platform": t["platform"], "token_ref": t["token_ref"]}
+                        secret = acc_mod.fresh_secret(c, self.store(), self.client(), acc, self.env, now)
+                        if t["platform"] == "youtube":
+                            youtube.edit(self.client(), t, secret, s, title, caption, slot, now)
+                            if t["status"] == "scheduled" and not s.get("publish_at"):
+                                upd.update(status="live", posted_at=now)     # unlisted or private: out now
+                        elif t["platform"] == "facebook":
+                            meta.edit_facebook(self.client(), t, secret, s, title, caption)
+                        elif t["platform"] == "instagram":
+                            # a container's caption is fixed: drop it, the next step makes a new one
+                            s.pop("container_at", None)
+                            upd.update(status="queued", remote_id=None, run_after=now)
+                except AccountExpired as e:
+                    acc_mod.mark_expired(c, t["account_id"], str(e))
+                    kept.append({"platform": t["platform"], "reason": f"needs a new sign-in: ./studio.sh account reconnect {t['account_id']}"})
+                    continue
+                except (TargetError, ConnectError) as e:
+                    kept.append({"platform": t["platform"], "reason": str(e)})
+                    continue
+                self._update(c, t, upd)
+                changed.append({"platform": t["platform"]})
+            return {"changed": changed, "kept": kept}
+        finally:
+            if not self._connect:
+                c.close()
+
+    def remove(self, post: dict[str, Any], *, platforms: list[str] | None = None) -> dict[str, Any]:
+        """Take the post off its platforms (all, or `platforms`) before it goes live: YouTube and Facebook
+        delete the held video, an Instagram container is dropped, a step not sent yet just stops.
+        {"removed": [{"platform"}], "kept": [{"platform", "reason"}]}."""
+        from studio import release
+        c = self.conn()
+        try:
+            now = self._now()
+            removed: list[dict[str, Any]] = []
+            kept: list[dict[str, Any]] = []
+            for t in self._held_rows(c, post["id"]):
+                if platforms is not None and t["platform"] not in platforms:
+                    continue
+                if t["status"] in ("failed", "skipped"):
+                    continue
+                can, why = release.target_can(t)
+                if "remove" not in can:
+                    kept.append({"platform": t["platform"], "reason": why or "it can't be taken back there"})
+                    continue
+                try:
+                    if t.get("remote_id") and t["platform"] in ("youtube", "facebook"):
+                        acc = {"id": t["account_id"], "platform": t["platform"], "token_ref": t["token_ref"]}
+                        secret = acc_mod.fresh_secret(c, self.store(), self.client(), acc, self.env, now)
+                        (youtube.delete if t["platform"] == "youtube" else meta.delete_facebook)(self.client(), t, secret)
+                except AccountExpired as e:
+                    acc_mod.mark_expired(c, t["account_id"], str(e))
+                    kept.append({"platform": t["platform"], "reason": f"needs a new sign-in: ./studio.sh account reconnect {t['account_id']}"})
+                    continue
+                except (TargetError, ConnectError) as e:
+                    kept.append({"platform": t["platform"], "reason": str(e)})
+                    continue
+                self._update(c, t, {"status": "skipped", "error": "taken off by you before it went live", "run_after": None})
+                removed.append({"platform": t["platform"]})
+            return {"removed": removed, "kept": kept}
+        finally:
+            if not self._connect:
+                c.close()
+
     @staticmethod
     def _may_move(t: dict[str, Any], slot: datetime, now: datetime) -> bool:
         """A target the platform holds for its time: only touched again when the post moved."""

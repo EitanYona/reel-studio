@@ -132,7 +132,8 @@ def story_channel(channels: dict[str, dict[str, Any]], story: dict[str, Any]) ->
 
 # Stories that count for limits, topics in use and stories in flight: one (channel, format), no previews.
 COUNTED = ("channel = %s and format is not distinct from %s"
-           " and not coalesce((meta->>'preview')::boolean, false)")
+           " and not coalesce((meta->>'preview')::boolean, false)"
+           " and not coalesce((meta->>'manual')::boolean, false)")          # added by hand: never uses the pace
 
 
 def local_midnight(tz: str) -> datetime:

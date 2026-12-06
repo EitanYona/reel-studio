@@ -80,6 +80,7 @@ VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
 POST = re.compile(r"^/api/posts/(\d{1,18})$")
 POST_STATS = re.compile(r"^/api/analytics/posts/(\d{1,18})$")
 COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
+VIDEO_UPLOAD = "/api/videos/upload"     # a video added by hand: the file is the body, the rest is the query
 CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
 CHANNEL_TEST = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})/test$")
 TEST = re.compile(r"^/api/tests/(\d{1,18})$")
@@ -95,7 +96,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 RUNNABLE = {
     "post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
     "post frames", "post cover", "post caption", "post show", "post list", "post swap", "post shift", "post duplicate",
-    "post delete", "post platforms", "post settings", "post preview",
+    "post delete", "post platforms", "post settings", "post preview", "post send",
     "story approve", "story redo", "story stop", "story retry",
     "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
     "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
@@ -513,6 +514,8 @@ def make_handler(app: App):
             try:
                 if m := COVER_FILE.match(path):
                     return self._cover_file(int(m.group(1)))
+                if path == VIDEO_UPLOAD:
+                    return self._video_upload(query)
                 try:
                     body = self._body()
                 except (ValueError, TypeError):
@@ -640,6 +643,41 @@ def make_handler(app: App):
                         res = set_cover(conn, app.storage, dict(row), file=str(f))
                     except CliError as exc:
                         return self._error(409, str(exc), exc.hint)
+            return self._json({"ok": True, **res})
+
+        def _video_upload(self, query: str) -> None:
+            """`video add` from the page: the body is the file, streamed to disk in pieces (owner 2026-12-06)."""
+            from urllib.parse import parse_qs
+
+            from studio import manual
+            from studio.cli_common import CliError
+            q = {k: v[-1] for k, v in parse_qs(query, keep_blank_values=True).items()}
+            size = int(self.headers.get("Content-Length") or 0)
+            if not 0 < size <= manual.MAX_BYTES:
+                return self._error(400, "send a video of at most 1 GB")
+            ext = Path(q.get("name") or "video.mp4").suffix.lower()
+            if ext not in manual.VIDEO_TYPES:
+                return self._error(400, "send .mp4, .mov, .m4v or .webm")
+            when = q.get("when") or "next"
+            with tempfile.TemporaryDirectory(prefix="studio-video-") as tmp:
+                f = Path(tmp) / f"upload{ext}"
+                left = size
+                with f.open("wb") as fh:
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1024 * 1024))
+                        if not chunk:
+                            return self._error(400, "the upload stopped part way: try again")
+                        fh.write(chunk)
+                        left -= len(chunk)
+                with app.write_conn() as conn:
+                    try:
+                        res = manual.add_video(conn, app.settings, app.channels(), app.storage, q.get("channel") or "", f,
+                                               title=q.get("title") or "", caption=q.get("caption") or "",
+                                               fmt=q.get("format") or None, when=None if when == "ready" else when,
+                                               by="you")
+                    except CliError as exc:
+                        return self._error(409, str(exc), exc.hint)
+            log.info("video added by hand to %s: story %s, post %s", res["channel"], res["story"], res.get("post"))
             return self._json({"ok": True, **res})
 
         def _connect(self, web, method: str, path: str, query: str) -> None:

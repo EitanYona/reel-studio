@@ -56,8 +56,8 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Which messages, is it working? | `./studio.sh notify events --made on --posted on --problem on --json`, `./studio.sh notify status --json`, `./studio.sh notify test --json` |
 | What posts when? | `./studio.sh post list --free --json` |
 | Move, book, hold or post now | `./studio.sh post move <post> --to "sat 10:30" --by claude --json` (also `post book`, `unschedule`, `fill`, `now --yes`; `--dry-run` first) |
-| Swap, shift a day, retry, copy, delete | `./studio.sh post swap <a> <b>`, `post shift --day thu --amount +2h`, `post retry <post>`, `post duplicate <post>`, `post delete <post> --yes` (all `--by claude --json`, `--dry-run` first) |
-| A post's platforms and settings | `./studio.sh post platforms <post> --remove tiktok`, `post settings <post> --platform youtube --title "..." --privacy unlisted`, `post preview <post>` |
+| Swap, shift a day, retry, copy, delete | `./studio.sh post swap <a> <b>`, `post shift --day thu --amount +2h`, `post retry <post>`, `post duplicate <post>`, `post delete <post> --yes` (all `--by claude --json`, `--dry-run` first; delete works until the post is live and takes it off each platform that has it) |
+| A post's platforms and settings | `./studio.sh post platforms <post> --remove tiktok`, `post settings <post> --platform youtube --title "..." --privacy unlisted`, `post preview <post>` (until it is live; after the upload a platform can only be removed, not added) |
 | Undo a schedule change | `./studio.sh post changes --json`, then `./studio.sh post undo <change_id> --json` |
 | What waits for a person? | `./studio.sh needs list --json` (the dashboard's Needs you) |
 | Every video, by stage | `./studio.sh video list --stage making\|needs_you\|ready\|scheduled\|live\|stopped --channel <slug> --json` |
@@ -65,7 +65,8 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Review gate (`review.human: true`) | `./studio.sh story approve <id> --json`, `story redo <id> --notes "..."`, `story stop <id> --dry-run` then without it, `story retry <id>` |
 | Daily spend limit | `./studio.sh budget set --daily 10 [--channel <slug>] --json` |
 | Saved calendar views | `./studio.sh view save <name> --filters '{"channel":["<slug>"]}' --json`, `view list`, `view delete <name>` |
-| A post's cover and caption | `./studio.sh post frames <post> --count 6 --json`, `post cover <post> --frame 3.5 --by claude` (or `--file img.jpg`), `post caption <post> --text "..." [--platform youtube]` |
+| A post's cover and caption | `./studio.sh post frames <post> --count 6 --json`, `post cover <post> --frame 3.5 --by claude` (or `--file img.jpg`), `post caption <post> --text "..." [--platform youtube]` (the cover until handoff, the caption until it is live) |
+| Add a video the user made by hand | `./studio.sh video add <slug> --file PATH --title "..." [--caption "..."] [--format shorts\|long] [--at next\|now\|"sat 10:30" \| --ready] --by claude --json` (`--dry-run` first; booked like any finished video, never counts toward the pace; wrong shape or length only warns; the dashboard's Add video does the same) |
 | Get a finished video | `./studio.sh export <story_id> --out previews --json` |
 
 ## Channels
@@ -82,7 +83,10 @@ Config details: [docs/configuration.md](docs/configuration.md).
 
 A finished video is **booked** into its channel's next free posting time (or waits as `ready` when the
 channel holds finished videos) and stays changeable until it is handed to the publisher
-`publish.handoff_minutes` (10) before its time. Change it only with the `post` commands in the table above, never in a
+`publish.handoff_minutes` (10) before its time. After the upload and until it is live, its caption, settings
+and platforms (remove only) can still change and delete still works: the change goes to each platform that
+has it (TikTok locks once sent; the cover is fixed; `post show --json` has `release`, the table is in
+`studio/release.py`). Change it only with the `post` commands in the table above, never in a
 browser or the database; pass `--by claude` when you run it for the user, and `--dry-run` first. The
 `schedule` skill (`.claude/skills/schedule/`) has the full how-to.
 

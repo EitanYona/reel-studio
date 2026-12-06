@@ -643,6 +643,21 @@ cmd_preview() { # preview in the stack, then export final.mp4 to previews/ as yo
   return "$erc"
 }
 
+cmd_video_add() { # video add SLUG --file PATH ...: the file's folder is mounted read-only at /in
+  local args=() prev="" a file="" dir
+  for a in "$@"; do
+    if [ "$prev" = "--file" ]; then file="$a"; args+=("/in/$(basename "$a")"); prev=""; continue; fi
+    case "$a" in --file=*) file="${a#--file=}"; args+=("--file=/in/$(basename "$file")"); prev=""; continue ;; esac
+    args+=("$a"); prev="$a"
+  done
+  [ -n "$file" ] || { run_stack video add "$@"; return; }
+  [ -f "$file" ] || fail "no file at $file" "give the path of the video on this computer"
+  dir="$(cd "$(dirname "$file")" && pwd)"
+  need_env; compose_env
+  local t; t="$(compose_tty)"
+  docker compose run --rm ${t:+"$t"} -v "$dir:/in:ro" orchestrator video add "${args[@]}"
+}
+
 # ---------- dispatch ----------
 
 [ $# -gt 0 ] || set -- help
@@ -675,5 +690,7 @@ case "$(transport_of "$1" "${2:-}")" in
       *) run_stack_write "$@" ;;
     esac ;;
   *)
-    if [ "$1" = preview ]; then shift; cmd_preview "$@"; else run_stack "$@"; fi ;;
+    if [ "$1" = preview ]; then shift; cmd_preview "$@"
+    elif [ "$1:${2:-}" = video:add ]; then shift 2; cmd_video_add "$@"
+    else run_stack "$@"; fi ;;
 esac

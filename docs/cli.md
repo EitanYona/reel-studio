@@ -96,13 +96,14 @@ never appear in any output.
 | [`post frames`](#post-frames) | Take candidate cover frames from a post's video (kept next to it) | stack |
 | [`post cover`](#post-cover) | Choose a post's cover: a frame of the video or your own image | stack |
 | [`post caption`](#post-caption) | Change a post's caption, for every platform or one | stack |
+| [`post send`](#post-send) | Send an uploaded post's current caption, title and settings to its platforms | stack |
 | [`post preview`](#post-preview) | What each platform will get: title, caption, settings, cover, time | stack |
 | [`post swap`](#post-swap) | Two scheduled posts trade times | stack |
 | [`post shift`](#post-shift) | Move every scheduled post of a day by an amount (all or none) | stack |
 | [`post retry`](#post-retry) | Send a post again to the platforms that refused it | stack |
 | [`post skip`](#post-skip) | Stop trying a platform that refused a post (the others keep it) | stack |
 | [`post duplicate`](#post-duplicate) | Copy a post's video, caption and settings into a new post | stack |
-| [`post delete`](#post-delete) | Delete a post that wasn't handed yet (its video stops; needs --yes) | stack |
+| [`post delete`](#post-delete) | Delete a post that isn't live yet (its video stops; needs --yes) | stack |
 | [`post platforms`](#post-platforms) | Which of the channel's platforms a post goes to | stack |
 | [`post settings`](#post-settings) | A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments) | stack |
 | [`post changes`](#post-changes) | The schedule's change log, newest first | stack |
@@ -152,6 +153,7 @@ never appear in any output.
 | [`run-once`](#run-once) | Run one story to the end in this process (it may post) | stack |
 | [`dashboard`](#dashboard) | Serve the read-only status page (a stack service) | stack |
 | [`needs list`](#needs-list) | Every case that needs a person (signed out, failed, held, limits, ideas) | stack |
+| [`video add`](#video-add) | Add a video you made yourself to a channel; it is booked like any other | stack |
 | [`video list`](#video-list) | Every video: title, channel, stage, post time, goes to, length, cost | stack |
 | [`budget set`](#budget-set) | Set the daily spend limit (all lines, or one channel) | plain |
 | [`view save`](#view-save) | Save (or replace) a named view | stack |
@@ -1308,6 +1310,22 @@ Without --platform it replaces the shared caption (post.txt); with it, that plat
 | `--text` | yes |  |  | the caption |
 | `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
 | `--channel` |  |  |  | look only in this channel |
+| `--no-send` |  |  |  | save it here only; an uploaded post gets it with the next change or post send |
+
+### post send
+
+Send an uploaded post's current caption, title and settings to its platforms.
+
+For edits saved with --no-send (the dashboard saves as you type and sends when you leave the field). Until it is live.
+
+```sh
+./studio.sh post send <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--channel` |  |  |  | look only in this channel |
 
 ### post preview
 
@@ -1415,7 +1433,7 @@ Works on any post, live ones too. The copy is booked (default: the next free tim
 
 ### post delete
 
-Delete a post that wasn't handed yet (its video stops; needs --yes).
+Delete a post that isn't live yet (its video stops; needs --yes).
 
 Frees its time. A handed post is deleted on the platform. One platform only: post platforms --remove.
 
@@ -1435,7 +1453,7 @@ Frees its time. A handed post is deleted on the platform. One platform only: pos
 
 Which of the channel's platforms a post goes to.
 
-Without flags it prints them. Before handoff only.
+Without flags it prints them. Until it is live; after the upload --add is refused (post duplicate instead).
 
 ```sh
 ./studio.sh post platforms <post> [options]
@@ -1455,7 +1473,7 @@ Without flags it prints them. Before handoff only.
 
 A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments).
 
-Without --platform it prints them. Empty text removes one (--title ""). Before handoff only. YouTube: --title --privacy public|unlisted|private --tags a,b --made-for-kids on|off. TikTok: --privacy everyone|friends|followers|only-me --comments --duet --stitch on|off. Facebook: --title.
+Without --platform it prints them. Empty text removes one (--title ""). Until it is live: sent to each platform that has it (TikTok: not once sent). YouTube: --title --privacy public|unlisted|private --tags a,b --made-for-kids on|off. TikTok: --privacy everyone|friends|followers|only-me --comments --duet --stitch on|off. Facebook: --title.
 
 ```sh
 ./studio.sh post settings <post> [options]
@@ -1465,6 +1483,7 @@ Without --platform it prints them. Empty text removes one (--title ""). Before h
 |---|---|---|---|---|
 | `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
 | `--platform` |  |  | youtube, tiktok, facebook, instagram | which platform |
+| `--no-send` |  |  |  | save it here only (post send sends it) |
 | `--title` |  |  |  |  |
 | `--privacy` |  |  |  |  |
 | `--tags` |  |  |  | comma list |
@@ -2118,6 +2137,28 @@ One item per case: kind, title, what happened and actions (each a ./studio.sh co
 ```sh
 ./studio.sh needs list
 ```
+
+### video add
+
+Add a video you made yourself to a channel; it is booked like any other.
+
+The file becomes a finished video of the channel (it never counts toward the channel's pace) and takes the next free posting time, or --at a time, or --ready to keep it without one. Wrong shape or length is a warning, not a refusal.
+
+```sh
+./studio.sh video add <slug> --file FILE --title TITLE [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--file` | yes |  |  | the video (.mp4, .mov, .m4v or .webm, 1 GB at most) |
+| `--title` | yes |  |  | its title (YouTube title, the name in the dashboard) |
+| `--caption` |  | `` |  | the caption every platform gets (a platform's own: post caption) |
+| `--format` |  |  | shorts, long | for a channel that makes both |
+| `--at` |  | `next` |  | when: next (default), now, or a time like "sat 10:30" |
+| `--ready` |  |  |  | keep it Ready, with no time |
+| `--by` |  | `you` | you, claude | who asked |
+| `--dry-run` |  |  |  | only check the file and say what it would do |
 
 ### video list
 

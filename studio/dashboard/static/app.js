@@ -307,7 +307,7 @@ function floorPage(tab) {
   const body = tab === "needs" ? needsTab(d) : tab === "upnext" ? upnextTab() : tab === "table" ? tableTab() : linesTab(d);
   return h("div", {}, topbar("Factory floor"),
     h("div", { class: "page wide" },
-      h("h1", { class: "title" }, "Factory floor"),
+      h("div", { class: "titlerow" }, h("h1", { class: "title" }, "Factory floor"), h("button", { class: "btn", onclick: () => RS.addVideoDialog() }, "Add video")),
       h("p", { class: "lede" }, "Each channel is a line. Every video sits where it is now, from the next idea to posted."),
       roccoSays(d), figures(d), gettingStarted(d),
       h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, w]) => h("a", { href: `#/floor/${k}`, role: "tab", class: tab === k ? "on" : "", "aria-selected": String(tab === k) },
@@ -399,6 +399,84 @@ async function postStory(storyId, title) {
   return res;
 }
 RS.postStory = postStory;
+// A video you made yourself (`video add`; owner 2026-12-06): pick the file, the channel, a title and when.
+function sendVideo(q, file, onProgress) {
+  return new Promise(async (resolve, reject) => {
+    if (!RS.token) await hello();
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/videos/upload?${new URLSearchParams(q)}`);
+    x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    x.setRequestHeader("X-Studio-Token", RS.token);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { d = { error: `HTTP ${x.status}` }; }
+      if (x.status === 413) d = { error: "Too big for this address: its tunnel takes about 100 MB at most", hint: "add it from this computer at localhost:4020, or with ./studio.sh video add" };
+      if (x.status === 524 || x.status === 504) d = { error: "The upload took too long for this address", hint: "check the Table before trying again (it may have been added), or add it at localhost:4020" };
+      if (x.status >= 400 || d.ok === false) reject(Object.assign(new Error(d.error || `HTTP ${x.status}`), { data: d })); else resolve(d); };
+    x.onerror = () => reject(new Error("the upload stopped: check the connection and try again"));
+    x.send(file);
+  });
+}
+RS.addVideoDialog = async function (slug) {
+  const chans = (RS.data?.channels || []).filter((c) => c.kind !== "series");
+  if (!chans.length) { toast("Make a channel first: a video added by hand goes to one of them.", { err: true }); return null; }
+  let file = null;
+  const res = await dialog((box, close) => {
+    box.classList.add("wide");
+    const pickIn = h("input", { type: "file", accept: "video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm", class: "hidden" });
+    const fileName = h("span", { class: "dim" }, "Drop a video here or choose one");
+    const drop = h("button", { class: "drop", type: "button", onclick: () => pickIn.click() }, icon("M12 16V4|M7 9l5-5 5 5|M4 20h16"), fileName,
+      h("span", { class: "faint small" }, "MP4, MOV or WebM, 1 GB at most"));
+    const chanIn = h("select", { "aria-label": "Channel" }, chans.map((c) => h("option", { value: c.slug, selected: c.slug === slug }, c.name)));
+    const fmtIn = h("select", { "aria-label": "Format" });
+    const fmtRow = h("label", { class: "field" }, "Format", fmtIn);
+    const fillFormats = () => { const c = chans.find((x) => x.slug === chanIn.value) || chans[0];
+      const fs = (c.formats || []).map((f) => f.format).filter(Boolean);
+      fmtIn.replaceChildren(...fs.map((f) => h("option", { value: f }, f === "long" ? "Long (16:9)" : "Shorts (9:16)")));
+      fmtRow.classList.toggle("hidden", fs.length < 2); };
+    chanIn.onchange = fillFormats; fillFormats();
+    const titleIn = h("input", { "aria-label": "Title", maxlength: "100", placeholder: "What the video is called on YouTube and here" });
+    const capIn = h("textarea", { "aria-label": "Caption", placeholder: "Caption and hashtags. Each platform can get its own later, in the post." });
+    const dateIn = h("input", { type: "date", "aria-label": "Day" });
+    const timeIn = h("input", { type: "time", "aria-label": "Time" });
+    let when = "next";
+    const whenBtns = [["next", "The next free posting time"], ["pick", "A day and time I pick"], ["ready", "Keep it Ready, no time yet"]]
+      .map(([k, w]) => h("button", { type: "button", class: k === when ? "on" : "", onclick: (e) => { when = k; whenBtns.forEach((b) => b.classList.toggle("on", b === e.currentTarget)); pickRow.classList.toggle("hidden", k !== "pick"); } }, w));
+    const pickRow = h("div", { class: "row hidden", style: "margin-top:6px" }, dateIn, timeIn);
+    const bar = h("i"); const prog = h("div", { class: "progress hidden" }, bar);
+    const msg = h("span", { class: "faint small", role: "status" });
+    const ok = h("button", { class: "btn primary", disabled: true }, "Add video");
+    const setFile = (f) => { if (!f) return; file = f; fileName.textContent = `${f.name} · ${(f.size / 1048576).toFixed(1)} MB`; fileName.className = "";
+      if (!titleIn.value) titleIn.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 100);
+      ok.disabled = false; };
+    pickIn.onchange = (e) => setFile(e.target.files[0]);
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); setFile(e.dataTransfer.files[0]); });
+    ok.onclick = async () => {
+      if (!titleIn.value.trim()) { titleIn.focus(); msg.textContent = "Give it a title."; return; }
+      let at = when;
+      if (when === "pick") { if (!dateIn.value) { dateIn.focus(); msg.textContent = "Pick a day."; return; } at = timeIn.value ? `${dateIn.value} ${timeIn.value}` : dateIn.value; }
+      ok.disabled = true; prog.classList.remove("hidden"); msg.textContent = "Uploading…";
+      try {
+        const r = await sendVideo({ channel: chanIn.value, format: fmtRow.classList.contains("hidden") ? "" : fmtIn.value, title: titleIn.value.trim(), caption: capIn.value, when: at, name: file.name },
+          file, (f) => { bar.style.width = `${Math.round(f * 100)}%`; msg.textContent = f < 1 ? `Uploading… ${Math.round(f * 100)}%` : "Checking the video…"; });
+        close(r);
+      } catch (e) { ok.disabled = false; prog.classList.add("hidden"); msg.textContent = e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""); msg.className = "small err-text"; }
+    };
+    box.append(h("h3", {}, "Add a video"), h("p", {}, "A video you made yourself. It takes a posting time like any other, and you can change its caption, settings and platforms until it goes live."),
+      drop, pickIn,
+      h("div", { class: "fields" }, h("label", { class: "field" }, "Channel", chanIn), fmtRow),
+      h("label", { class: "field" }, "Title", titleIn), h("label", { class: "field" }, "Caption", capIn),
+      h("div", { class: "field" }, "When", h("div", { class: "choice" }, whenBtns), pickRow),
+      prog, h("div", { class: "acts" }, msg, h("button", { class: "btn", onclick: () => close(null) }, "Cancel"), ok));
+  });
+  if (!res) return null;
+  toast(res.post ? `Added. It posts ${res.local}.` : "Added under Ready, with no time.");
+  (res.warnings || []).forEach((w, i) => setTimeout(() => toast(`Note: ${w}`), 2500 * (i + 1)));
+  refresh();
+  RS.openPeek(res.post ? { post: res.post } : { video: res.story });
+  return res;
+};
 function needCardFor(anchor, v) {
   const n = (RS.data.needs || []).find((x) => x.story_id === v.id);
   if (!n) return RS.openPeek({ video: v.id });

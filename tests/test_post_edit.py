@@ -118,7 +118,9 @@ def test_platforms_and_settings_reach_the_publisher(conn, tmp_path):
                                                                   "tags": ["space", "venus"], "made_for_kids": False}}]
     handed = scheduler.get(conn, row["id"])
     assert handed["status"] == "handed"
-    with pytest.raises(CliError, match="already handed"):
+    # handed posts stay changeable until live (studio/release.py), but only through a publisher that can
+    # change a post it has: "stub" can't, so this one is locked
+    with pytest.raises(CliError, match="can't change any more: handed to the publisher"):
         post_edit.set_settings(conn, st, handed, "youtube", {"title": "x"})
 
     # a copy of a handed post: a new finished story with its files, booked on its own

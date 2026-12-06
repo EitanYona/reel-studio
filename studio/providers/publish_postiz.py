@@ -5,7 +5,7 @@ One video = one upload + one POST /posts that schedules it on every matching cha
 from __future__ import annotations
 
 import logging
-from datetime import timezone
+from datetime import timedelta, timezone
 from typing import Any
 
 import httpx
@@ -148,4 +148,63 @@ class PostizPublisher:
             "posts": created,
             "integrations": [{"platform": i.get("identifier"), "id": i.get("id"), "name": i.get("name")}
                              for i in picked],
-            "date": date})
+            "image": image, "date": date})
+
+    # ---------- after the upload, before it goes live (studio/release.py; owner 2026-12-06) ----------
+    # Postiz's public API has no PUT: an edit is POST /posts again with the post's `group` and each
+    # value's `id`, which updates those rows in place (postiz-app posts.repository createOrUpdatePost).
+    # DELETE /posts/{id} removes the post's whole group, every platform at once.
+
+    def _ours(self, post: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        detail = post.get("detail") or {}
+        ids = [str(x.get("postId")) for x in detail.get("posts") or [] if isinstance(x, dict) and x.get("postId")]
+        if not ids:
+            raise ProviderError("this post has no Postiz post id", retryable=False)
+        at = post.get("slot_at")
+        start, end = utc_iso(at - timedelta(days=1)), utc_iso(at + timedelta(days=1))
+        found = self._call("GET", "/posts", params={"startDate": start, "endDate": end})
+        rows = found.get("posts") if isinstance(found, dict) else found
+        mine = [r for r in rows or [] if isinstance(r, dict) and str(r.get("id")) in ids]
+        if not mine:
+            raise ProviderError("Postiz no longer has this post (deleted there?)", retryable=False)
+        return mine, detail
+
+    def update(self, post: dict[str, Any], *, title: str, caption: str, platforms: list[dict[str, Any]]) -> dict[str, Any]:
+        mine, detail = self._ours(post)
+        late = [r for r in mine if str(r.get("state") or "QUEUE").upper() != "QUEUE"]
+        if late:
+            return {"changed": [], "kept": [{"platform": "postiz", "reason": f"Postiz has it as {late[0].get('state')}: change it there"}]}
+        image = detail.get("image")
+        if not image:
+            return {"changed": [], "kept": [{"platform": "postiz", "reason": "posted before edits were kept: change it in Postiz"}]}
+        idents = {str(i.get("id")): i.get("platform") for i in detail.get("integrations") or []}
+        wanted = {str(p.get("platform") or "").lower(): p for p in platforms}
+        req = PublishRequest(story_id=0, channel="", title=title, caption=caption, video=None, cover=None,
+                             when=post["slot_at"], platforms=platforms)
+        body_posts, changed = [], []
+        for r in mine:
+            integ = (r.get("integration") or {}).get("id")
+            ident = idents.get(str(integ)) or (r.get("integration") or {}).get("providerIdentifier") or ""
+            base = next((k for k, v in ALIASES.items() if ident in v), ident)
+            entry = wanted.get(base) or wanted.get(ident)
+            if entry is None:
+                continue                       # unticked: left out, so Postiz drops it from the group
+            settings = {**default_settings(ident, req), **(entry.get("settings") or {}), "__type": ident}
+            text = (entry.get("settings") or {}).get("caption") or caption
+            body_posts.append({"integration": {"id": integ}, "group": r.get("group"),
+                               "value": [{"id": r.get("id"), "content": text, "image": image}], "settings": settings})
+            changed.append({"platform": base})
+        if not body_posts:
+            return self.remove(post)
+        self._call("POST", "/posts", json={"type": "schedule", "date": utc_iso(post["slot_at"]), "shortLink": False,
+                                           "tags": [], "posts": body_posts})
+        return {"changed": changed, "kept": []}
+
+    def remove(self, post: dict[str, Any], *, platforms: list[str] | None = None) -> dict[str, Any]:
+        mine, detail = self._ours(post)
+        if platforms:
+            raise ProviderError("Postiz takes a post off every platform at once: delete the whole post, "
+                                "or untick the platform (it is left out when the post is sent again)", retryable=False)
+        self._call("DELETE", f"/posts/{mine[0].get('id')}")
+        return {"removed": [{"platform": (i.get("platform") or "postiz")} for i in detail.get("integrations") or []]
+                or [{"platform": "postiz"}], "kept": []}

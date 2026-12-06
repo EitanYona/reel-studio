@@ -97,6 +97,33 @@ the publish step waits (it checks again every day) and the video shows under Nee
 lets it go on. `story redo --notes` throws away the script and everything after it and writes the script
 again with your notes added to the review notes.
 
+## Add video
+
+**Add video** on the Factory floor and the Publishing calendar adds a video you made yourself. Drop the
+file, pick the channel (and the format, if the channel makes both), write the title and caption, and say
+when: the next free time, now, a time, or keep it Ready. It becomes a finished video of that channel and
+is booked like any other, but it never counts toward the channel's pace. A wrong shape or length is a
+warning, not a refusal. The file goes to `POST /api/videos/upload` (the file is the body; channel, title,
+caption, format, when and name in the query; 1 GB at most). The same from the terminal: `video add`.
+
+## An uploaded post that is not live yet
+
+A post handed to the publisher stays changeable until it is live. Its side peek shows an "Uploaded, not
+live yet" note that lists what each platform can still change. Caption, settings, removing a platform
+and delete go to every platform that has it; adding a platform is refused (copy the post instead) and
+the cover is fixed. What each platform allows:
+
+| Platform | After the upload |
+|---|---|
+| Not sent yet | everything: the next step sends the new text |
+| YouTube | title, description, tags, privacy, made for kids; delete removes the video |
+| Facebook | description and title; delete removes the Reel |
+| Instagram | caption (a new container is made); delete drops the container |
+| TikTok | nothing once sent: change it in the TikTok app |
+| Postiz | caption and settings are sent again; delete removes the whole Postiz post |
+
+`post show --json` gives the same under `release` (`studio/release.py`).
+
 ## How it runs
 
 - The `dashboard` service in `compose.yaml`: the same `reel-studio:local` image, command `studio dashboard`.

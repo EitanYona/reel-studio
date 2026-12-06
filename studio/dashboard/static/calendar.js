@@ -488,7 +488,7 @@ RS.calendarPage = async function () {
   root = h("div", {});
   const lastLive = (RS.data?.live || [])[0];
   const page = h("div", {}, RS.topbarFor ? RS.topbarFor("Publishing calendar") : null,
-    h("div", { class: "page wide" }, h("h1", { class: "title" }, "Publishing calendar"),
+    h("div", { class: "page wide" }, h("div", { class: "titlerow" }, h("h1", { class: "title" }, "Publishing calendar"), h("button", { class: "btn", onclick: () => RS.addVideoDialog() }, "Add video")),
       h("p", { class: "lede" }, "Each finished video takes its channel's next free time, then posts to the accounts that channel uses. Nothing here needs you unless a line is red or yellow.",
         lastLive ? h("span", { class: "faint" }, ` Publisher · last post ${clock(lastLive.slot_at)}.`) : null), root));
   cal.data = null;

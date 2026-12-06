@@ -17,7 +17,7 @@ from studio.cli_common import CliError, Out
 WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add", "swap", "shift", "retry", "skip", "duplicate",
           "delete", "platforms", "settings")
 PLATS = ("youtube", "instagram", "facebook", "tiktok")
-MEDIA = ("frames", "cover", "caption", "platforms", "settings", "preview", "duplicate")      # the post's video artifact: cover frames and captions
+MEDIA = ("frames", "cover", "caption", "send", "platforms", "settings", "preview", "duplicate")      # the post's video artifact: cover frames and captions
 
 
 def _ctx(args) -> tuple[Any, dict[str, dict[str, Any]]]:
@@ -193,9 +193,21 @@ def _run(args, out: Out, conn, channels) -> int:
             return 0
         if c in ("platforms", "settings", "preview", "duplicate"):
             return _edit(args, out, conn, settings, channels, storage, row, by, dry)
+        if c == "send":
+            from studio import release
+            release.need_open(conn, row)
+            res = {"synced": _sync(conn, settings, channels, storage, row)}
+            out.set(post=row["id"], **res)
+            out.say(f"#{row['id']}: " + ("sent" if res["synced"] else "no platform has it yet: nothing to send"))
+            for ln in release_lines(res["synced"]):
+                out.say(ln)
+            return 0
         res = set_caption(conn, storage, row, args.text, platform=args.platform)
+        res["synced"] = {} if args.no_send else _sync(conn, settings, channels, storage, row)
         out.set(post=row["id"], **res)
         out.say(f"caption of #{row['id']}{' for ' + args.platform if args.platform else ''} saved")
+        for ln in release_lines(res["synced"]):
+            out.say(ln)
         return 0
     if c == "show":
         hist = [dict(r) for r in conn.execute(
@@ -350,9 +362,29 @@ def video_artifact(conn, story_id: int) -> dict[str, Any]:
     return dict(art)
 
 
-def _need_editable(row: dict[str, Any]) -> None:
-    if row["status"] == "handed":
-        raise CliError(f"post #{row['id']} was already handed to the publisher", "change it on the platform now")
+def _needs_sync(conn, row: dict[str, Any]) -> bool:
+    from studio import release
+    return release.needs_sync(conn, row)
+
+
+def _sync(conn, settings, channels, storage, row: dict[str, Any]) -> dict[str, Any]:
+    """After a change: send it to the platforms that already have the post (studio/release.py)."""
+    from studio import release
+    return release.sync(conn, settings, channels, storage, row)
+
+
+def release_lines(res: dict[str, Any]) -> list[str]:
+    from studio import release
+    return release.say(res or {})
+
+
+def _need_editable(row: dict[str, Any], conn=None, cover_conn=None) -> None:
+    """The cover: before handoff only. The caption (conn given): until it is live (studio/release.py)."""
+    if conn is not None:
+        from studio import release
+        release.need_open(conn, row)
+    elif row["status"] == "handed" or (cover_conn is not None and _needs_sync(cover_conn, row)):
+        raise CliError(f"post #{row['id']} was already uploaded, so its cover is fixed", "change it on the platform")
 
 
 def _local(storage, key: str, tmp: Path) -> Path:
@@ -437,7 +469,7 @@ def set_cover(conn, storage, row: dict[str, Any], *, frame_s: float | None = Non
     The render's own cover is kept as cover.render.jpg; cover.json says what was chosen. TikTok takes
     a frame time only (frame_s)."""
     import tempfile
-    _need_editable(row)
+    _need_editable(row, cover_conn=conn)
     art = video_artifact(conn, row["story_id"])
     pre = art["key_prefix"]
     with tempfile.TemporaryDirectory(prefix="studio-cover-") as tmp:
@@ -493,7 +525,7 @@ def set_caption(conn, storage, row: dict[str, Any], text: str, platform: str | N
     """The shared caption is the video's post.txt (what the publisher sends); a platform's own caption
     goes in captions.json next to it ({platform: text}; empty text removes it)."""
     import tempfile
-    _need_editable(row)
+    _need_editable(row, conn)
     art = video_artifact(conn, row["story_id"])
     text = (text or "").strip()
     if len(text) > 5000:
@@ -620,6 +652,13 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--text", required=True, help="the caption")
     p.add_argument("--platform", choices=["youtube", "instagram", "facebook", "tiktok"], help="only this platform")
     p.add_argument("--channel", help="look only in this channel")
+    p.add_argument("--no-send", action="store_true",
+                   help="save it here only; an uploaded post gets it with the next change or post send")
+    p = leaf(psub, "send", cmd_post, "Send an uploaded post's current caption, title and settings to its platforms",
+             "For edits saved with --no-send (the dashboard saves as you type and sends when you leave the field). "
+             "Until it is live.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--channel", help="look only in this channel")
     p = leaf(psub, "preview", cmd_post, "What each platform will get: title, caption, settings, cover, time", "")
     p.add_argument("post", help=ref_help)
     p.add_argument("--platform", choices=list(PLATS), help="only this platform")
@@ -656,14 +695,14 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--to", default="next", help=when_help + ' (default next)')
     p.add_argument("--channel", help="look only in this channel")
     writes(p)
-    p = leaf(psub, "delete", cmd_post, "Delete a post that wasn't handed yet (its video stops; needs --yes)",
+    p = leaf(psub, "delete", cmd_post, "Delete a post that isn't live yet (its video stops; needs --yes)",
              "Frees its time. A handed post is deleted on the platform. One platform only: post platforms --remove.")
     p.add_argument("post", help=ref_help)
     p.add_argument("--yes", action="store_true", help="really delete it")
     p.add_argument("--channel", help="look only in this channel")
     writes(p)
     p = leaf(psub, "platforms", cmd_post, "Which of the channel's platforms a post goes to",
-             "Without flags it prints them. Before handoff only.")
+             "Without flags it prints them. Until it is live; after the upload --add is refused (post duplicate instead).")
     p.add_argument("post", help=ref_help)
     p.add_argument("--add", help="comma list to add")
     p.add_argument("--remove", help="comma list to drop")
@@ -671,11 +710,12 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--channel", help="look only in this channel")
     writes(p)
     p = leaf(psub, "settings", cmd_post, "A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments)",
-             "Without --platform it prints them. Empty text removes one (--title \"\"). Before handoff only. "
+             "Without --platform it prints them. Empty text removes one (--title \"\"). Until it is live: sent to each platform that has it (TikTok: not once sent). "
              "YouTube: --title --privacy public|unlisted|private --tags a,b --made-for-kids on|off. "
              "TikTok: --privacy everyone|friends|followers|only-me --comments --duet --stitch on|off. Facebook: --title.")
     p.add_argument("post", help=ref_help)
     p.add_argument("--platform", choices=["youtube", "tiktok", "facebook", "instagram"], help="which platform")
+    p.add_argument("--no-send", action="store_true", help="save it here only (post send sends it)")
     p.add_argument("--title")
     p.add_argument("--privacy")
     p.add_argument("--tags", help="comma list")
@@ -721,15 +761,24 @@ def _shift(args, out: Out, conn, channels, by: str, dry: bool) -> int:
 
 
 def _delete(args, out: Out, conn, row: dict[str, Any], dry: bool) -> int:
-    """The post and its booked time go; the video stops (story stop). Before handoff only."""
-    from studio import cli_floor
-    if row["status"] not in scheduler.CHANGEABLE:
-        raise CliError(f"post #{row['id']} was already handed to the publisher",
-                       "delete it on the platform; to stop one platform before handoff use post platforms --remove")
+    """The post and its booked time go; the video stops (story stop). Until it is live: taken off the platforms first."""
+    from studio import cli_floor, release
+    release.need_open(conn, row, "be deleted")
     if not args.yes and not dry:
-        raise CliError(f"this deletes post #{row['id']} ({row['title']}) and stops its video",
+        raise CliError(f"this deletes post #{row['id']} ({row['title']}) and stops its video"
+                       + (", and takes it off the platforms that have it" if release.needs_sync(conn, row) else ""),
                        "run again with --yes (or --dry-run to only see it)")
-    res = cli_floor.stop(conn, row["story_id"], dry_run=dry)
+    taken: dict[str, Any] = {}
+    if release.needs_sync(conn, row) and not dry:
+        taken = release.remove(conn, config.load_settings(args.config), row)
+        if taken.get("kept"):
+            for ln in release_lines(taken):
+                out.say(ln)
+            raise CliError(f"post #{row['id']} is still on " + ", ".join(k["platform"] for k in taken["kept"])
+                           + ", so it was not deleted here", "delete it there, then run this again")
+    res = cli_floor.stop(conn, row["story_id"], dry_run=dry, taken_back=bool(taken))
+    if taken:
+        res["taken_off"] = taken.get("removed")
     out.set(post=row["id"], title=row["title"], **res)
     out.say(f"{'would delete' if dry else 'deleted'} #{row['id']} {row['title']}"
             + (f" (it had {row['slot_at']:%a %d %b %H:%M})" if row.get("slot_at") else ""))
@@ -759,10 +808,18 @@ def _edit(args, out: Out, conn, settings, channels, storage, row: dict[str, Any]
             have = post_edit.read(conn, storage, row)["platforms"]
             res = {"platforms": have or post_edit.channel_platforms(conf), "own": have is not None}
         else:
+            before = set(post_edit.read(conn, storage, row)["platforms"] or post_edit.channel_platforms(conf))
             res = post_edit.set_platforms(conn, storage, row, conf, add=parse(args.add), remove=parse(args.remove),
                                           only=parse(args.only))
+            gone = sorted(before - set(res["platforms"]))
+            if gone and row.get("provider") == "direct" and _needs_sync(conn, row):
+                from studio import release
+                res["taken_off"] = release.remove(conn, settings, row, platforms=gone)
+            res["synced"] = _sync(conn, settings, channels, storage, row)
         out.set(post=row["id"], **res)
         out.say(f"#{row['id']} goes to: {', '.join(res['platforms'])}" + ("" if res["own"] else " (the channel's)"))
+        for ln in release_lines(res.get("taken_off") or {}) + release_lines(res.get("synced") or {}):
+            out.say(ln)
         return 0
     if c == "settings":
         if dry:
@@ -780,6 +837,9 @@ def _edit(args, out: Out, conn, settings, channels, storage, row: dict[str, Any]
                 out.say(f"#{row['id']} uses the channel's settings")
             return 0
         res = post_edit.set_settings(conn, storage, row, args.platform, vals, clear=args.clear)
+        res["synced"] = {} if args.no_send else _sync(conn, settings, channels, storage, row)
+        for ln in release_lines(res["synced"]):
+            out.say(ln)
         out.set(post=row["id"], **res)
         out.say(f"#{row['id']} {args.platform}: " + (", ".join(f"{k}={v}" for k, v in res["settings"].items())
                                                     or "the channel's settings"))
@@ -800,15 +860,21 @@ def _details(conn, args, channels, row: dict[str, Any]) -> dict[str, Any]:
     """post show's extras: the post's own platforms and settings, its captions, and what is locked."""
     d: dict[str, Any] = {}
     now = datetime.now(timezone.utc)
+    from studio import release
     held = scheduler.held(conn, row, now)
+    w = release.window(conn, row, now)
+    d["release"] = w
     if row["status"] in scheduler.CHANGEABLE:
         d["can"] = ["move", "unschedule", "caption", "cover", "platforms", "settings", "delete", "duplicate", "now"]
+    elif w["open"]:
+        d["can"] = (["move", "now"] if held else []) + ["caption", "platforms", "settings", "delete", "duplicate"]
+        d["locked"] = "uploaded, not live yet: caption, settings and delete still reach the platforms; the cover is fixed"
     elif held:
         d["can"] = ["move", "now", "duplicate"]
         d["locked"] = f"handed; {', '.join(held)} still hold it, so only its time can change"
     else:
         d["can"] = ["duplicate"]
-        d["locked"] = "handed to the publisher: change it on the platform"
+        d["locked"] = w["why"] or "handed to the publisher: change it on the platform"
     failed = scheduler.failed_targets(conn, row["id"])
     if failed:
         d["failed"] = failed

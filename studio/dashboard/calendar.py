@@ -170,6 +170,11 @@ def post_detail(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], p
         history=[{"at": h["at"].isoformat(), "by": h["by"], "action": h["action"], "after": h["after"],
                   "undone": h["undone"], "id": h["id"]} for h in conn.execute(
             "select id, at, by, action, after, undone from changes where post_id = %s order by id", (post_id,))])
+    from studio import release
+    item["release"] = release.window(conn, row, now)          # uploaded, not live: what can still change
+    item["can_change"] = item["release"]["open"]               # caption, settings, platforms, delete
+    if item["release"]["uploaded"]:
+        item["can_edit"] = False          # cover and unschedule: a platform already holds the video
     item["caption"] = {"text": "", "platforms": {}}
     item["cover_meta"] = {"source": "render"}
     if storage is not None and art is not None:

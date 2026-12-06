@@ -214,3 +214,33 @@ def _scheduled_or_live(s: dict[str, Any], now: datetime) -> dict[str, Any]:
     if s.get("publish_at"):
         return {"status": "scheduled", "run_after": None}
     return {"status": "live", "posted_at": now, "run_after": None}
+
+
+# ---------- after the upload, before it goes live (studio/release.py; owner 2026-12-06) ----------
+
+READ_ONLY_SNIPPET = ("publishedAt", "channelId", "channelTitle", "thumbnails", "localized", "liveBroadcastContent")
+
+
+def edit(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], s: dict[str, Any], title: str, caption: str,
+         slot: datetime, now: datetime) -> None:
+    """New title, description, tags, privacy and made-for-kids on a video YouTube holds. videos.update
+    replaces the whole snippet and needs its categoryId, so the current one is read first. Updates `s`."""
+    r = http.get(f"{API}/videos", params={"part": "snippet,status", "id": t["remote_id"]}, headers=_h(secret))
+    items = _check(r, "videos.list").get("items") or []
+    if not items:
+        raise TargetError("YouTube no longer has this video (deleted in Studio?)")
+    snippet = {k: v for k, v in (items[0].get("snippet") or {}).items() if k not in READ_ONLY_SNIPPET}
+    snippet.update(title=(s.get("title") or title)[:100], description=(s.get("caption") or caption)[:5000],
+                   tags=list(s.get("tags") or []))
+    status = _status(slot, now, bool(s.get("ai_disclosure", True)), s)
+    r = http.put(f"{API}/videos", params={"part": "snippet,status"},
+                 json={"id": t["remote_id"], "snippet": snippet, "status": status}, headers=_h(secret))
+    _check(r, "videos.update")
+    s["publish_at"] = status.get("publishAt")
+
+
+def delete(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any]) -> None:
+    r = http.delete(f"{API}/videos", params={"id": t["remote_id"]}, headers=_h(secret))
+    if r.status_code == 404:
+        return                     # already gone
+    _check(r, "videos.delete")

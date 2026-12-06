@@ -273,3 +273,21 @@ def step_instagram(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any]
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# ---------- after the upload, before it goes live (studio/release.py; owner 2026-12-06) ----------
+
+def edit_facebook(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], s: dict[str, Any],
+                  title: str, caption: str) -> None:
+    """A new description and title on a Reel Facebook holds for its time (POST /{video-id})."""
+    _json(http.post(f"{GRAPH}/{t['remote_id']}", data={"description": (s.get("caption") or caption)[:2200],
+                                                        "name": (s.get("title") or title)[:255],
+                                                        "access_token": secret["access_token"]}),
+          "Facebook video update")
+
+
+def delete_facebook(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any]) -> None:
+    r = http.delete(f"{GRAPH}/{t['remote_id']}", params={"access_token": secret["access_token"]})
+    if r.status_code == 404:
+        return
+    _json(r, "Facebook video delete")

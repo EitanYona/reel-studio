@@ -159,6 +159,10 @@ holds it for its time (`scheduler.held`): the command asks that platform first (
 `publishAt`, or public at once for `post now`; Facebook: a new time, at least 10 minutes ahead) and
 changes the post's time here only when at least one platform took it. A platform that kept the old
 time is named in the answer; when none could, nothing changes and the command says why.
+`post caption`, `post settings`, `post platforms --remove` and `post delete --yes` also work until the
+post is live: YouTube takes title, description, tags and privacy (delete removes the video), Facebook
+description and title (delete removes the Reel), Instagram a new caption (a new container); TikTok
+changes nothing once sent. The table is in `studio/release.py`.
 
 A finished video that never got a post (a look test, or one made while the channel had no publisher
 or no platforms) is posted with `post add <story> [--to now|next|WHEN]`, or the dashboard's Post it

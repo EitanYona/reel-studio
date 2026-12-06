@@ -228,13 +228,14 @@ def redo(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], settings
     return {"story_id": story_id, "from": names[start], "next": stage}
 
 
-def stop(conn: psycopg.Connection, story_id: int, dry_run: bool = False) -> dict[str, Any]:
-    """Stop making a video: its jobs end, a booked time is freed, the idea is not made again."""
+def stop(conn: psycopg.Connection, story_id: int, dry_run: bool = False, taken_back: bool = False) -> dict[str, Any]:
+    """Stop making a video: its jobs end, a booked time is freed, the idea is not made again.
+    taken_back: a handed post the platforms gave back first (studio/release.py) goes too."""
     s = _story(conn, story_id)
     spent = float(conn.execute("select coalesce(sum(usd), 0) as usd from costs where story_id = %s",
                                (story_id,)).fetchone()["usd"])
     post = conn.execute("select * from posts where story_id = %s", (story_id,)).fetchone()
-    if post and post["status"] not in ("ready", "scheduled"):
+    if post and post["status"] not in ("ready", "scheduled") and not taken_back:
         raise CliError(f"story {story_id} was already handed to the publisher", "delete it on the platform")
     res = {"story_id": story_id, "topic": s["topic"], "spent_usd": round(spent, 4), "freed_post": post["id"] if post else None}
     if dry_run or (s["meta"] or {}).get("stopped"):
@@ -363,6 +364,30 @@ def dismiss(conn: psycopg.Connection, key: str, days: int = 1) -> None:
 
 # ---------- commands ----------
 
+def cmd_video_add(args, out: Out) -> int:
+    from studio import manual
+    from studio.providers import make_storage
+    settings, channels, conn = _ctx(args)
+    try:
+        res = manual.add_video(conn, settings, channels, make_storage(settings), args.slug, Path(args.file),
+                               title=args.title, caption=args.caption, fmt=args.fmt,
+                               when=None if args.ready else args.at, by=args.by, dry_run=args.dry_run)
+    finally:
+        conn.close()
+    out.set(**res)
+    shape = f"{res['seconds']:.0f} s, {res['width']}x{res['height']}"
+    if res.get("dry_run"):
+        out.say(f"would add \"{res['title']}\" to {res['channel']} ({shape})")
+    elif res.get("post"):
+        out.say(f"added \"{res['title']}\" ({shape}) as post #{res['post']} at {res.get('local')}")
+    else:
+        out.say(f"added \"{res['title']}\" ({shape}) as story {res['story']}, Ready with no time"
+                f" (book it: ./studio.sh post add {res['story']} --to next)")
+    for w in res.get("warnings") or []:
+        out.warn(w)
+    return 0
+
+
 def cmd_floor(args, out: Out) -> int:
     settings, channels, conn = _ctx(args)
     try:
@@ -460,8 +485,22 @@ def add_parsers(sub, leaf) -> None:
     cmd(leaf(nsub, "list", cmd_floor, "Every case that needs a person (signed out, failed, held, limits, ideas)",
              "One item per case: kind, title, what happened and actions (each a ./studio.sh command)."), "needs")
 
-    vd = sub.add_parser("video", help="Every video, like the dashboard's Table")
-    vsub = vd.add_subparsers(dest="video_cmd", required=True, metavar="{list}")
+    vd = sub.add_parser("video", help="Every video, like the dashboard's Table; add your own")
+    vsub = vd.add_subparsers(dest="video_cmd", required=True, metavar="{list,add}")
+    p = leaf(vsub, "add", cmd_video_add, "Add a video you made yourself to a channel; it is booked like any other",
+             "The file becomes a finished video of the channel (it never counts toward the channel's pace) and "
+             "takes the next free posting time, or --at a time, or --ready to keep it without one. "
+             "Wrong shape or length is a warning, not a refusal.")
+    p.add_argument("slug", help="channel")
+    p.add_argument("--file", required=True, help="the video (.mp4, .mov, .m4v or .webm, 1 GB at most)")
+    p.add_argument("--title", required=True, help="its title (YouTube title, the name in the dashboard)")
+    p.add_argument("--caption", default="", help="the caption every platform gets (a platform's own: post caption)")
+    p.add_argument("--format", dest="fmt", choices=("shorts", "long"), help="for a channel that makes both")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--at", default="next", help='when: next (default), now, or a time like "sat 10:30"')
+    g.add_argument("--ready", action="store_true", help="keep it Ready, with no time")
+    p.add_argument("--by", default="you", choices=("you", "claude"), help="who asked")
+    p.add_argument("--dry-run", action="store_true", help="only check the file and say what it would do")
     p = cmd(leaf(vsub, "list", cmd_floor, "Every video: title, channel, stage, post time, goes to, length, cost",
                  "Newest first. Previews are left out."), "videos")
     p.add_argument("--stage", help="comma list: " + ", ".join(STAGES[1:]))

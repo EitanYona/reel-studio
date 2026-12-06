@@ -67,7 +67,16 @@ function videoPanel(v, opts) {
 // ---------- the post panel ----------
 function postPanel(p, opts) {
   const fails = (p.targets || []).filter((t) => t.status === "failed");
-  const editable = p.can_edit ?? p.can_move;          // a handed post a platform still holds can move, not change
+  const editable = p.can_edit ?? p.can_move;          // the cover: until the handoff
+  const changeable = p.can_change ?? editable;        // caption, settings, platforms, delete: until it is live (owner 2026-12-06)
+  const pname = (k) => (PLATFORMS.find(([x]) => x === k || (k || "").startsWith(x)) || [])[1] || k;
+  const rel = p.release || { targets: [] };
+  const handed = !!(rel.uploaded ?? p.status === "handed");   // a platform already has the video
+  const nosend = handed ? ["--no-send"] : [];                  // uploaded: save as you type, send on leaving the field
+  const sendNow = () => attempt(() => run(["post", "send", String(p.id)]), (r) => sent(r) || "Saved.");
+  const sent = (r) => { const c = (r?.synced?.changed || []).map((x) => pname(x.platform)), k = r?.synced?.kept || [];
+    if (k.length) setTimeout(() => toast(k.map((x) => `${pname(x.platform)}: ${x.reason}`).join(" · "), { err: true }), 400);
+    return c.length ? `Saved and sent to ${c.join(", ")}.` : null; };
   const v = p.video || {};
   const status = p.targets?.length && fails.length ? `Failed on ${fails.length} of ${p.targets.length}` : null;
   const player = h("video", { src: v.url, poster: v.cover ? `${v.cover}?v=${Date.now()}` : null, controls: true, preload: "metadata", autoplay: opts.play || null });
@@ -93,11 +102,12 @@ function postPanel(p, opts) {
   const saveCaption = (platform) => {
     let t = null;
     return (e) => { clearTimeout(t); const text = e.target.value; t = setTimeout(() => {
-      attempt(() => run(["post", "caption", String(p.id), "--text", text, ...(platform ? ["--platform", platform] : [])]), platform ? `Saved the ${platform} caption.` : "Caption saved.");
+      attempt(() => run(["post", "caption", String(p.id), "--text", text, ...(platform ? ["--platform", platform] : []), ...nosend]), (r) => sent(r) || (handed ? null : platform ? `Saved the ${platform} caption.` : "Caption saved."));
     }, 900); };
   };
   const plats = (p.platforms || []).map((x) => x.platform);
   const goes = PLATFORMS.filter(([k]) => !plats.length || plats.includes(k) || (k === "instagram" && plats.includes("instagram-standalone")));
+  const lockedOn = (k) => { const t = (rel.targets || []).find((x) => x.platform === k || (k === "instagram" && x.platform.startsWith("instagram"))); return !!t && !(t.can || []).includes("caption"); };
   const stateOf = (k) => (p.targets || []).find((t) => t.platform === k)?.status;
   const tz = p.timezone || "UTC";
   const hist = p.history || [];
@@ -106,27 +116,30 @@ function postPanel(p, opts) {
   let ownPlats = own.platforms || plats;
   const setPlat = async (k, on) => {
     const next = on ? [...new Set([...ownPlats, k])] : ownPlats.filter((x) => x !== k);
-    const res = await attempt(() => run(["post", "platforms", String(p.id), "--only", next.join(",")]), (r) => `Goes to ${r.platforms.join(", ")}.`);
+    if (!on && handed && !(await confirmBox({ title: `Take it off ${pname(k)}?`, text: "It was already uploaded there: it is deleted there before it goes live. It can't be added back to this post.", ok: "Take it off", danger: true }))) { reopen(); return; }
+    const res = await attempt(() => run(["post", "platforms", String(p.id), "--only", next.join(",")]), (r) => sent(r) || `Goes to ${r.platforms.join(", ")}.`);
     if (res) ownPlats = res.platforms; else reopen();
   };
-  const sset = (plat, flag, val) => attempt(() => run(["post", "settings", String(p.id), "--platform", plat, flag, val]), "Saved.");
+  const sset = (plat, flag, val) => attempt(() => run(["post", "settings", String(p.id), "--platform", plat, flag, val]), (r) => sent(r) || "Saved.");
   let typing = null;
-  const typed = (plat, flag) => (e) => { clearTimeout(typing); const v = e.target.value; typing = setTimeout(() => sset(plat, flag, v), 900); };
+  const typed = (plat, flag) => (e) => { clearTimeout(typing); const v = e.target.value;
+    typing = setTimeout(() => handed ? attempt(() => run(["post", "settings", String(p.id), "--platform", plat, flag, v, "--no-send"])) : sset(plat, flag, v), 900); };
+  const leave = handed ? { onchange: () => setTimeout(sendNow, 950) } : {};
   const S = (k) => (own.settings || {})[k] || {};
   const onoff = (b) => (b ? "on" : "off");
-  const pick = (opts, v, on) => h("select", { disabled: !editable, onchange: (e) => on(e.target.value) }, opts.map(([o, w]) => h("option", { value: o, selected: o === v }, w)));
-  const box = (k, flag, label, on) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: on, disabled: !editable, onchange: (e) => sset(k, flag, onoff(e.target.checked)) }), label);
+  const pick = (opts, v, on) => h("select", { disabled: !changeable, onchange: (e) => on(e.target.value) }, opts.map(([o, w]) => h("option", { value: o, selected: o === v }, w)));
+  const box = (k, flag, label, on) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: on, disabled: !changeable, onchange: (e) => sset(k, flag, onoff(e.target.checked)) }), label);
   const settingsFor = (k) => {
     if (k === "youtube") return h("div", { class: "setgrid" },
-      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, maxlength: "100", disabled: !editable, oninput: typed(k, "--title") })),
+      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, maxlength: "100", disabled: !changeable, oninput: typed(k, "--title"), ...leave })),
       h("label", {}, "Privacy", pick([["public", "Public"], ["unlisted", "Unlisted"], ["private", "Private"]], S(k).privacy || "public", (v) => sset(k, "--privacy", v))),
-      h("label", {}, "Tags", h("input", { value: (S(k).tags || []).join(", "), placeholder: "comma separated", disabled: !editable, oninput: typed(k, "--tags") })),
+      h("label", {}, "Tags", h("input", { value: (S(k).tags || []).join(", "), placeholder: "comma separated", disabled: !changeable, oninput: typed(k, "--tags"), ...leave })),
       box(k, "--made-for-kids", "Made for kids", !!S(k).made_for_kids));
     if (k === "tiktok") return h("div", { class: "setgrid" },
       h("label", {}, "Who can watch", pick([["everyone", "Everyone"], ["friends", "Friends"], ["followers", "Followers"], ["only-me", "Only me"]], S(k).privacy || "everyone", (v) => sset(k, "--privacy", v))),
       box(k, "--comments", "Comments", S(k).comments ?? true), box(k, "--duet", "Duet", !!S(k).duet), box(k, "--stitch", "Stitch", !!S(k).stitch));
     if (k === "facebook") return h("div", { class: "setgrid" },
-      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, disabled: !editable, oninput: typed(k, "--title") })));
+      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, disabled: !changeable, oninput: typed(k, "--title"), ...leave })));
     return null;
   };
   const events = [v.made ? `${clock(v.made)} Made` : null, ...hist.slice(-4).map((x) => `${new Date(x.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ${x.by === "auto" ? "Rocco" : x.by === "claude" ? "Claude" : "You"}: ${x.action}${x.undone ? " (undone)" : ""}`)].filter(Boolean);
@@ -143,29 +156,38 @@ function postPanel(p, opts) {
     fails.map((t) => h("div", { class: "alert" }, h("b", {}, `${t.platform} did not take it. `), t.error || "",
       h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["post", "retry", String(p.id), "--platform", t.platform]), "Trying again.") }, `Retry ${t.platform}`),
         h("button", { class: "btn", onclick: () => attempt(() => run(["post", "skip", String(p.id), "--platform", t.platform]), "Skipped.") }, `Skip ${t.platform}`)))),
+    handed && changeable ? h("div", { class: "note" }, h("b", {}, "Uploaded, not live yet. "),
+      "Caption, title and settings changes are sent to each platform, and Delete takes it off them. The cover is fixed now.",
+      h("ul", { class: "relist" }, (rel.targets || []).filter((t) => t.status !== "skipped").map((t) => h("li", {}, h("span", {}, pname(t.platform)),
+        h("span", { class: (t.can || []).length ? "faint" : "dim" }, (t.can || []).length ? `can change: ${t.can.map((c) => c === "remove" ? "delete" : c).join(", ")}` : (t.why || "fixed")))))) : null,
     h("div", { class: "player" }, player),
     (p.targets || []).some((t) => t.status === "live") && RS.postPerformance ? sec("Performance", RS.postPerformance(p.id)) : null,
     sec("Cover", strip, coverNote),
     sec("Caption", h("p", { class: "faint small", style: "margin:0 0 6px" }, "One text for every platform. Open a platform below to write its own."),
-      h("textarea", { "aria-label": "Caption", disabled: !editable, oninput: saveCaption(null) }, p.caption?.text || ""),
+      h("textarea", { "aria-label": "Caption", disabled: !changeable, oninput: saveCaption(null), ...leave }, p.caption?.text || ""),
       goes.map(([k, name, what]) => h("details", { class: "plat" }, h("summary", {}, `${name} `, h("span", { class: "faint small" }, what)),
-        h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !editable, placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k) }, (p.caption?.platforms || {})[k] || ""),
+        h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !changeable || (handed && lockedOn(k)), placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k), ...leave }, (p.caption?.platforms || {})[k] || ""),
           settingsFor(k))))),
-    goes.length > 1 ? sec("Goes to", h("div", { class: "goes" }, goes.map(([k, name]) => h("label", {}, h("input", { type: "checkbox", checked: ownPlats.includes(k), disabled: !editable,
-      onchange: (e) => setPlat(k, e.target.checked) }), name))), h("p", { class: "faint small" }, editable ? "Untick a platform to skip it for this post only." : "Fixed once it was handed to the publisher.")) : null,
+    goes.length > 1 ? sec("Goes to", h("div", { class: "goes" }, goes.map(([k, name]) => h("label", {}, h("input", { type: "checkbox", checked: ownPlats.includes(k), disabled: !changeable || (handed && !ownPlats.includes(k)),
+      onchange: (e) => setPlat(k, e.target.checked) }), name))), h("p", { class: "faint small" }, !changeable ? "Fixed: it is live." : handed ? "Untick a platform to take it off there before it goes live. Adding one needs a new post (Duplicate)." : "Untick a platform to skip it for this post only.")) : null,
     h("div", { class: "peekfoot" },
       p.can_move ? [h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title).then(reopen) }, "Move to…"),
         h("button", { class: "btn", onclick: () => RS.postNow(p).then(reopen) }, "Post now"),
         editable && p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p).then(reopen) }, "Unschedule") : null,
         !editable ? h("span", { class: "dim small" }, "Already on the platform, waiting for its time: moving it changes the time there too.") : null]
-        : h("span", { class: "dim small" }, "It was handed to the publisher: change it on the platform."),
+        : h("span", { class: "dim small" }, changeable ? "Uploaded: its time is fixed now." : (rel.why ? `${rel.why[0].toUpperCase()}${rel.why.slice(1)}.` : "It was handed to the publisher: change it on the platform.")),
       h("button", { class: "btn", title: "A new post with this video, caption and settings", onclick: async () => {
         const r = await attempt(() => run(["post", "duplicate", String(p.id)]), (x) => `Copied: post #${x.post} at ${x.local}.`);
         if (r) { RS.refresh(); RS.openPeek({ post: r.post }); } } }, "Duplicate"),
-      editable ? h("button", { class: "btn", onclick: async () => {
-        if (!(await confirmBox({ title: `Delete "${p.title}"?`, text: "Its time is freed and the video stops. This can't be undone.", ok: "Delete" }))) return;
-        if (await attempt(() => run(["post", "delete", String(p.id), "--yes"]), "Deleted.")) { closePeek(); RS.refresh(); } } }, "Delete") : null,
-      h("span", { class: "sp" }), editable ? h("span", { class: "faint small" }, "Edits save as you type") : null),
+      changeable ? h("button", { class: "btn", onclick: async () => {
+        const where = handed ? (rel.targets || []).filter((t) => (t.can || []).includes("remove")).map((t) => pname(t.platform)).join(", ") : "";
+        const stuck = handed ? (rel.targets || []).filter((t) => !["failed", "skipped"].includes(t.status) && !(t.can || []).includes("remove")) : [];
+        if (stuck.length) { await confirmBox({ title: `${stuck.map((t) => pname(t.platform)).join(", ")} already ${stuck.length > 1 ? "have" : "has"} it`,
+          text: `${stuck[0].why || "It can't be taken back from there."} Delete it there first, then delete it here.`, ok: "OK" }); return; }
+        if (!(await confirmBox({ title: `Delete "${p.title}"?`, danger: true, ok: "Delete",
+          text: handed ? `It is taken off ${where || "the platforms"} before it goes live, its time is freed and the video stops. This can't be undone.` : "Its time is freed and the video stops. This can't be undone." }))) return;
+        if (await attempt(() => run(["post", "delete", String(p.id), "--yes"]), handed ? "Deleted, and taken off the platforms." : "Deleted.")) { closePeek(); RS.refresh(); } } }, "Delete") : null,
+      h("span", { class: "sp" }), changeable ? h("span", { class: "faint small" }, handed ? "Edits save as you type and go to the platforms when you leave the field" : "Edits save as you type") : null),
     h("div", { class: "events" }, events.join(" · ")));
 }
 const reopen = () => current && RS.openPeek(current);
