@@ -314,6 +314,9 @@ def static_version() -> str:
     return _static_version[0]
 
 
+# the views that list channels: the shipped demo channel stays out of them until it is used (status.shown)
+LISTS = {"/api/status", "/api/needs", "/api/upnext", "/api/calendar", "/api/analytics"}
+
 # what the public address answers without a session: the login page and what it needs
 OPEN_PATHS = {"/login", "/auth/state", "/auth/login", "/auth/logout", "/static/login.css", "/static/login.js",
               "/static/favicon.svg", "/static/rocco-wave.png"}
@@ -324,6 +327,33 @@ def make_handler(app: App):
     limiter = auth.Limiter()
     sessions: dict[str, tuple[str, float]] = {}
     sessions_lock = threading.Lock()
+
+    has_account: list[bool] = []   # set once an account exists; accounts are never all removed in use
+
+    def account_made() -> bool:
+        """Does the studio have its first account yet? A database that can't answer counts as yes,
+        so a hiccup never locks this computer out of its own dashboard."""
+        if has_account:
+            return True
+        try:
+            with app.conn() as c:
+                made = auth.count(c) > 0
+        except Exception:  # noqa: BLE001
+            log.exception("account check failed")
+            return True
+        if made:
+            has_account.append(True)
+        return made
+
+    def studio_used() -> bool:
+        """Has the studio been set up (a channel of its own, or the demo in use)? Before that, a visit
+        goes to the setup chat. A database that can't answer counts as yes."""
+        try:
+            with app.conn() as c:
+                return bool(status.shown(c, app.channels()))
+        except Exception:  # noqa: BLE001
+            log.exception("setup check failed")
+            return True
 
     def session_email(token: str) -> str | None:
         if not token:
@@ -395,21 +425,51 @@ def make_handler(app: App):
             return session_email(auth.token_from(self.headers.get("Cookie") or ""))
 
         def _host_ok(self) -> bool:
-            """localhost: open. The public address: the login page, else a signed-in session. Else 403."""
+            """localhost: open once the studio has an account; until then every page leads to making it
+            (the login page's first-account form). The public address: the login page, else a signed-in
+            session. Else 403."""
+            path = self.path.partition("?")[0]
             if self._local():
-                return True
+                if path in OPEN_PATHS or path in ("/auth/setup", "/setup") or account_made():
+                    return True
+                if self._page(path) and not studio_used():   # never set up: the setup chat does it all
+                    self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/setup", "Cache-Control": "no-store"})
+                    return False
+                return self._to_login(path, "make the studio's account first",
+                                      "open http://localhost:4020/login on this computer")
             if self._public():
-                path = self.path.partition("?")[0]
                 if path in OPEN_PATHS or self._who():
                     return True
-                if self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/")):
-                    where = "/login" + ("" if path == "/" else "?next=" + quote(self.path, safe=""))
-                    self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
-                else:
-                    self._error(401, "sign in first", "open the dashboard's address and sign in")
-                return False
+                return self._to_login(path, "sign in first", "open the dashboard's address and sign in")
             self._error(403, "open this page at http://localhost (this machine only)")
             return False
+
+        def _page(self, path: str) -> bool:
+            return self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/"))
+
+        def _to_login(self, path: str, message: str, hint: str) -> bool:
+            """Pages go to /login (and back after it); the API and media answer 401."""
+            if self._page(path):
+                where = "/login" + ("" if path == "/" else "?next=" + quote(self.path, safe=""))
+                self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
+            else:
+                self._error(401, message, hint)
+            return False
+
+        def _setup_chat(self, mode: str) -> None:
+            """GET /setup[?mode=channel]: start the setup chat on this computer (the channel helper does it)
+            and go there. Without the helper, a studio with no account goes to its first-account form."""
+            if not self._local():
+                return self._error(403, "the setup chat runs on the studio computer")
+            res = app.host("POST", "/v1/setup", timeout=20)
+            if res.get("ok") and isinstance(res.get("port"), int):
+                name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0] or "localhost"
+                where = f"http://{name}:{res['port']}/" + ("?mode=channel" if mode == "channel" else "")
+                return self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
+            if not account_made():
+                return self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/login", "Cache-Control": "no-store"})
+            msg = "The setup chat can't be started from here. On the studio computer, run ./setup.sh in the reel-studio folder.\n"
+            return self._send(503, msg.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
 
         def _client(self) -> str:
             """The visitor's address: Cloudflare's header through the tunnel, else the socket's."""
@@ -709,6 +769,8 @@ def make_handler(app: App):
                     return self._static("login.html")
                 if path == "/auth/state":
                     return self._auth_state()
+                if path == "/setup":
+                    return self._setup_chat(q.get("mode") or "")
                 if path in ("/", "/index.html"):
                     return self._static("index.html")
                 if path.startswith("/static/"):
@@ -716,7 +778,7 @@ def make_handler(app: App):
                 if path.startswith("/oauth/") or path.startswith("/api/accounts"):
                     return self._connect(_connect_web(), "GET", path, query)
                 if path == "/api/hello":
-                    return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel",
+                    return self._json({"token": app.token, "setup": "/setup?mode=channel",
                                        "user": self._who() if self._public() else None},
                                       extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"
                                                            + ("; Secure" if self._public() else "")})
@@ -744,6 +806,8 @@ def make_handler(app: App):
             from studio import cli_floor, needs
             from studio.dashboard import calendar
             channels = app.channels()
+            if path in LISTS:   # the floor, calendar and analytics list the channels in use
+                channels = status.shown(conn, channels)
             if path == "/api/status":
                 data = status.overview(conn, app.settings, channels, app.scripts, app.postiz, kokoro=app.kokoro())
                 items = needs.needs(conn, app.settings, channels)

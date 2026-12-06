@@ -140,7 +140,6 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     assert code == 200 and b'/static/login.js?v=' in page and hdrs["Cache-Control"].startswith("private")
     assert call(port, "/static/login.js?v=abc")[0] == 200
     assert call(port, "/", host="evil.example.com")[0] == 403
-    assert call(port, "/", host="localhost:4020")[0] == 200            # this computer stays open
 
     state = json.loads(call(port, "/auth/state")[2])
     assert state["users"] == 0 and state["local"] is False and state["signed_in"] is False
@@ -167,6 +166,53 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     code, hdrs, _ = call(port, "/auth/logout", method="POST", body={}, headers={"Cookie": cookie})
     assert code == 200 and "Max-Age=0" in hdrs["Set-Cookie"]
     assert call(port, "/", headers={"Cookie": cookie})[0] == 303
+
+
+@needs_db
+def test_this_computer_makes_the_account_first(server, conn):  # noqa: F811
+    """A new studio opens on the setup chat; with no helper to start it, on the first-account form, even on
+    this computer. After the account, this computer is open."""
+    port, local = server, "localhost:4020"
+    code, hdrs, _ = call(port, "/", host=local)
+    assert code == 303 and hdrs["Location"] == "/setup"               # never set up: the setup chat
+    code, hdrs, _ = call(port, "/setup", host=local)
+    assert code == 303 and hdrs["Location"] == "/login"               # no channel helper here: the account form
+    assert call(port, "/setup")[0] == 303                              # the public address: sign in first
+    code, _, out = call(port, "/api/status", host=local)
+    assert code == 401 and "account" in json.loads(out)["error"]
+    assert call(port, "/login", host=local)[0] == 200
+    assert call(port, "/static/login.js", host=local)[0] == 200
+    state = json.loads(call(port, "/auth/state", host=local)[2])
+    assert state["users"] == 0 and state["local"] is True             # login.js shows the setup form
+    code, _, _ = call(port, "/auth/setup", host=local, method="POST", body={"email": "o@example.com", "password": PW})
+    assert code == 200
+    assert call(port, "/", host=local)[0] == 200                       # open from now on, no sign-in
+    assert call(port, "/api/hello", host=local)[0] == 200
+
+
+@needs_db
+def test_a_new_studio_goes_to_the_setup_chat(server, conn, monkeypatch):  # noqa: F811
+    from studio.dashboard import server as S
+    asked = []
+
+    def host(self, method, path, body=None, timeout=620.0):
+        asked.append((method, path))
+        return {"ok": True, "port": 4019, "started": True}
+
+    monkeypatch.setattr(S.App, "host", host)
+    port = server
+    code, hdrs, _ = call(port, "/setup", host="localhost:4120")
+    assert code == 303 and hdrs["Location"] == "http://localhost:4019/" and asked == [("POST", "/v1/setup")]
+    code, hdrs, _ = call(port, "/setup?mode=channel", host="127.0.0.1:4020")
+    assert code == 303 and hdrs["Location"] == "http://127.0.0.1:4019/?mode=channel"
+
+
+@needs_db
+def test_a_studio_with_channels_but_no_account_asks_for_one(server, conn, monkeypatch):  # noqa: F811
+    from studio.dashboard import server as S
+    monkeypatch.setattr(S.App, "channels", lambda self, fresh=False: {"mine": {"slug": "mine", "enabled": False}})
+    code, hdrs, _ = call(server, "/", host="localhost:4020")
+    assert code == 303 and hdrs["Location"] == "/login"               # set up already: just the account
 
 
 @needs_db
@@ -213,3 +259,24 @@ def test_import_held_adds_then_updates(conn, tmp_path):  # noqa: F811
     assert auth.sign_in(conn, "me@example.com", PW) is None and auth.sign_in(conn, "me@example.com", PW + "2")
     with pytest.raises(auth.AuthError):
         auth.import_held(conn, {"email": "x@example.com", "password_hash": "plain text"})
+
+
+def test_held_account_saved_now_when_the_stack_runs(tmp_path):
+    from studio.onboard import actions
+    (tmp_path / auth.HELD).write_text('{"email": "a@example.com", "password_hash": "x"}')
+    calls = []
+
+    class R:
+        def __init__(self, rc=0, out=""):
+            self.returncode, self.stdout = rc, out
+
+    def running(argv, **kw):
+        calls.append(argv)
+        return R(0, "abc123\n") if "ps" in argv else R(0)
+
+    assert actions.import_now(tmp_path, runner=running) is True
+    assert calls[1][-4:] == ["studio", "users", "import", "--json"] and not (tmp_path / auth.HELD).exists()
+
+    (tmp_path / auth.HELD).write_text("{}")
+    assert actions.import_now(tmp_path, runner=lambda argv, **kw: R(0, "")) is False   # stack not running
+    assert (tmp_path / auth.HELD).exists()                                              # `up` imports it later

@@ -66,6 +66,22 @@ class Scripts:
         return data
 
 
+DEMO = "demo"   # the sample channel shipped in channels/demo
+
+
+def shown(conn: psycopg.Connection, channels: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The channels the dashboard lists: the shipped demo only once someone uses it (it is on, or has
+    made videos), so a new studio shows its own channels and not a sample nobody made."""
+    demo = channels.get(DEMO)
+    if demo is None:
+        return channels
+    row = conn.execute("select enabled from channels where slug = %s", (DEMO,)).fetchone()
+    on = bool(row["enabled"]) if row else bool(demo.get("enabled"))
+    if on or conn.execute("select 1 from stories where channel = %s limit 1", (DEMO,)).fetchone():
+        return channels
+    return {s: c for s, c in channels.items() if s != DEMO}
+
+
 def read_text(storage: Any, key: str) -> str:
     local = getattr(storage, "_path", None)
     if local is not None:

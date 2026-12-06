@@ -528,6 +528,8 @@ def server(db, tmp_path):
                 "storage": {"provider": "local", "path": str(tmp_path / "data")},
                 "publish": {"provider": "none"}, "tts": {"provider": "fake"}, "limits": {}}
     (tmp_path / "channels").mkdir(exist_ok=True)
+    from studio.dashboard import auth
+    auth.add_user(db, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
     app = App(settings)
     app._channels, app._channels_at = {"demo": make_channel(tmp_path)}, float("inf")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
@@ -589,3 +591,16 @@ def test_server(server, db, tmp_path):
     for method in ("POST", "PUT", "DELETE"):
         assert get(port, "/api/status", method=method)[0] >= 400
     assert db.execute("select count(*) as n from stories").fetchone()["n"] == 1
+
+
+@needs_db
+def test_shipped_demo_is_listed_only_once_used(conn, tmp_path):  # noqa: F811
+    """A new studio lists its own channels, not the sample `demo` it ships with, until the demo is used."""
+    chans = {"demo": make_channel(tmp_path, enabled=False), "mine": make_channel(tmp_path, slug="mine")}
+    assert list(status.shown(conn, chans)) == ["mine"]                 # off, never used: hidden
+    add_channel(conn, "demo", enabled=True)
+    assert list(status.shown(conn, chans)) == ["demo", "mine"]         # switched on: listed
+    conn.execute("update channels set enabled = false where slug = 'demo'")
+    add_story(conn, "Octopus hearts", status="done")
+    assert list(status.shown(conn, chans)) == ["demo", "mine"]         # off but has videos: still listed
+    assert status.shown(conn, {"mine": chans["mine"]}) == {"mine": chans["mine"]}

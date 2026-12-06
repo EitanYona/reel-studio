@@ -221,3 +221,38 @@ def test_helper_allows_prompt_text_with_newlines():
     assert channelhost.refuse(["channel", "prompt", "c", "writer", "--set", "line one\nline two\ttab"]) is None
     assert channelhost.refuse(["channel", "prompt", "c", "writer", "--set", "bad\x00"])
     assert channelhost.refuse(["budget", "set", "--daily", "4", "--channel", "c"]) is None
+
+
+def test_setup_chat_starts_once_and_detached(tmp_path, monkeypatch):
+    """POST /v1/setup starts the setup chat in its own session unless something already answers on its port."""
+    monkeypatch.setenv("SETUP_PORT", "4119")
+    up, spawned = {"on": False}, []
+
+    def popen(argv, **kw):
+        spawned.append((argv, kw))
+        up["on"] = True
+
+    chat = channelhost.SetupChat(str(tmp_path), popen=popen, answers=lambda port: up["on"], wait=1)
+    assert chat.start() == {"ok": True, "port": 4119, "started": True}
+    argv, kw = spawned[0]
+    assert argv[1:] == ["-m", "studio.onboard", "--no-open", "--port", "4119"]
+    assert kw["start_new_session"] and kw["env"]["STUDIO_KEEP_CHANNEL_HOST"] == "1" and kw["cwd"] == str(tmp_path)
+    assert chat.start() == {"ok": True, "port": 4119, "started": False} and len(spawned) == 1   # already running
+
+    dead = channelhost.SetupChat(str(tmp_path), popen=lambda *a, **k: None, answers=lambda port: False, wait=0.3)
+    assert dead.start()["ok"] is False
+
+
+def test_helper_starts_the_setup_chat(tmp_path):
+    class Chat:
+        def start(self):
+            return {"ok": True, "port": 4019, "started": True}
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), channelhost.make_handler("tok", str(tmp_path), chat=Chat()))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/v1/setup"
+        assert httpx.post(url).status_code == 401
+        assert httpx.post(url, headers={"X-Channel-Token": "tok"}).json() == {"ok": True, "port": 4019, "started": True}
+    finally:
+        httpd.shutdown()

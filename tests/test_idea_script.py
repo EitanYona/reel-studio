@@ -282,6 +282,8 @@ def server(conn, tmp_path):  # noqa: F811
                 "publish": {"provider": "none"}, "tts": {"provider": "fake"}, "limits": {},
                 "llm": SETTINGS["llm"]}
     (tmp_path / "channels").mkdir(exist_ok=True)
+    from studio.dashboard import auth
+    auth.add_user(conn, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
     app = App(settings)
     app._channels, app._channels_at = channels, float("inf")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))

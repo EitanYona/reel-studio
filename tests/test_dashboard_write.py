@@ -207,6 +207,8 @@ def test_post_frames_cover_caption(repo, capsys, conn):  # noqa: F811
 def server(repo, conn):  # noqa: F811
     from studio.dashboard.server import App, make_handler
     settings = config.load_settings(repo / "studio.yaml")
+    from studio.dashboard import auth
+    auth.add_user(conn, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
     app = App(settings, config_path=str(repo / "studio.yaml"))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
