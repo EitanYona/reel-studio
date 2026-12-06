@@ -159,16 +159,56 @@ def sample_rows(data: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---- host-side jobs ----------------------------------------------------------------------------
 
+CLAUDE_INSTALLER = "https://claude.ai/install.sh"   # Anthropic's official installer (native build)
+
+
+def local_bin_on_path() -> None:
+    """The installer puts `claude` in ~/.local/bin: make sure this process (and what it runs) finds it."""
+    local = Path.home() / ".local" / "bin"
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    if local.is_dir() and str(local) not in parts:
+        os.environ["PATH"] = os.pathsep.join([str(local), *parts])
+
+
+def install_claude(root: Path, runner: Callable[..., Any] = subprocess.run) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Install Claude Code with Anthropic's installer, after the user said yes in the chat. Nothing is
+    signed in here: the login stays the user's own (`claude` in a terminal)."""
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        local_bin_on_path()
+        if shutil.which("claude"):
+            return {"ok": True, "installed": False, "path": shutil.which("claude")}
+        if not shutil.which("curl") or not shutil.which("bash"):
+            return {"ok": False, "error": "curl or bash is missing on this computer",
+                    "hint": f"install Claude Code by hand: curl -fsSL {CLAUDE_INSTALLER} | bash"}
+        note("Downloading Claude Code from claude.ai")
+        try:
+            done = runner(["bash", "-c", f"set -o pipefail; curl -fsSL {CLAUDE_INSTALLER} | bash"], cwd=root,
+                          capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"ok": False, "error": f"the installer didn't finish ({type(e).__name__})",
+                    "hint": f"run it yourself: curl -fsSL {CLAUDE_INSTALLER} | bash"}
+        local_bin_on_path()
+        path = shutil.which("claude")
+        if done.returncode != 0 or not path:
+            tail = " ".join((done.stderr or done.stdout or "").strip().splitlines()[-2:])[:300]
+            return {"ok": False, "error": "Claude Code didn't install" + (f": {tail}" if tail else ""),
+                    "hint": f"run it yourself: curl -fsSL {CLAUDE_INSTALLER} | bash"}
+        note("Claude Code is installed")
+        return {"ok": True, "installed": True, "path": path}
+    return run
+
+
 def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
     """Open a Terminal window running the user's own `claude`, so they can log in there (macOS).
     reel-studio never sees, reads or stores a Claude token: `auth claude-code` only asks whether
     the login works (owner decision 2026-12-05)."""
     def run(note: Callable[[str], None]) -> Dict[str, Any]:
         if not shutil.which("claude"):
-            return {"ok": False, "error": "Claude Code is not installed on this Mac",
+            return {"ok": False, "error": "Claude Code is not installed on this computer",
                     "hint": "install it from claude.com/claude-code, or use an API key"}
         if sys.platform != "darwin" or not shutil.which("osascript"):
-            return {"ok": False, "error": "I can't open a Terminal here", "command": "claude"}
+            return {"ok": False, "error": "I can't open a Terminal here: open one on this computer (or ssh in) and run claude",
+                    "command": "claude"}
         cmd = f"cd {shlex.quote(str(root))} && clear && claude"
         subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
                         "-e", 'tell application "Terminal" to activate'],
@@ -467,6 +507,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("auth", "claude-code"))
     if name == "open_claude":
         return Spec(func=open_claude(root))
+    if name == "install_claude":        # only after the user said yes on the Claude screen
+        return Spec(func=install_claude(root))
     if name == "key_in_terminal":
         which = choice(p, "which", set(TERMINAL_AUTH))
         extra: List[str] = []

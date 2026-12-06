@@ -279,6 +279,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--fake", action="store_true", default=os.environ.get("SETUP_FAKE") == "1",
                     help="click through the chat with canned answers; nothing is installed or run")
     args = ap.parse_args(argv)
+    actions.local_bin_on_path()      # find a `claude` installed by its installer in ~/.local/bin
     app = App(args.port, fake_mode=args.fake)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app))

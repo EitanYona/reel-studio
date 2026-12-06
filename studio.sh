@@ -18,6 +18,8 @@
 set -euo pipefail
 ORIG_PWD="$PWD"     # relative --skill folders are relative to where you ran this
 cd "$(dirname "$0")"
+# Claude Code's installer puts `claude` in ~/.local/bin, which a fresh shell may not have on PATH yet
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ ! -d "$HOME/.local/bin" ] || PATH="$HOME/.local/bin:$PATH" ;; esac
 
 # shellcheck source=scripts/python.sh
 . scripts/python.sh

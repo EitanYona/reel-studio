@@ -487,17 +487,35 @@ SCREENS.account = () => {
 
 // 02 Connect Claude: the user's own Claude Code login, or an API key typed in the Terminal.
 SCREENS.claude = () => {
-  let pick = S.ans.claudeWay || (S.claudeCode ? "code" : "key");
+  let pick = S.ans.claudeWay || "code";   // installing it is offered when it is missing
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button",
     disabled: disabled || null, "aria-pressed": String(pick === id), onclick: () => { pick = id; S.ans.claudeWay = id; S.gen += 1; SCREENS.claude(); } },
     el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)), badge ? el("span", { class: "badge" }, badge) : null);
-  const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this Mac.",
+  const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this computer.",
     body: [el("div", { class: "opts" },
-      opt("code", "Use my Claude Code", S.claudeCode ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
-        : "Claude Code isn't installed on this Mac.", S.claudeCode ? "Recommended" : null, !S.claudeCode),
+      opt("code", S.claudeCode ? "Use my Claude Code" : "Install Claude Code", S.claudeCode
+        ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
+        : "It isn't on this computer yet. I'll install it for you from claude.ai (free, about a minute), then you log in with your Claude plan.",
+        "Recommended", false),
       opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
-    primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key", fn: () => (pick === "code" ? useClaudeCode(holder) : go("apikey")) } });
+    primary: { label: pick === "code" ? (S.claudeCode ? "Use my Claude Code" : "Yes, install Claude Code") : "Use an API key",
+      fn: () => (pick !== "code" ? go("apikey") : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
 };
+async function installClaudeCode(holder) {
+  const gen = S.gen;
+  holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
+  setPrimary("Installing…", null, true);
+  try {
+    await work(holder, "Installing Claude Code", "install_claude", {}, { sub: "From claude.ai. About a minute." });
+    if (!live(gen)) return;
+    S.claudeCode = true;
+    return useClaudeCode(holder);
+  } catch (e) {
+    if (!live(gen)) return;
+    errBox(holder, e, [["Try again", () => installClaudeCode(holder)], ["Use an API key", () => go("apikey")]]);
+    setPrimary("Yes, install Claude Code", () => installClaudeCode(holder));
+  }
+}
 async function useClaudeCode(holder) {
   const gen = S.gen;
   holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
@@ -521,7 +539,7 @@ async function useClaudeCode(holder) {
 function showClaudeSignIn(holder, detail) {
   holder.append(el("div", { class: "wait" }, el("span", { class: "spin" }), el("div", { class: "t" },
     el("b", {}, "Claude Code isn't signed in yet"),
-    el("div", { class: "note" }, "Open a Terminal, type ", el("code", { class: "mono" }, "claude"), ", and log in with your Claude account. I check again every 15 seconds."),
+    el("div", { class: "note" }, "Open a Terminal on this computer (or ssh in), type ", el("code", { class: "mono" }, "claude"), ", and log in with your Claude account. I check again every 15 seconds."),
     detail ? el("div", { class: "note" }, detail) : null,
     el("div", { style: "display:flex;gap:8px;margin-top:8px" },
       el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
