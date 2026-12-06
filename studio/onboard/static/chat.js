@@ -935,7 +935,7 @@ SCREENS.skillok = () => {
     const checks = r.checks || [];
     // only the required checks block; the others are notes (a ✗ there would read as a failure)
     const ok = r.passed !== undefined ? !!r.passed : checks.filter((c) => c.required !== false).every((c) => c.ok);
-    const LABEL = { skill_md: "The skill", agent_workers: "Video workers", format: "Video shape", follows_folder: "Changes" };
+    const LABEL = { skill_md: "The skill", agent_workers: "Video workers", agent_login: "Claude login", format: "Video shape", follows_folder: "Changes" };
     $("main").querySelector(".q").textContent = ok ? `${a.skillName} is ready.` : `${a.skillName} needs a look.`;
     holder.append(el("div", { class: "plan" }, checks.map((c) => {
       const note = !c.ok && c.required === false;
@@ -950,6 +950,28 @@ SCREENS.skillok = () => {
       setPrimary("Saving…", null, true);
       try { await saveChannel(holder, "Connecting the skill"); go("voice"); } catch (e) { errBox(holder, e); setPrimary("Continue", () => SCREENS.skillok()); }
     });
+    else if (checks.some((c) => c.name === "agent_login" && !c.ok)) {
+      // The video workers run the skill with `claude` inside their own container: your Claude Code login on
+      // this computer can't reach them, so they need a token of their own, saved in .env (it survives restarts).
+      // It goes in through the Terminal's hidden prompt, never through this page.
+      holder.append(el("div", { class: "tip" }, el("b", {}, "ONE MORE STEP"),
+        "The video workers need a Claude token of their own. In a terminal on your computer run ",
+        el("code", {}, "claude setup-token"), ", copy the whole token it prints (it starts with sk-ant-oat01- and may wrap over two lines), then paste it in the Terminal."));
+      const paste = async () => {
+        holder.querySelectorAll(".err").forEach((n) => n.remove());
+        setPrimary("Waiting for the token…", null, true);
+        try {
+          await work(holder, "Waiting for the Terminal…", "key_in_terminal", { which: "claude" },
+            { sub: "Paste the token there; it stays hidden" });
+          if (live(gen)) SCREENS.skillok();
+        } catch (e) {
+          if (!live(gen)) return;
+          errBox(holder, e, [["Check again", () => SCREENS.skillok()]]);
+          setPrimary("Paste the token in the Terminal", paste);
+        }
+      };
+      setPrimary("Paste the token in the Terminal", paste);
+    }
     else setPrimary("Check again", () => SCREENS.skillok());
   })();
 };

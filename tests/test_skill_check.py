@@ -33,23 +33,26 @@ def test_list_local_finds_video_skills(tmp_path):
     assert skills.list_local([tmp_path / "missing"]) == []
 
 
+LOGGED_IN = lambda: (True, "the agent workers have a Claude login")      # noqa: E731
+
+
 def by_name(res):
     return {c["name"]: c for c in res["checks"]}
 
 
 def test_check_a_good_folder(tmp_path):
     d = skill(tmp_path, "s", "---\nname: s\n---\nRenders a vertical 1080x1920 video.\n")
-    res = skills.check(str(d), "shorts", docker=lambda: (True, "running"))
+    res = skills.check(str(d), "shorts", docker=lambda: (True, "running"), login=LOGGED_IN)
     c = by_name(res)
     assert res["passed"] and res["skill"]["name"] == "s"
     assert c["skill_md"]["ok"] and c["agent_workers"]["ok"] and c["format"]["ok"]
     assert c["follows_folder"]["required"] is False and "--update" in c["follows_folder"]["fix"]
-    long = skills.check(str(d), "long", docker=lambda: (True, "running"))
+    long = skills.check(str(d), "long", docker=lambda: (True, "running"), login=LOGGED_IN)
     assert by_name(long)["format"]["ok"] is False and long["passed"]          # format is a note, not a blocker
 
 
 def test_check_failures(tmp_path):
-    res = skills.check(str(tmp_path / "nope"), docker=lambda: (False, "Docker is not installed"))
+    res = skills.check(str(tmp_path / "nope"), docker=lambda: (False, "Docker is not installed"), login=LOGGED_IN)
     c = by_name(res)
     assert not res["passed"] and res["skill"] is None
     assert not c["skill_md"]["ok"] and c["skill_md"]["fix"]
@@ -69,8 +72,12 @@ def test_cli_commands(tmp_path, monkeypatch, capsys):
     assert data["ok"] and [s["name"] for s in data["skills"]] == ["r"]
     monkeypatch.setattr(skills, "_docker_status", lambda: (True, "ok"))
     assert cli.main(["channel", "skill-check", str(home / ".claude/skills/r"), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)                  # no .env here: the workers have no login
+    assert data["ok"] and not data["passed"] and len(data["checks"]) == 5
+    (tmp_path / ".env").write_text("LLM_PROVIDER=claude-code\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n")
+    assert cli.main(["channel", "skill-check", str(home / ".claude/skills/r"), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["ok"] and data["passed"] and len(data["checks"]) == 4
+    assert data["passed"] and {c["name"]: c for c in data["checks"]}["agent_login"]["ok"]
     assert hostcli.main(["skills", "list", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["skills"][0]["name"] == "r"
     assert hostcli.main(["channel", "skill-check", str(home / ".claude/skills/r"), "--json"]) == 0
@@ -89,3 +96,28 @@ def test_host_modules_import_without_third_party_packages(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), PYTHONPATH=str(ROOT))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path)
     assert out.stdout.strip() == "ok", out.stderr
+
+
+def test_check_needs_a_login_for_the_agent_workers(tmp_path):
+    """Your own `claude` login (the bridge) can't run a skill: without a token or key in .env the check fails."""
+    d = skill(tmp_path, "s", "---\nname: s\n---\nRenders a vertical 1080x1920 video.\n")
+    res = skills.check(str(d), "shorts", docker=lambda: (True, "running"),
+                       login=lambda: (False, "the agent workers need a Claude token of their own"))
+    c = by_name(res)
+    assert not res["passed"] and c["agent_login"]["required"] and not c["agent_login"]["ok"]
+    assert "claude setup-token" in c["agent_login"]["fix"] and "auth claude" in c["agent_login"]["fix"]
+
+
+def test_agent_login_status_reads_only_whether_keys_are_set(tmp_path):
+    env = tmp_path / ".env"
+    ok, detail = skills._agent_login_status(env)
+    assert not ok and "init" in detail
+    env.write_text("LLM_PROVIDER=claude-code\nPOSTGRES_PASSWORD=x\n")
+    ok, detail = skills._agent_login_status(env)
+    assert not ok and "token" in detail
+    env.write_text("LLM_PROVIDER=claude-code\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-secretvalue\n")
+    ok, detail = skills._agent_login_status(env)
+    assert ok and "secretvalue" not in detail
+    env.write_text("ANTHROPIC_API_KEY=sk-ant-api03-x\n")
+    assert skills._agent_login_status(env)[0]
+    assert skills.agent_login({"CLAUDE_CODE_OAUTH_TOKEN": "  "}) is False

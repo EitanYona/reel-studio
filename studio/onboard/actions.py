@@ -1,8 +1,11 @@
 """What the setup chat may run. Each action checks its parameters and builds one fixed command line
 (`./studio.sh ... --json`), or is a small host-side function (a key typed in the Terminal, opening
 Claude Code in a Terminal). Anything else is refused with ValueError, so nothing from the page
-reaches a shell. No Claude token is ever captured: the user logs in to their own `claude`, and
-`auth claude-code` only reports whether that login works."""
+reaches a shell. No Claude token is ever captured by the chat: the user logs in to their own
+`claude`, and `auth claude-code` only reports whether that login works. One exception: a channel
+whose videos a skill makes runs `claude` inside the agent workers, which that login can't reach, so
+the skill screen asks for a `claude setup-token` token, typed only into `./studio.sh auth claude`'s
+hidden prompt in a terminal (TERMINAL_AUTH["claude"]) and kept in .env."""
 from __future__ import annotations
 
 import json
@@ -200,8 +203,8 @@ def install_claude(root: Path, runner: Callable[..., Any] = subprocess.run) -> C
 
 def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
     """Open a Terminal window running the user's own `claude`, so they can log in there (macOS).
-    reel-studio never sees, reads or stores a Claude token: `auth claude-code` only asks whether
-    the login works (owner decision 2026-12-05)."""
+    The chat never sees, reads or stores a Claude token: `auth claude-code` only asks whether the
+    login works (owner decision 2026-12-05). Skill channels are the exception: see TERMINAL_AUTH."""
     def run(note: Callable[[str], None]) -> Dict[str, Any]:
         if not shutil.which("claude"):
             return {"ok": False, "error": "Claude Code is not installed on this computer",
@@ -238,6 +241,8 @@ def skill_source(v: str) -> str:
 
 # which key -> (the auth command, the .env variable it sets, the words the chat and the prompt use)
 TERMINAL_AUTH = {
+    # only for a channel whose videos a skill makes: the agent workers need a token of their own
+    "claude": (["auth", "claude"], "CLAUDE_CODE_OAUTH_TOKEN", "Claude token (from `claude setup-token`)"),
     "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
     "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),

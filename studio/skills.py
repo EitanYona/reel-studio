@@ -293,10 +293,37 @@ def _docker_status() -> tuple[bool, str]:
                   else "Docker is ready; ./studio.sh up starts the agent workers")
 
 
-def check(source: str, fmt: str = "shorts", docker: Any = None, fetched: Path | None = None) -> dict[str, Any]:
+AGENT_LOGIN_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+AGENT_LOGIN_FIX = ("run `claude setup-token` on your computer, then ./studio.sh auth claude (it asks for the"
+                   " token in a hidden prompt); or ./studio.sh auth key for an API key")
+
+
+def agent_login(env: Any) -> bool:
+    """Do the agent workers have a Claude login of their own? A skill render runs `claude -p` with
+    tools inside the agent worker. The Claude bridge (your own `claude` login on this computer) can't
+    do that, so the workers need CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env, which survives
+    restarts. `env` is os.environ (inside the stack) or envfile.read(".env") (on the host)."""
+    return any((env.get(k) or "").strip() for k in AGENT_LOGIN_KEYS)
+
+
+def _agent_login_status(env_file: str | Path = ".env") -> tuple[bool, str]:
+    """(ok, detail) for the agent_login check, from .env (only whether the keys are set)."""
+    from studio import envfile
+    path = Path(env_file)
+    if not path.is_file():
+        return False, "no .env yet, so the agent workers have no Claude login (./studio.sh init writes it)"
+    if agent_login(envfile.read(path)):
+        return True, "the agent workers have a Claude login (a token or an API key in .env)"
+    return False, ("the agent workers need a Claude token of their own: your `claude` login on this computer"
+                   " can't run a skill")
+
+
+def check(source: str, fmt: str = "shorts", docker: Any = None, fetched: Path | None = None,
+          login: Any = None) -> dict[str, Any]:
     """The checks before a channel makes its videos with this skill:
-    skill_md (SKILL.md readable), agent_workers (Docker can run them), format (the skill speaks of
-    the format's shape), follows_folder (whether later edits of the source reach the next video).
+    skill_md (SKILL.md readable), agent_workers (Docker can run them), agent_login (the workers have
+    a Claude token or key in .env), format (the skill speaks of the format's shape), follows_folder
+    (whether later edits of the source reach the next video).
     Returns {passed, skill: {name, path, description} | None, checks: [{name, ok, detail, fix, required}]}."""
     if fmt not in FORMAT_WORDS:
         raise SkillError(f"unknown format {fmt!r}", "shorts, long or series")
@@ -326,6 +353,9 @@ def check(source: str, fmt: str = "shorts", docker: Any = None, fetched: Path | 
         ok, detail = (docker or _docker_status)()
         checks.append({"name": "agent_workers", "ok": ok, "required": True, "detail": detail,
                        "fix": "" if ok else "install and start Docker Desktop, then run ./studio.sh up"})
+        ok, detail = (login or _agent_login_status)()
+        checks.append({"name": "agent_login", "ok": ok, "required": True, "detail": detail,
+                       "fix": "" if ok else AGENT_LOGIN_FIX})
         low = text.lower()
         words = [w for w in FORMAT_WORDS[fmt] if w in low]
         other = [w for f, ws in FORMAT_WORDS.items() if f != fmt and not (f == "series" and fmt == "shorts")

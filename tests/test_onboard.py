@@ -27,6 +27,7 @@ def build(name, **params):
     ("auth_status", {}),
     ("init", {"llm": "claude-code"}),
     ("key_in_terminal", {"which": "anthropic"}),
+    ("key_in_terminal", {"which": "claude"}),
     ("looks", {}),
     ("channel_create", {"niche": "dinosaurs for kids", "audience": "kids 6 to 10", "format": "series",
                         "per_day": 3, "episodes": 10, "look": "paper", "voice": "af_heart"}),
@@ -215,6 +216,8 @@ def test_keys_are_asked_in_the_terminal(monkeypatch, tmp_path):
     assert ran[1][0] == ["./studio.sh", "auth", "postiz", "--url", "https://p.example.com"]
     actions.build("key_in_terminal", {"which": "telegram"}, tmp_path).func(lambda _l: None)
     assert ran[2][0] == ["./studio.sh", "auth", "telegram"]
+    actions.build("key_in_terminal", {"which": "claude"}, tmp_path).func(lambda _l: None)
+    assert ran[3][0] == ["./studio.sh", "auth", "claude"]          # a skill channel's token: hidden prompt only
 
 
 def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
@@ -249,8 +252,12 @@ def test_make_slug_rules(tmp_path):
 # ---- Claude: the user's own login, never a captured token ---------------------------------------
 
 def test_no_claude_token_is_captured():
+    """The chat never runs `claude setup-token` or reads a token. The one way a Claude token goes in (a
+    skill channel's agent workers) is `./studio.sh auth claude`'s own hidden prompt in a terminal."""
     src = (ROOT / "studio" / "onboard" / "actions.py").read_text()
-    assert "setup-token" not in src and "CLAUDE_CODE_OAUTH_TOKEN" not in src and "import pty" not in src
+    assert '"setup-token"' not in src and "import pty" not in src
+    assert src.count("CLAUDE_CODE_OAUTH_TOKEN") == 1
+    assert actions.TERMINAL_AUTH["claude"][:2] == (["auth", "claude"], "CLAUDE_CODE_OAUTH_TOKEN")
     assert not hasattr(actions, "claude_login") and not hasattr(actions, "find_token")
     assert build("claude_check").argv == ["./studio.sh", "auth", "claude-code", "--json"]
 
@@ -437,7 +444,12 @@ def test_http_fake_flow(live):
     assert run("claude_check", {})["result"]["signed_in"] is True
     view = run("skills_list", {})
     skill = view["result"]["skills"][0]["path"]
-    assert run("skill_check", {"skill": skill, "format": "shorts"})["ok"]     # the fake skill passes the real check
+    view = run("skill_check", {"skill": skill, "format": "shorts"})       # the fake skill passes the real check
+    assert view["ok"] and view["result"]["passed"] is False                   # but the workers have no token yet
+    login = {c["name"]: c for c in view["result"]["checks"]}["agent_login"]
+    assert login["required"] and not login["ok"] and "setup-token" in login["fix"]
+    assert run("key_in_terminal", {"which": "claude"})["ok"]
+    assert run("skill_check", {"skill": skill, "format": "shorts"})["result"]["passed"] is True
     view = run("postiz_start", {})
     assert view["ok"]
 
@@ -524,7 +536,7 @@ def test_fake_answers_follow_the_contracts():
     assert "strangehistory.co" in w["suggested_ending"]["url"]
     assert set(r("channel_ending", slug="sh", kind="none")["ending"]) == {"kind", "line", "mode", "url"}
     assert all(set(x) >= {"name", "path", "description"} for x in r("skills_list")["skills"])
-    assert all(set(c) == {"name", "ok", "detail", "fix"} for c in r("skill_check", skill="https://github.com/o/r", format="shorts")["checks"])
+    assert all(set(c) == {"name", "ok", "detail", "fix", "required"} for c in r("skill_check", skill="https://github.com/o/r", format="shorts")["checks"])
     acc = r("account_list")["accounts"][0]
     assert set(acc) >= {"id", "platform", "handle", "kind", "status", "expires_at", "channels"}
     assert r("account_connect", platform="facebook")["candidates"] and r("account_connect", platform="youtube")["account"]
