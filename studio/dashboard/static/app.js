@@ -256,13 +256,15 @@ function roccoSays(d) {
   if (f.planned_today) parts.push(`${f.made_today} of ${f.planned_today} made today.`);
   const busy = (d.production || []).find((v) => v.job && v.job.status === "running");
   if (busy) parts.push(`${busy.title} is at ${(STAGE_WORDS[busy.stage] || busy.stage).toLowerCase()}.`);
+  const stuck = (d.production || []).find((v) => jobNow(v).cls === "stuck");
+  if (stuck) parts.push(`${stuck.title} is stuck at ${(STAGE_WORDS[stuck.stage] || stuck.stage).toLowerCase()}: ${jobNow(stuck).word}.`);
   const n = d.needs || [];
   if (n.length === 1) parts.push(`One thing needs you: ${n[0].title.toLowerCase()}.`);
   else if (n.length > 1) parts.push(`${n.length} things need you: ${n.slice(0, 2).map((x) => x.title.toLowerCase()).join(n.length > 2 ? ", " : " and ")}${n.length > 2 ? " and more" : ""}.`);
   else if (!f.lines_on) parts.push("Every line is off. Turn one on and I start making videos.");
-  else parts.push("Nothing needs you. I'm taking five until the next video is done.");
+  else if (!stuck) parts.push("Nothing needs you. I'm taking five until the next video is done.");
   // Pose follows the state; only poses that exist in static/ (no nap or fix art yet).
-  const pose = n.length ? "read" : !f.lines_on ? "wave" : busy ? "think" : "cheer";
+  const pose = n.length || stuck ? "read" : !f.lines_on ? "wave" : busy ? "think" : "cheer";
   return h("div", { class: "rocco" }, h("img", { src: `/static/rocco-${pose}.png`, alt: "" }),
     h("div", {}, h("span", { class: "rocco-label" }, "Rocco says"), h("p", {}, parts.join(" "))));
 }
@@ -333,9 +335,9 @@ function linesTab(d) {
       off ? h("td", { colspan: "5" }, h("div", { class: "off-note" }, `${c.name} is off. `, h("code", {}, `./studio.sh channel on ${c.slug}`), " or ",
         h("button", { class: "btn sm", onclick: () => lineOn(c.slug, true) }, "Turn on"), " ", h("button", { class: "btn sm ghost", onclick: (e) => offCard(e.currentTarget, c, ideas.length) }, "What happens?")))
       : [cell(ideas, (t, n) => h("button", { class: "item", onclick: (e) => ideaCard(e.currentTarget, c, t, n) }, h("span", { class: "t" }, t.topic), h("span", { class: "m" }, n === 0 ? "next" : `idea ${n + 1}`)), 3),
-        cell(mine("production"), (v) => h("button", { class: "item", onclick: (e) => makingCard(e.currentTarget, v) }, h("span", { class: "t" }, v.title),
-          h("span", { class: "m" }, (STAGE_WORDS[v.stage] || v.stage).toLowerCase(), v.job?.status === "running" ? "· working" : v.job?.status === "waiting" ? "· waiting" : ""),
-          h("span", { class: "bar" }, h("i", { style: `width:${Math.round(((v.stage_index || 0) + (v.job?.status === "running" ? .5 : 0)) / Math.max(1, (v.stages || []).length) * 100)}%` })))),
+        cell(mine("production"), (v) => { const now = jobNow(v); return h("button", { class: `item making ${now.cls}`, title: now.tip, onclick: (e) => makingCard(e.currentTarget, v) }, h("span", { class: "t" }, v.title),
+          h("span", { class: "m" }, h("span", { class: "live-dot", "aria-hidden": "true" }), (STAGE_WORDS[v.stage] || v.stage).toLowerCase(), now.word ? `· ${now.word}` : ""),
+          h("span", { class: "bar" }, h("i", { style: `width:${Math.round(((v.stage_index || 0) + (v.job?.status === "running" ? .5 : 0)) / Math.max(1, (v.stages || []).length) * 100)}%` }))); }),
         cell(mine("ready").concat(mine("attention").filter((v) => v.id)), (v) => h("button", { class: "item", onclick: (e) => v.kind ? needCardFor(e.currentTarget, v) : RS.openPeek({ video: v.id }) },
           h("span", { class: "t" }, v.title), h("span", { class: "m" }, v.kind ? tag("needs_you") : "ready", v.waiting && !v.kind ? `· ${v.waiting}` : ""))),
         cell(mine("scheduled"), (v) => h("button", { class: "item", onclick: () => RS.openPeek({ video: v.id }) }, h("span", { class: "t" }, v.title), h("span", { class: "m" }, when(v.slot_at)))),
@@ -363,14 +365,34 @@ function ideaCard(anchor, c, t, n) {
       h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: "Remove this idea?", text: t.topic, ok: "Remove" })) { await attempt(() => post("/api/topics/cancel", { channel: c.slug, topic: t.topic }), "Removed."); refresh(); } } }, "Remove")),
     h("p", { class: "faint small" }, "Ideas can't go on the calendar: only finished videos get a time."));
 }
+// What a video in Making is doing this minute, for its card: a worker is on it (run), it waits for
+// a free worker (line), or something holds it (wait). The card's dot and bar show it at a glance.
+function jobNow(v) {
+  const j = v.job || {};
+  if (j.status === "running") return { cls: "run", word: `working${j.since ? ` · ${took(j.since)}` : ""}`, tip: "A worker is making this step now" };
+  if (j.status === "retrying") return { cls: "wait", word: "retrying", tip: j.reason || "The last try failed; it tries again" };
+  if (j.status === "waiting") return { cls: "wait", word: "waiting", tip: j.reason || "Waiting before the next step" };
+  if (j.status === "queued" && j.role === "agent" && RS.host && RS.host.ok !== false && !RS.host.agent_workers)
+    return { cls: "stuck", word: RS.host.starting ? "workers starting" : "no worker running", tip: "This step renders on agent workers, and none are running", agent: !RS.host.starting };
+  const mins = j.since ? (Date.now() - new Date(j.since).getTime()) / 60000 : 0;
+  if (j.status === "queued" && mins >= 10) return { cls: "stuck", word: `in line ${took(j.since)}`, tip: "No worker has picked this up yet. Is its worker running?" };
+  if (j.status === "queued") return { cls: "line", word: "in line", tip: "Waiting for a free worker" };
+  return { cls: "line", word: "", tip: null };
+}
+function took(iso) {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  return m < 1 ? "just started" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
 function makingCard(anchor, v) {
   const stages = v.stages || [];
   popCard(anchor, h("h4", {}, h("a", { href: "#", onclick: (e) => { e.preventDefault(); RS.openPeek({ video: v.id }); } }, v.title)),
     h("p", { class: "meta" }, `${chName(v.channel)} · started ${clock(v.started)}`),
     h("div", {}, stages.map((s, i) => h("div", { class: "plat" }, h("span", { class: "p" }, i < v.stage_index ? "✓" : i === v.stage_index ? "•" : ""),
       h("span", { class: i > v.stage_index ? "faint" : "" }, STAGE_WORDS[s] || s), h("span", { class: "dim small" },
-        i < v.stage_index ? "done" : i === v.stage_index ? (v.job?.status === "running" ? "working" : v.job?.reason || "next") : "")))),
-    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => RS.openPeek({ video: v.id, focus: "script" }) }, "Read the script"),
+        i < v.stage_index ? "done" : i === v.stage_index ? (v.job?.reason || jobNow(v).word || "next") : "")))),
+    jobNow(v).cls === "stuck" ? h("p", { class: "stuck-note" }, jobNow(v).tip, ".") : null,
+    h("div", { class: "acts" }, jobNow(v).agent ? h("button", { class: "btn", onclick: async () => { closePops(); await attempt(() => post("/api/host/up", {}), "Starting the agent workers. This takes a few minutes."); refresh(); } }, "Start the agent workers") : null,
+      h("button", { class: "btn", onclick: () => RS.openPeek({ video: v.id, focus: "script" }) }, "Read the script"),
       h("button", { class: "btn", onclick: () => stopVideo(v.id, v.title) }, "Stop making it")));
 }
 async function stopVideo(id, title) {
@@ -604,6 +626,8 @@ async function refresh() {
   try {
     const d = await api("/api/status");
     RS.data = d; RS.error = null; RS.ui = d.ui || {};
+    const onAgent = (d.production || []).some((v) => v.job?.status === "queued" && v.job.role === "agent");
+    RS.host = onAgent ? await api("/api/host").catch(() => null) : null;
   } catch (e) { RS.error = e.message; }
   const busy = document.querySelector(".menu, .card-pop, .veil, input:focus, textarea:focus, select:focus, .dragging");
   if (!busy && RS.route?.[0] !== "calendar") await render(); else sidebar();     // the calendar reloads itself (onRefresh)
