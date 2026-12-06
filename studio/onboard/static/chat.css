@@ -295,3 +295,16 @@ a { color: inherit; }
   .rbubble, .renter { opacity: 1; }
   .cb { display: none; }
 }
+
+/* 01 Your account: a sign-up card, the first screen */
+.signup { width: 100%; max-width: 400px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 32px 30px 24px; text-align: left; display: flex; flex-direction: column; }
+.signup .rocco { width: 72px; height: 72px; object-fit: contain; margin: 0 auto 10px; }
+.signup h1 { font-size: 22px; font-weight: 600; text-align: center; margin: 0 0 6px; }
+.signup .lead { color: var(--dim); text-align: center; font-size: 14px; margin: 0 0 20px; }
+.signup label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 14px; }
+.signup input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid #3D3F48; border-radius: 8px; outline: none; }
+.signup input:focus { border-color: #F8BE2A; }
+.signup .go { justify-content: center; width: 100%; margin-top: 6px; padding: 11px; font-weight: 600; }
+.signup .fine { color: var(--dim); font-size: 12px; text-align: center; margin: 14px 0 0; }
+.signup .note { margin: 0 0 14px; }
+.signup .linkish { background: none; border: 0; color: var(--dim); font-size: 13px; text-decoration: underline; margin: 10px auto 0; cursor: pointer; }

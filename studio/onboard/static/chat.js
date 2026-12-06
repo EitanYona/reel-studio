@@ -438,19 +438,29 @@ function pickUp(r) {
 // `./studio.sh up` saves it. The password never stays in this page or in its saved state.
 SCREENS.account = () => {
   const gen = S.gen;
-  const email = el("input", { class: "inp", type: "email", autocomplete: "username", placeholder: "you@example.com",
-    "aria-label": "Email", value: S.ans.account || "" });
-  const pw = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "Password (at least 10 characters)", "aria-label": "Password" });
-  const pw2 = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "The same password again", "aria-label": "Password again" });
-  const done = S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null;
+  const field = (label, attrs) => {
+    const input = el("input", { ...attrs, "aria-label": label });
+    return [input, el("label", {}, label, input)];
+  };
+  const [email, emailRow] = field("Email", { type: "email", autocomplete: "username", placeholder: "you@example.com", value: S.ans.account || "" });
+  const [pw, pwRow] = field("Password", { type: "password", autocomplete: "new-password", placeholder: "At least 10 characters" });
+  const [pw2, pw2Row] = field("Password again", { type: "password", autocomplete: "new-password" });
   const resume = saved();
   const canResume = !S.history.length && resume && resume.screen && !["account", "hello", "congrats", "finish", "later"].includes(resume.screen);
   if (!S.history.length) track("onboarding_started", {});
-  const { holder } = screen({ q: "Create your studio account.",
-    help: "This email and password open your studio from anywhere, on your phone too. Only you (and the people you add later) can get in.",
-    body: [el("div", { style: "display:grid;gap:10px;max-width:420px" }, email, pw, pw2, done)],
-    primary: { label: S.ans.account ? "Continue" : "Create my account", fn: () => submit() },
-    secondary: canResume ? [el("button", { class: "ghost", type: "button", onclick: () => pickUp(resume) }, "Pick up where you left off")] : [] });
+  const btn = el("button", { class: "go", type: "button", id: "primary" }, S.ans.account ? "Continue" : "Create my account", el("kbd", {}, "↵"));
+  btn.onclick = () => submit();
+  const holder = el("div", { class: "msgs" });
+  $("body").classList.add("solo");
+  $("main").replaceChildren(el("div", { class: "center" }, el("form", { class: "signup" },
+    el("img", { class: "rocco", src: "/static/rocco-wave.png", alt: "" }),
+    el("h1", {}, "Create your studio account"),
+    el("p", { class: "lead" }, "You'll sign in with it to open your studio from anywhere, on your phone too."),
+    S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null,
+    holder, emailRow, pwRow, pw2Row, btn,
+    el("p", { class: "fine" }, "Your password stays on this computer, saved only as a hash."),
+    canResume ? el("button", { class: "linkish", type: "button", onclick: () => pickUp(resume) }, "Pick up where you left off") : null)));
+  renderSide("none");
   setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
   async function submit() {
     holder.querySelectorAll(".err").forEach((n) => n.remove());
