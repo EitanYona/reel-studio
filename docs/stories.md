@@ -1,6 +1,6 @@
 # Serial stories
 
-A channel with `planner: serial` tells one story as several episodes, and does the work with agents (Claude Code with tools), the channel's own scripts and the TTS voice. The `pipeline:` list is not used; the channel has `stages:` instead. An example is a serial true-history channel: research, an outline, one script per episode, a copy gate, hooks, voice, direction, pre-production, then each episode animated, reviewed and finished.
+A channel with `planner: serial` tells one story as several episodes, and does the work with agents (Claude Code with tools) or single prepared calls (`run: llm`), the channel's own scripts and the TTS voice. The `pipeline:` list is not used; the channel has `stages:` instead. An example is a serial true-history channel: research, an outline, one script per episode, a copy gate, hooks, voice, direction, pre-production, then each episode animated, reviewed and finished.
 
 Code: `studio/serial.py` (planner), `studio/serial_run.py` (runs a job), `studio/workspace.py` (the job's folder).
 
@@ -65,10 +65,11 @@ stages:
       - {run: script, cmd: "test -s {folder}/story.json"}
 ```
 
-Steps run in order in the job's workspace. Three kinds:
+Steps run in order in the job's workspace. Four kinds:
 
 - **`run: agent`**: a Claude Code agent with tools. It is told to read `prompt` (a file in the workspace) first, then gets `brief`. `model` is a key of the channel's `models:` map (or a model id). `effort`, `timeout_minutes` (60). `tools`: `files` (Read, Write, Edit, Glob, Grep, Bash), `read` (Read, Glob, Grep), `web` (WebSearch, WebFetch), `none`, or tool names. `strict: true` tells it to read nothing beyond what it was given. `reply_json: <path>` saves the first JSON in its reply to that file; `reply_text: <path>` saves the whole reply. The channel's `agents.system` is appended to every agent's system prompt.
-- **`run: script`**: `cmd` runs in bash at the workspace root. `stdout: <path>` saves its output. `expect: <regex>` must match the output. `allow_fail: true` lets a failure pass. `fix: {resume: <session>, brief: "... {output} ..."}` sends a failure back to that agent once, then runs the command again.
+- **`run: llm`**: one structured call with no tools; code, not the model, reads the files (see [Prepared context](#prepared-context-instead-of-agents)).
+- **`run: script`**: `cmd` runs in bash at the workspace root. `stdout: <path>` saves its output. `expect: <regex>` must match the output. `allow_fail: true` lets a failure pass. `fix: {resume: <session>, brief: "... {output} ..."}` sends a failure back to that agent once, then runs the command again. `fix: {run: llm, ..., tries: N}` instead runs that call (with `{output}` filled in) and the command again, up to `tries` times (1).
 - **`run: voice`**: voices every unit whose `timing.json` is missing or older than its script, line by line, into `vo/full.mp3`, `vo/lines/lNN.mp3` and `timing.json`. Uses the channel's `voice.name`, `voice.speed` and `voice.gap`; a script line may set its own `voice`, `speed` and `gap`. Put it in a stage with `role: tts`.
 
 Any step can have:
@@ -105,7 +106,7 @@ A part job is queued while it is missing or older than the newest script. When e
 
 ### The `episode` stage
 
-One job takes one unit from wherever it stands to finished. It has `produce`, `qa`, `review`, `fix` and `finish` instead of `steps`:
+One job takes one unit from wherever it stands to finished. It has `produce`, `qa`, `review`, `fix` and `finish` instead of `steps`. Each of `produce`, `review`, `fix` and `finish` is one agent step (below) or a list of steps, `{steps: [...]}` (`review` keeps `rounds` next to them; `fix` steps get `{left}`); a `produce` list is not resent.
 
 ```yaml
   episode:
@@ -122,6 +123,42 @@ One job takes one unit from wherever it stands to finished. It has `produce`, `q
 3. **Finish**: the finish agent runs once; the job fails if a `rules.finished` file is still missing.
 
 Each step is a checkpoint, so a crash in round 2 keeps the render from round 1.
+
+## Prepared context instead of agents
+
+An agent reads its own files, runs tools and checks its work over many turns, and every turn sends the
+whole conversation again; most of what it costs is that rereading. A `run: llm` step does the reading in
+code: the files the step needs go into one prompt, the model answers once with JSON, and the channel's
+scripts do the building, rendering and checking.
+
+```yaml
+      - {run: llm, model: opus, effort: medium,
+         system: agents/animator-rules.md,               # the rules (a file)
+         cached: [engine/film.js, {path: engine/sets.js, lines: "1-26,2401-2445"}, "{folder}/locked.json"],
+         context: ["{unit_dir}/shots.json", "{unit_dir}/timing.json"],
+         brief: "Write episode {n}.",
+         schema: {type: object, required: [shots_js, notes],
+                  properties: {shots_js: {type: string}, notes: {type: string}}},
+         write: {shots_js: "{unit_dir}/shots.js"}}
+      - {run: script, cmd: "python3 tools/build.py {unit_dir}",
+         fix: {run: llm, model: opus, system: agents/animator-rules.md, cached: [...the same list...],
+               edits: "{unit_dir}/shots.js", brief: "The build failed: {output}", tries: 2}}
+```
+
+| Key | Meaning |
+|---|---|
+| `system` | A file whose text is the system prompt. |
+| `cached` | Files added to the system prompt: the part every call of the story shares. Keep it the same across steps so repeat calls read it from the prompt cache (`claude -p` caches it; on the API a system prompt of 16,000 characters or more is cached for 5 minutes, written at 1.25x and read at 0.1x the input price). |
+| `prompt`, `context`, `brief` | The user prompt: the `prompt` file, the `context` files, then `brief`. |
+| items of `cached`, `context` | A path (globs allowed) or `{path, lines: "1-26,40-50", title}`. Each file is put in a fenced block under its path. A missing file fails the step. |
+| `schema` | The JSON schema of the answer. |
+| `write` | `{field: path}`: each answer field to a file (a string as is, anything else as JSON). An empty field leaves the file alone. |
+| `reply_json` | The whole answer to a file. |
+| `edits` | A file to change: it is shown in the prompt and the answer is search-and-replace `edits` on it, not a new copy. An edit whose text is not found exactly once is sent back once; still wrong, the step fails and the file is unchanged. |
+| `model`, `effort` | As for agents (`effort` defaults to `medium`). |
+
+Fixes are where edits matter: a fix that writes the whole file again pays for all of it every round.
+`--tools`, MCP servers and the user's own Claude Code settings are never loaded for these calls.
 
 ## Template variables
 

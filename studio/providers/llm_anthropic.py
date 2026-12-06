@@ -17,6 +17,7 @@ from studio.contracts import LLMResult, ProviderError
 WEB_TOOLS = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
              {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 4}]
 MAX_CONTINUES = 3      # pause_turn rounds a research call may take
+CACHE_SYSTEM_CHARS = 16000   # about 4k tokens, the smallest prompt Opus caches; shorter is sent plain
 
 
 def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -77,6 +78,9 @@ class AnthropicLLM:
               progress: Any = None) -> LLMResult:
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
         extra: dict[str, Any] = {"tools": tools} if tools else {}
+        sys_arg: Any = system
+        if len(system) >= CACHE_SYSTEM_CHARS:    # a long shared context: cached 5 min, reads at 0.1x
+            sys_arg = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
         if timeout:
             extra["timeout"] = timeout
         inp_total = out_total = read_total = write_total = 0
@@ -87,7 +91,7 @@ class AnthropicLLM:
                     max_tokens=16000,
                     betas=["server-side-fallback-2026-07-01"],
                     fallbacks="default",
-                    system=system,
+                    system=sys_arg,
                     messages=messages,
                     output_config={"effort": effort,
                                    "format": {"type": "json_schema", "schema": strict_schema(schema)}},
