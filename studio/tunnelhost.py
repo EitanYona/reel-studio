@@ -241,6 +241,10 @@ def login_check(url: str, opener: Callable = urllib.request.urlopen) -> dict[str
         if e.code in (502, 503, 504, 530):
             return {"reachable": False, "users": None, "detail": f"the tunnel answered {e.code}: it can't reach this computer",
                     "fix": "start the studio (./studio.sh up), then ./studio.sh tunnel start"}
+        if e.code == 403:   # the running dashboard was started before the address was saved
+            return {"reachable": False, "users": None,
+                    "detail": "the studio is picking up the new address (it restarts as this command ends)",
+                    "fix": "run ./studio.sh tunnel dashboard again in a moment"}
         return {"reachable": False, "users": None, "detail": f"{url}/auth/state answered {e.code}",
                 "fix": "update the studio (docs/upgrading.md) and ./studio.sh up"}
     except (urllib.error.URLError, OSError, ValueError) as e:
