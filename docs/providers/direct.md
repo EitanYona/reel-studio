@@ -154,6 +154,16 @@ the new time (`videos.update`); Facebook is asked for it too (not documented for
 the target's `move_error` keeps Facebook's answer when it kept the old time). `post unschedule` after the handoff does not pull
 back a video YouTube or Facebook already hold for their time.
 
+After the post is `handed`, `post move`, `post now` and `post undo` still work while a platform
+holds it for its time (`scheduler.held`): the command asks that platform first (YouTube: a new
+`publishAt`, or public at once for `post now`; Facebook: a new time, at least 10 minutes ahead) and
+changes the post's time here only when at least one platform took it. A platform that kept the old
+time is named in the answer; when none could, nothing changes and the command says why.
+
+A finished video that never got a post (a look test, or one made while the channel had no publisher
+or no platforms) is posted with `post add <story> [--to now|next|WHEN]`, or the dashboard's Post it
+button.
+
 Each platform has its own row in `post_targets` (`queued`, `uploading`, `processing`, `ready`,
 `scheduled`, `sent`, `live`, `waiting_account`, `failed`, `skipped`) with the platform's error text
 verbatim. One platform failing doesn't stop the others. A token the platform refuses (and a refresh

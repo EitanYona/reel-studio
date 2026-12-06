@@ -57,7 +57,8 @@ function videoPanel(v, opts) {
     scriptBox(v), timeline(v),
     v.caption ? sec("Caption", h("p", { style: "white-space:pre-wrap" }, v.caption)) : null,
     h("div", { class: "peekfoot" }, v.video ? h("a", { class: "btn", href: `${v.video}?download=1`, download: true }, "Download") : null,
-      v.bucket === "ready" && !held ? h("button", { class: "btn primary", onclick: async () => { await RS.bookStory(v.id, "next"); reopen(); } }, "Book the next free time") : null,
+      v.can_post && !held ? h("button", { class: "btn primary", onclick: async () => { if (await RS.postStory(v.id, v.title)) reopen(); } }, "Post it") : null,
+      v.bucket === "ready" && !v.can_post && !held ? h("button", { class: "btn primary", onclick: async () => { await RS.bookStory(v.id, "next"); reopen(); } }, "Book the next free time") : null,
       v.status === "active" ? h("button", { class: "btn", onclick: () => RS.stopVideo(v.id, v.title) }, "Stop making it") : null));
   if (opts.focus === "script") setTimeout(() => { const d = box.querySelector("[data-k=script]"); if (d) { d.open = true; d.scrollIntoView({ block: "start" }); } }, 0);
   return box;
@@ -66,7 +67,7 @@ function videoPanel(v, opts) {
 // ---------- the post panel ----------
 function postPanel(p, opts) {
   const fails = (p.targets || []).filter((t) => t.status === "failed");
-  const editable = p.can_move;
+  const editable = p.can_edit ?? p.can_move;          // a handed post a platform still holds can move, not change
   const v = p.video || {};
   const status = p.targets?.length && fails.length ? `Failed on ${fails.length} of ${p.targets.length}` : null;
   const player = h("video", { src: v.url, poster: v.cover ? `${v.cover}?v=${Date.now()}` : null, controls: true, preload: "metadata", autoplay: opts.play || null });
@@ -121,9 +122,10 @@ function postPanel(p, opts) {
       goes.map(([k, name, what]) => h("details", { class: "plat" }, h("summary", {}, `${name} `, h("span", { class: "faint small" }, what)),
         h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !editable, placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k) }, (p.caption?.platforms || {})[k] || ""))))),
     h("div", { class: "peekfoot" },
-      editable ? [h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title).then(reopen) }, "Move to…"),
+      p.can_move ? [h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title).then(reopen) }, "Move to…"),
         h("button", { class: "btn", onclick: () => RS.postNow(p).then(reopen) }, "Post now"),
-        p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p).then(reopen) }, "Unschedule") : null]
+        editable && p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p).then(reopen) }, "Unschedule") : null,
+        !editable ? h("span", { class: "dim small" }, "Already on the platform, waiting for its time: moving it changes the time there too.") : null]
         : h("span", { class: "dim small" }, "It was handed to the publisher: change it on the platform."),
       h("span", { class: "sp" }), editable ? h("span", { class: "faint small" }, "Edits save as you type") : null),
     h("div", { class: "events" }, events.join(" · ")));
@@ -623,8 +625,10 @@ function testPanel(slug) {
     body.classList.toggle("has-video", !!t.video);
     if (t.video) {
       body.replaceChildren(h("video", { src: t.video, controls: true, playsinline: true, preload: "metadata" }),
-        h("div", {}, h("p", { class: "small" }, `“${t.topic}”`), h("p", { class: "dim small" }, "A short test of this visual (up to 10 seconds). It is never posted."),
-          h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => startTest(slug) }, "Test again"), forget)));
+        h("div", {}, h("p", { class: "small" }, `“${t.topic}”`), h("p", { class: "dim small" }, "A short test of this visual (up to 10 seconds). It is not posted unless you post it."),
+          t.post ? h("p", { class: "faint small" }, t.post.slot_at ? `Booked as post #${t.post.id} for ${when(t.post.slot_at)}.` : `Booked as post #${t.post.id}.`) : null,
+          h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => startTest(slug) }, "Test again"),
+            t.can_post ? h("button", { class: "btn sm", onclick: async () => { if (await RS.postStory(t.story_id, t.topic)) tick(); } }, "Post this video") : null, forget)));
       return;
     }
     if (t.status !== "active") {

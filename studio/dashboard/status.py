@@ -256,7 +256,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
             if r["status"] == "done":
                 reason = meta.get("reason") or "Publishing is off (PUBLISH_PROVIDER=none)"
                 out["ready"].append(dict(base, finished=_iso(video["created_at"]), slot_at=None,
-                                         waiting=f"Not posted: {reason}"))
+                                         waiting=f"Not posted: {reason}", can_post=not r["post_status"]))
             else:
                 waiting = (f"Slot reserved {r['slot_at'].isoformat()}" if r["slot_at"] else
                            job.get("reason") or "Taking the next free slot")
@@ -575,6 +575,7 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "format": s["format"], "episode": s["episode"], "topic": s["topic"],
         "title": (script.get("title") or "").strip() or s["topic"],
         "status": s["status"], "note": s["note"], "bucket": bucket, "script_only": pipeline.is_script_only(s),
+        "can_post": bucket == "ready" and s["status"] == "done" and not s["post_id"],      # post add
         "post_id": s["post_id"],
         "created_at": _iso(s["created_at"]), "updated_at": _iso(s["updated_at"]),
         "video": f"/media/{s['id']}/final.mp4" if "final.mp4" in files else None,

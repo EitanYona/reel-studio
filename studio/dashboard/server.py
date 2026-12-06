@@ -23,6 +23,8 @@ Writes (POST, JSON body; refused without the token):
                               the answer is the command's own --json object
   /api/topics/cancel|restore|script|add|move|find, /api/views/save|delete, /api/ui,
   /api/needs/dismiss, /api/posts/<id>/cover-file (an image body), /api/track
+  /api/stories/<id>/post {"when": "now"|"next"|WHEN}   post a finished video that never got a post
+                              (`post add <id> --to WHEN [--yes]`; the answer is that command's --json)
   /oauth/..., /api/accounts...   handed to studio.connect.web (Direct Connect) when it is installed
 
 Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must
@@ -73,6 +75,7 @@ COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
 CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
 CHANNEL_TEST = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})/test$")
 TEST = re.compile(r"^/api/tests/(\d{1,18})$")
+STORY_POST = re.compile(r"^/api/stories/(\d{1,18})/post$")
 VOICE_SAMPLE = re.compile(r"^/api/voices/([A-Za-z0-9_.-]{1,80})/sample\.mp3$")
 MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3|frames/\d{1,5}\.\d\.jpg)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
@@ -82,7 +85,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 # ./studio.sh commands the page may run (POST /api/run): first words -> what the page uses them for.
 RUNNABLE = {
-    "post move", "post book", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
+    "post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
     "post frames", "post cover", "post caption", "post show", "post list",
     "story approve", "story redo", "story stop", "story retry",
     "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
@@ -99,7 +102,7 @@ READS_ONLY = {"channel slots": ("--add", "--remove", "--set"), "channel posting"
               "channel look": ("--look", "--skill", "--skill-style", "--colors", "--no-skill"),
               "channel prompt": ("--set", "--reset"),
               "channel ending": ("--ending", "--ending-line", "--ending-mode", "--ending-url")}
-BY_YOU = {"post move", "post book", "post unschedule", "post fill", "post now", "post undo"}
+BY_YOU = {"post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo"}
 
 
 def host_ok(host: str) -> bool:
@@ -395,6 +398,14 @@ def make_handler(app: App):
                 return self._json(data, 200 if data.get("ok") else 409)
             if path == "/api/host/up":
                 return self._json(app.host("POST", "/v1/up", {}, timeout=10))
+            if (m := STORY_POST.match(path)):
+                when = str(body.get("when") or "next").strip()
+                if not when or len(when) > 40:
+                    return self._error(400, 'when: "now", "next" or a time like "sat 10:30"')
+                argv = ["post", "add", m.group(1), "--to", when] + (["--yes"] if when.lower() == "now" else [])
+                data = app.run_cli(argv)
+                log.info("ran %s: %s", data.get("command"), "ok" if data.get("ok") else data.get("error"))
+                return self._json(data, 200 if data.get("ok") else 409)
             if path == "/api/run":
                 argv = body.get("argv")
                 if isinstance(argv, str):

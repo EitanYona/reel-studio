@@ -89,6 +89,7 @@ never appear in any output.
 | [`post show`](#post-show) | One post: time, status, platforms and its history | stack |
 | [`post move`](#post-move) | Give a post a new time | stack |
 | [`post book`](#post-book) | Give a Ready post (finished, no time) a time | stack |
+| [`post add`](#post-add) | Post a finished video that never got a post (a look test, or one made while publishing was off) | stack |
 | [`post unschedule`](#post-unschedule) | Take a post's time away; it waits under Ready | stack |
 | [`post fill`](#post-fill) | Book every Ready post into the next free posting times | stack |
 | [`post now`](#post-now) | Hand a post to the publisher within a minute (needs --yes) | stack |
@@ -644,7 +645,7 @@ Name, niche, audience, idea, language, narrator voice and speed, pace (--per-day
 | `--per-day` |  |  |  | videos a day (shorts, series) |
 | `--per-week` |  |  |  | videos a week (long) |
 | `--days-ahead` |  |  |  | days of posting times planned ahead, 1 to 30 |
-| `--platforms` |  |  |  | comma list: youtube,tiktok,instagram,facebook |
+| `--platforms` |  |  |  | comma list: youtube,tiktok,instagram,facebook ("" = post nowhere) |
 | `--lines` |  |  |  | script length in lines, e.g. 4-7 |
 | `--review-rounds` |  |  |  | times the reviewer may send a script back, 0 to 5 |
 | `--max-seconds` |  |  |  | longest video in seconds, 10 to 900 (a longer narration is cut) |
@@ -1139,7 +1140,7 @@ One post: time, status, platforms and its history.
 
 Give a post a new time.
 
-Refuses a time another post holds (and lists free ones), a time too soon, and a series episode before the previous one. A Ready post gets the time too.
+Refuses a time another post holds (and lists free ones), a time too soon, and a series episode before the previous one. A Ready post gets the time too. A post already handed to Direct Connect moves on the platforms that still hold it for its time (YouTube, Facebook); when none can, nothing changes and it says why.
 
 ```sh
 ./studio.sh post move <post> --to TO [options]
@@ -1168,6 +1169,25 @@ Default: the channel's next free posting time.
 | `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
 | `--to` |  |  |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one) (default next) |
 | `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post add
+
+Post a finished video that never got a post (a look test, or one made while publishing was off).
+
+For a preview (look test) or a story whose publish step found no publisher or no platforms. It books the video (default: the next free posting time) and queues its publish step. --to now posts it within a minute (needs --yes).
+
+```sh
+./studio.sh post add <story> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `story` | yes |  |  | which story: its id (12 or story:12) |
+| `--to` |  | `next` |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one), or "now" (default next) |
+| `--yes` |  |  |  | really post it now (with --to now) |
+| `--channel` |  |  |  | the story must be in this channel |
 | `--dry-run` |  |  |  | show what would change and change nothing |
 | `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
 
@@ -1205,6 +1225,8 @@ Book every Ready post into the next free posting times.
 ### post now
 
 Hand a post to the publisher within a minute (needs --yes).
+
+A post already handed to Direct Connect and held for later by a platform is made public there now (YouTube); a platform that can't (Facebook needs 10 minutes) is named and keeps its time.
 
 ```sh
 ./studio.sh post now <post> [options]

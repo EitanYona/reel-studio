@@ -182,16 +182,29 @@ def step(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], req, slo
                                           if r.status_code == 403 else "")
         else:
             s["cover"] = "set"
+        follow(http, t, secret, s, slot, now)      # the post may have moved while the video processed
         return {**_scheduled_or_live(s, now), "settings": s}
     # uploaded and waiting: follow a moved slot while YouTube still holds it
-    want = _status(slot, now, ai)
-    if t["status"] == "scheduled" and s.get("publish_at") and want.get("publishAt") != s["publish_at"]:
-        r = http.put(f"{API}/videos", params={"part": "status"}, json={"id": t["remote_id"], "status": want},
-                     headers=_h(secret))
-        _check(r, "videos.update")
-        s["publish_at"] = want.get("publishAt")
+    if t["status"] == "scheduled" and follow(http, t, secret, s, slot, now):
         return {**_scheduled_or_live(s, now), "settings": s}
     return {}
+
+
+def follow(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], s: dict[str, Any], slot: datetime,
+           now: datetime) -> bool:
+    """A video YouTube holds for its publishAt (`s["publish_at"]`) follows the post's time: a new
+    publishAt, or public at once when the time is within two minutes (post now). Updates `s`;
+    True when it asked YouTube for a change."""
+    if not s.get("publish_at"):
+        return False
+    want = _status(slot, now, bool(s.get("ai_disclosure", True)))
+    if want.get("publishAt") == s["publish_at"]:
+        return False
+    r = http.put(f"{API}/videos", params={"part": "status"}, json={"id": t["remote_id"], "status": want},
+                 headers=_h(secret))
+    _check(r, "videos.update")
+    s["publish_at"] = want.get("publishAt")
+    return True
 
 
 def _scheduled_or_live(s: dict[str, Any], now: datetime) -> dict[str, Any]:

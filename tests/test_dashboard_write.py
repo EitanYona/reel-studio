@@ -289,3 +289,46 @@ def test_status_has_figures_needs_and_flags(server, conn):  # noqa: F811
     code, _, page = call(port, "/api/channels/space")
     assert code == 200 and page["slots"] == SLOTS and page["file"] == "channels/space/channel.yaml"
     assert call(port, "/api/channels/nope")[0] == 404
+
+
+def test_post_a_finished_video_that_never_got_a_post(server, conn, repo):  # noqa: F811
+    """POST /api/stories/<id>/post runs `post add` (owner note 2026-12-06); errors in the page's style."""
+    from tests.test_dashboard import add_art
+    port, app = server
+    good = {"X-Studio-Token": app.token, "Cookie": f"rs_token={app.token}"}
+    sid = add_story(conn, "Comets smell like eggs", status="done", stage="done", channel="space",
+                    meta={"preview": True})
+    add_art(conn, sid, "script", ["script.json"])
+    add_video(conn, sid)
+    conn.execute("update artifacts set created_at = created_at + interval '1 second' where kind = 'video'")
+    code, _, out = call(port, f"/api/stories/{sid}/post", "POST", {"when": "now"}, good)
+    assert code == 409 and "publishing is off" in out["error"] and out["hint"]          # PUBLISH_PROVIDER=none
+    assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+    s = yaml.safe_load((repo / "studio.yaml").read_text())
+    s["publish"] = {"provider": "fake"}
+    (repo / "studio.yaml").write_text(yaml.safe_dump(s))
+    code, _, out = call(port, f"/api/stories/{sid}/post", "POST", {"when": "now"}, good)
+    assert code == 200 and out["ok"] and out["post"] and out["stage"] == "publish", out
+    assert out["command"].startswith(f"./studio.sh post add {sid} --to now --yes")
+    post = conn.execute("select status, provider from posts").fetchone()
+    assert dict(post) == {"status": "scheduled", "provider": "fake"}
+    assert conn.execute("select by from changes").fetchone()["by"] == "you"
+    assert conn.execute("select stage from jobs where story_id = %s and status = 'queued'", (sid,)).fetchone()["stage"] == "publish"
+    code, _, again = call(port, f"/api/stories/{sid}/post", "POST", {"when": "next"}, good)
+    assert code == 409 and "already has post" in again["error"]
+
+
+def test_a_handed_direct_post_held_by_youtube_can_move_on_the_calendar(repo, conn):  # noqa: F811
+    from studio.dashboard import calendar
+    slot = (datetime.now(timezone.utc) + timedelta(days=1)).replace(minute=0, second=0, microsecond=0)
+    pid = book(conn, "A day on Venus", slot, status="handed")
+    conn.execute("update posts set provider = 'direct' where id = %s", (pid,))
+    detail = calendar.post_detail(conn, channels(repo), pid)
+    assert detail["can_move"] is False and detail["can_edit"] is False      # no target holds it
+    conn.execute("insert into accounts (platform, remote_id, handle, kind, token_ref, status)"
+                 " values ('youtube', 'UC1', 'yt', 'channel', 'ref', 'connected')")
+    conn.execute("insert into post_targets (post_id, account_id, platform, status, settings)"
+                 " select %s, id, 'youtube', 'scheduled', '{\"publish_at\": \"x\"}' from accounts", (pid,))
+    detail = calendar.post_detail(conn, channels(repo), pid)
+    assert detail["can_move"] is True and detail["can_edit"] is False

@@ -188,16 +188,31 @@ def step_facebook(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any],
         return {**out, "status": "scheduled"} if schedule else {**out, "status": "live", "posted_at": now}
     if t["status"] == "scheduled" and s.get("publish_at") and s["publish_at"] != int(slot.timestamp()) \
             and slot - now > timedelta(minutes=11):
-        # moved after the upload: ask Facebook for the new time (not documented for Reels; best effort)
-        r = http.post(f"{GRAPH}/{t['remote_id']}", data={"scheduled_publish_time": str(int(slot.timestamp())),
-                                                         "access_token": tok})
-        if r.status_code < 400:
-            s["publish_at"] = int(slot.timestamp())
-            s.pop("move_error", None)
-        else:
-            s["move_error"] = f"Facebook kept the old time: {_err(r)[0]}"
+        follow_facebook(http, t, secret, s, slot, now)
         return {"settings": s}
     return {}
+
+
+def follow_facebook(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], s: dict[str, Any],
+                    slot: datetime, now: datetime) -> str | None:
+    """A Reel Facebook holds for `s["publish_at"]` follows the post's new time. None when it moved
+    (or had nothing to move), else why Facebook kept the old time (also in s["move_error"])."""
+    if not s.get("publish_at") or s["publish_at"] == int(slot.timestamp()):
+        return None
+    if slot - now <= timedelta(minutes=11):
+        why = ("Facebook kept the old time: it takes a new time only 10 minutes or more ahead, "
+               "and can't post a scheduled Reel at once")
+        s["move_error"] = why
+        return why
+    # moved after the upload: ask Facebook for the new time (not documented for Reels; best effort)
+    r = http.post(f"{GRAPH}/{t['remote_id']}", data={"scheduled_publish_time": str(int(slot.timestamp())),
+                                                     "access_token": secret["access_token"]})
+    if r.status_code < 400:
+        s["publish_at"] = int(slot.timestamp())
+        s.pop("move_error", None)
+        return None
+    s["move_error"] = f"Facebook kept the old time: {_err(r)[0]}"
+    return s["move_error"]
 
 
 def step_instagram(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], req, slot: datetime,

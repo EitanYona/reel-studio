@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -158,7 +158,9 @@ def resolve(conn: psycopg.Connection, ref: str, channel: str | None = None) -> d
         row = conn.execute(f"select {POST_COLS} from posts p join stories s on s.id = p.story_id"
                            " where p.story_id = %s", (int(m.group(1)),)).fetchone()
         if row is None:
-            raise SchedulerError(f"story {m.group(1)} has no post yet", "it is booked when its video is finished")
+            raise SchedulerError(f"story {m.group(1)} has no post yet",
+                                 "it is booked when its video is finished; a finished one that never got a post:"
+                                 f" ./studio.sh post add {m.group(1)}")
         return row
     words = [w for w in re.split(r"\W+", ref.lower()) if w]
     if not words:
@@ -255,6 +257,71 @@ def _need_changeable(row: dict[str, Any]) -> None:
         raise SchedulerError(f"post {row['id']} is {row['status']} and can't be changed")
 
 
+# ---------- a handed post a platform still holds (Direct Connect) ----------
+
+Resync = Callable[[dict[str, Any], datetime], dict[str, Any]]
+
+
+def held(conn: psycopg.Connection, row: dict[str, Any], now: datetime | None = None) -> list[str]:
+    """The platforms that still hold a handed `direct` post for its time (YouTube publishAt, a
+    scheduled Facebook Reel): the post can still move there. [] for every other post."""
+    if row["status"] != "handed" or row.get("provider") != "direct" or not row.get("slot_at"):
+        return []
+    if row["slot_at"] <= (now or now_utc()):
+        return []
+    if conn.execute("select to_regclass('post_targets') as t").fetchone()["t"] is None:
+        return []
+    return [r["platform"] for r in conn.execute(
+        "select platform from post_targets where post_id = %s and status = 'scheduled'"
+        " and settings->>'publish_at' is not null order by id", (row["id"],))]
+
+
+def _need_movable(conn: psycopg.Connection, row: dict[str, Any], now: datetime) -> list[str]:
+    """[] for a post that is still ours; the platforms holding it for a handed one that can follow;
+    else SchedulerError saying why it can't change."""
+    if row["status"] != "handed":
+        _need_changeable(row)
+        return []
+    plats = held(conn, row, now)
+    if plats:
+        return plats
+    if row.get("provider") == "direct":
+        raise SchedulerError(f"post {row['id']} ({row['title']}) was already handed to the platforms and"
+                             " none of them holds it for a time any more (it is out, or on its way)",
+                             "change or delete it on the platform")
+    _need_changeable(row)
+    return []
+
+
+def _resync_handed(conn: psycopg.Connection, row: dict[str, Any], at: datetime, plats: list[str], by: str,
+                   action: str, dry_run: bool, resync: Resync | None) -> dict[str, Any]:
+    """Ask the platforms holding a handed post for the new time first; the post's time here
+    changes only when at least one of them took it. A platform that refused is a warning."""
+    names = ", ".join(plats)
+    if dry_run:
+        res = _apply(conn, row, "handed", at, by, action, True)
+        res["platforms"] = plats
+        res["warnings"] = [f"{names} already hold{'s' if len(plats) == 1 else ''} this post: they are asked "
+                           "for the new time"]
+        return res
+    if resync is None:
+        raise SchedulerError(f"post {row['id']} was handed to {names}, and this command can't reach the publisher",
+                             "run it with ./studio.sh, where the publisher's accounts are")
+    out = resync(row, at)
+    changed, kept = out.get("changed") or [], out.get("kept") or []
+    if not changed:
+        why = "; ".join(f"{k['platform']}: {k['reason']}" for k in kept) or "no platform answered"
+        raise SchedulerError(f"post {row['id']} was not changed: {why}",
+                             "its time here stays as it was; change it on the platform")
+    res = _apply(conn, row, "handed", at, by, action, False)
+    res["platforms"] = [c["platform"] for c in changed]
+    res["synced"] = changed
+    if kept:
+        res["warnings"] = [f"{k['platform']} kept the old time: {k['reason']}" for k in kept]
+        res["kept"] = kept
+    return res
+
+
 def _target(conn: psycopg.Connection, row: dict[str, Any], conf: dict[str, Any], when: str,
             now: datetime) -> tuple[datetime, list[str]]:
     """The new time for a post, checked: free, ahead, inside the episode order."""
@@ -325,21 +392,26 @@ def _check_by(by: str) -> None:
 
 
 def move(conn: psycopg.Connection, row: dict[str, Any], conf: dict[str, Any], when: str, *,
-         by: str = "you", dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
-    """Give a ready or scheduled post a new time (a `ready` one becomes `scheduled`)."""
+         by: str = "you", dry_run: bool = False, now: datetime | None = None,
+         resync: Resync | None = None) -> dict[str, Any]:
+    """Give a ready or scheduled post a new time (a `ready` one becomes `scheduled`). A handed
+    post that a platform still holds for its time (held()) moves there too, through `resync`."""
     _check_by(by)
-    _need_changeable(row)
     now = now or now_utc()
+    plats = _need_movable(conn, row, now)
     at, warnings = _target(conn, row, conf, when, now)
-    if row["slot_at"] == at and row["status"] == "scheduled":
+    if row["slot_at"] == at and row["status"] in ("scheduled", "handed"):
         return {"post": row["id"], "title": row["title"], "unchanged": True, "after": _snap(row)}
     try:
-        res = _apply(conn, row, "scheduled", at, by, "move" if row["status"] == "scheduled" else "book", dry_run)
+        if plats:
+            res = _resync_handed(conn, row, at, plats, by, "move", dry_run, resync)
+        else:
+            res = _apply(conn, row, "scheduled", at, by, "move" if row["status"] == "scheduled" else "book", dry_run)
     except psycopg.errors.UniqueViolation:
         raise SchedulerError("that time was just taken", "try again") from None
     res["local"] = at.astimezone(_tz(conf)).strftime("%a %d %b %H:%M")
     if warnings:
-        res["warnings"] = warnings
+        res["warnings"] = warnings + res.get("warnings", [])
     return res
 
 
@@ -353,16 +425,95 @@ def unschedule(conn: psycopg.Connection, row: dict[str, Any], *, by: str = "you"
     return _apply(conn, row, "ready", None, by, "unschedule", dry_run)
 
 
-def post_now(conn: psycopg.Connection, row: dict[str, Any], *, by: str = "you",
-             dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
-    """Hand the post to the publisher at once: its time becomes a minute from now."""
-    _check_by(by)
-    _need_changeable(row)
-    at = (now or now_utc()).replace(second=0, microsecond=0) + timedelta(minutes=1)
+def _soon(conn: psycopg.Connection, row: dict[str, Any], now: datetime) -> datetime:
+    """A minute from now, or the first free minute after it in the channel."""
+    at = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
     while conn.execute("select 1 from posts where channel = %s and slot_at = %s and id <> %s",
                        (row["channel"], at, row["id"])).fetchone():
         at += timedelta(minutes=1)
+    return at
+
+
+def post_now(conn: psycopg.Connection, row: dict[str, Any], *, by: str = "you",
+             dry_run: bool = False, now: datetime | None = None, resync: Resync | None = None) -> dict[str, Any]:
+    """Hand the post to the publisher at once: its time becomes a minute from now. A handed post
+    that a platform still holds for later (held()) is made public there now, through `resync`."""
+    _check_by(by)
+    now = now or now_utc()
+    plats = _need_movable(conn, row, now)
+    at = _soon(conn, row, now)
+    if plats:
+        return _resync_handed(conn, row, at, plats, by, "now", dry_run, resync)
     return _apply(conn, row, "scheduled", at, by, "now", dry_run)
+
+
+def add(conn: psycopg.Connection, story: dict[str, Any], conf: dict[str, Any], provider: str, when: str = "next", *,
+        title: str | None = None, by: str = "you", dry_run: bool = False,
+        now: datetime | None = None) -> dict[str, Any]:
+    """A post for a finished video that never got one: a preview (look test) or a story whose
+    publish stage ran with no publisher or no platforms (its publish artifact says posted: false).
+    `when`: "now" (a minute from now) or anything move() takes. One transaction: the story stops
+    being a preview (meta.was_preview), the posted:false artifact goes, the post is booked
+    (`scheduled`, logged as a book) and the story goes back to its publish stage. The caller then
+    runs pipeline.advance, which queues the publish job."""
+    _check_by(by)
+    now = now or now_utc()
+    sid = story["id"]
+    have = conn.execute("select id, status from posts where story_id = %s", (sid,)).fetchone()
+    if have:
+        raise SchedulerError(f"story {sid} already has post {have['id']} ({have['status']})",
+                             f"./studio.sh post move {have['id']} --to WHEN")
+    if story["status"] == "active":
+        raise SchedulerError(f"story {sid} is still being made",
+                             "post it once the test is finished" if (story.get("meta") or {}).get("preview")
+                             else "it is booked by itself when its video is finished")
+    if story["status"] != "done":
+        raise SchedulerError(f"story {sid} is {story['status']}, not finished",
+                             f"./studio.sh story retry {sid} first")
+    if not conn.execute("select 1 from artifacts where story_id = %s and files ? 'final.mp4'", (sid,)).fetchone():
+        raise SchedulerError(f"story {sid} has no finished video")
+    if conn.execute("select 1 from artifacts where story_id = %s and (meta->>'posted')::boolean", (sid,)).fetchone():
+        raise SchedulerError(f"story {sid} was already posted")
+    if not conf.get("platforms"):
+        raise SchedulerError(f"channel {story['channel']} posts nowhere (no platforms in publish:)",
+                             f"connect one first: ./studio.sh account assign ... or ./studio.sh channel show {story['channel']}")
+    if not conf.get("slots") and str(when).strip().lower() != "now":
+        raise SchedulerError(f"channel {story['channel']} has no posting times (publish.slots)", 'use --to now')
+    row = {"id": -1, "story_id": sid, "channel": story["channel"], "title": title or story["topic"],
+           "status": "ready", "slot_at": None, "series_id": story.get("series_id"), "episode": story.get("episode")}
+    warnings: list[str] = []
+    if str(when).strip().lower() == "now":
+        at = _soon(conn, row, now)
+    else:
+        at, warnings = _target(conn, row, conf, when, now)
+    meta = dict(story.get("meta") or {})
+    preview = bool(meta.get("preview"))
+    if preview:
+        warnings.append("a look test" + (f" cut to about {meta['preview_seconds']:g} s" if meta.get("preview_seconds")
+                                         else "") + ": it is posted as it is")
+    after = {"status": "scheduled", "slot_at": at.isoformat()}
+    res: dict[str, Any] = {"story": sid, "title": row["title"], "before": None, "after": after,
+                           "was_preview": preview, "local": at.astimezone(_tz(conf)).strftime("%a %d %b %H:%M")}
+    if warnings:
+        res["warnings"] = warnings
+    if dry_run:
+        return {**res, "dry_run": True}
+    if preview:
+        meta.pop("preview", None)
+        meta["was_preview"] = True
+    try:
+        with conn.transaction():
+            conn.execute("update stories set meta = %s, status = 'active', stage = 'publish',"
+                         " note = 'posting: booked by post add', updated_at = now() where id = %s",
+                         (Jsonb(meta), sid))
+            conn.execute("delete from artifacts where story_id = %s and (meta->>'posted')::boolean is false", (sid,))
+            post = conn.execute("insert into posts (story_id, channel, slot_at, provider, status, title)"
+                                " values (%s, %s, %s, %s, 'scheduled', %s) returning *",
+                                (sid, story["channel"], at, provider, title)).fetchone()
+            change = log_change(conn, post["id"], by, "book", None, _snap(post))
+    except psycopg.errors.UniqueViolation:
+        raise SchedulerError("that time was just taken, or the story got a post meanwhile", "try again") from None
+    return {**res, "post": post["id"], "change": change}
 
 
 def fill(conn: psycopg.Connection, rows: list[dict[str, Any]], confs: dict[str, dict[str, Any]], *,
@@ -387,7 +538,8 @@ def fill(conn: psycopg.Connection, rows: list[dict[str, Any]], confs: dict[str, 
     return {"booked": done, "no_time": left}
 
 
-def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: bool = False) -> dict[str, Any]:
+def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: bool = False,
+         resync: Resync | None = None) -> dict[str, Any]:
     """Put a post back where `change_id` found it, if nothing changed it since."""
     _check_by(by)
     ch = conn.execute("select * from changes where id = %s", (change_id,)).fetchone()
@@ -401,7 +553,7 @@ def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: 
     row = get(conn, ch["post_id"])
     if row is None:
         raise SchedulerError("that post no longer exists")
-    _need_changeable(row)
+    plats = _need_movable(conn, row, now_utc())
     if _snap(row) != ch["after"]:
         raise SchedulerError(f"post {row['id']} changed again after change {change_id}",
                              "undo the later change first (./studio.sh post changes)")
@@ -412,7 +564,13 @@ def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: 
     if slot and conn.execute("select 1 from posts where channel = %s and slot_at = %s and id <> %s",
                              (row["channel"], slot, row["id"])).fetchone():
         raise SchedulerError("the old time is taken by another post now")
-    res = _apply(conn, row, b["status"], slot, by, "undo", dry_run)
+    if plats:
+        if not slot or b["status"] != "handed":
+            raise SchedulerError(f"change {change_id} can't be undone: the post was handed to {', '.join(plats)} since",
+                                 "move the post instead")
+        res = _resync_handed(conn, row, slot, plats, by, "undo", dry_run, resync)
+    else:
+        res = _apply(conn, row, b["status"], slot, by, "undo", dry_run)
     if not dry_run:
         conn.execute("update changes set undone = true where id = %s", (change_id,))
     return res

@@ -251,3 +251,105 @@ def test_make_publisher_direct():
     from studio.providers import make_publisher
     p = make_publisher({"publish": {"provider": "direct"}, "database_url": "postgresql://x"})
     assert isinstance(p, DirectPublisher) and p.handoff_minutes == 360
+
+
+# ---------- a post that moves after it was handed (post move / post now; owner note 2026-12-06) ----------
+
+def handed_youtube(conn, store, files, platforms=("youtube",)):  # noqa: F811
+    """A post uploaded six hours early and handed: YouTube holds it private with publishAt = SLOT."""
+    from studio import scheduler
+    plats = list(platforms)
+    sid = setup(conn, store, plats)
+    m = Mock({**yt_routes(processing=("succeeded",)), **FB})
+    early = SLOT - timedelta(hours=6)
+    r = req(sid, files, plats)
+    p = pub(conn, store, m, early)
+    try:
+        res = p.publish(r)
+    except Defer:
+        res = pub(conn, store, m, early + timedelta(minutes=3)).publish(r)
+    post = conn.execute("update posts set status = 'handed', ref = %s returning id", (res.ref,)).fetchone()
+    return sid, m, early, scheduler.get(conn, post["id"])
+
+
+def test_post_now_while_the_cover_waits_makes_the_video_public(conn, store, files):  # noqa: F811
+    """The 2026-12-06 bug: post now came while YouTube processed the video for its cover, and the
+    cover step kept the old publishAt. Now the cover step follows the moved slot too."""
+    sid = setup(conn, store, ["youtube"])
+    m = Mock(yt_routes(processing=("succeeded",)))
+    early = SLOT - timedelta(hours=6)
+    r = req(sid, files, ["youtube"])
+    with pytest.raises(Defer):
+        pub(conn, store, m, early).publish(r)                     # uploaded, cover pending
+    assert targets(conn)["youtube"]["status"] == "processing"
+    now = early + timedelta(minutes=3)
+    conn.execute("update posts set slot_at = %s", (now + timedelta(minutes=1),))     # post now
+    pub(conn, store, m, now).publish(r)
+    upd = json.loads(m.hit("PUT www.googleapis.com/youtube/v3/videos")[0].content)
+    assert upd["status"]["privacyStatus"] == "public" and "publishAt" not in upd["status"]
+    t = targets(conn)["youtube"]
+    assert t["status"] == "live" and t["settings"]["publish_at"] is None and t["settings"]["cover"] == "set"
+
+
+def test_a_handed_post_moves_on_youtube(conn, store, files):  # noqa: F811
+    from studio import scheduler
+    _, m, early, row = handed_youtube(conn, store, files)
+    assert scheduler.held(conn, row, early) == ["youtube"]
+    p = pub(conn, store, m, early)
+    conf = {"timezone": "UTC", "slots": ["18:00"], "days_ahead": 7, "lead_minutes": 15}
+    res = scheduler.move(conn, row, conf, "2026-12-10 18:00", by="claude", now=early,
+                         resync=lambda r, at: p.resync(r["id"], at))
+    upd = json.loads(m.hit("PUT www.googleapis.com/youtube/v3/videos")[0].content)
+    assert upd["status"]["publishAt"] == "2026-12-10T18:00:00Z" and upd["status"]["privacyStatus"] == "private"
+    post = scheduler.get(conn, row["id"])
+    assert post["status"] == "handed" and post["slot_at"].isoformat() == "2026-12-10T18:00:00+00:00"
+    assert res["platforms"] == ["youtube"] and res["change"]
+    assert targets(conn)["youtube"]["settings"]["publish_at"] == "2026-12-10T18:00:00Z"
+    # and back: undo asks YouTube for the old time
+    scheduler.undo(conn, res["change"], resync=lambda r, at: pub(conn, store, m, early).resync(r["id"], at))
+    assert targets(conn)["youtube"]["settings"]["publish_at"] == "2026-12-09T18:00:00Z"
+
+
+def test_post_now_on_a_handed_post_makes_it_public_on_youtube(conn, store, files):  # noqa: F811
+    from studio import scheduler
+    _, m, early, row = handed_youtube(conn, store, files)
+    now = early + timedelta(minutes=10)
+    res = scheduler.post_now(conn, row, by="claude", now=now,
+                             resync=lambda r, at: pub(conn, store, m, now).resync(r["id"], at))
+    upd = json.loads(m.hit("PUT www.googleapis.com/youtube/v3/videos")[0].content)
+    assert upd["status"]["privacyStatus"] == "public"
+    assert targets(conn)["youtube"]["status"] == "live"
+    post = scheduler.get(conn, row["id"])
+    assert post["status"] == "handed" and post["slot_at"] == now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    assert res["synced"][0]["publish_at"] is None
+    assert scheduler.held(conn, post, now) == []                 # out: nothing holds it any more
+    with pytest.raises(scheduler.SchedulerError, match="none of them holds it"):
+        scheduler.post_now(conn, post, now=now, resync=lambda r, at: {"changed": [], "kept": []})
+
+
+def test_facebook_cant_post_a_scheduled_reel_now_and_says_so(conn, store, files):  # noqa: F811
+    from studio import scheduler
+    _, m, early, row = handed_youtube(conn, store, files, platforms=("facebook",))
+    before = scheduler.get(conn, row["id"])["slot_at"]
+    with pytest.raises(scheduler.SchedulerError, match="Facebook kept the old time") as e:
+        scheduler.post_now(conn, row, now=early, resync=lambda r, at: pub(conn, store, m, early).resync(r["id"], at))
+    assert "stays as it was" in e.value.hint
+    assert scheduler.get(conn, row["id"])["slot_at"] == before                   # the DB did not move alone
+    assert conn.execute("select count(*) as n from changes where action = 'now'").fetchone()["n"] == 0
+
+
+def test_youtube_moves_and_facebook_keeps_its_time_is_a_warning(conn, store, files):  # noqa: F811
+    from studio import scheduler
+    _, m, early, row = handed_youtube(conn, store, files, platforms=("youtube", "facebook"))
+    res = scheduler.post_now(conn, row, now=early, resync=lambda r, at: pub(conn, store, m, early).resync(r["id"], at))
+    assert res["platforms"] == ["youtube"] and res["kept"][0]["platform"] == "facebook"
+    assert any("facebook kept the old time" in w for w in res["warnings"])
+
+
+def test_a_handed_postiz_post_still_cannot_move(conn, store, files):  # noqa: F811
+    from studio import scheduler
+    _, _, early, row = handed_youtube(conn, store, files)
+    conn.execute("update posts set provider = 'postiz'")
+    row = scheduler.get(conn, row["id"])
+    with pytest.raises(scheduler.SchedulerError, match="already handed"):
+        scheduler.post_now(conn, row, now=early, resync=lambda r, at: pytest.fail("no platform call"))

@@ -378,6 +378,20 @@ async function bookStory(storyId, when) {
   refresh();
 }
 RS.bookStory = bookStory;
+// A finished video that never got a post (a look test, or made while posting was off): `post add`.
+async function postStory(storyId, title) {
+  const pick = await dialog((box, close) => box.append(h("h3", {}, `Post "${title}"?`),
+    h("p", {}, "This video was never booked. When should it go out?"),
+    h("div", { class: "choice" }, h("button", { autofocus: true, onclick: () => close("next") }, "The next free posting time"),
+      h("button", { onclick: () => close("now") }, "Now (within a minute)")),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(null) }, "Cancel"))));
+  if (!pick) return null;
+  const res = await attempt(() => post(`/api/stories/${storyId}/post`, { when: pick }),
+    (r) => pick === "now" ? "Posting within a minute." : `Booked for ${r.local || "the next free time"}.`);
+  refresh();
+  return res;
+}
+RS.postStory = postStory;
 function needCardFor(anchor, v) {
   const n = (RS.data.needs || []).find((x) => x.story_id === v.id);
   if (!n) return RS.openPeek({ video: v.id });

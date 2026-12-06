@@ -137,8 +137,8 @@ function postMenu(x, y, p) {
     p.can_move ? { label: "Post now", do: () => RS.postNow(p) } : null,
     { label: "Watch the video", do: () => RS.openPeek({ post: p.id, play: true }) },
     { label: p.state === "live" ? "Copy links" : "Copy link", do: () => copyLinks(p) },
-    p.can_move && p.status !== "ready" ? "-" : null,
-    p.can_move && p.status !== "ready" ? { label: "Unschedule", do: () => RS.unschedule(p) } : null]);
+    p.can_move && p.status !== "ready" && p.status !== "handed" ? "-" : null,
+    p.can_move && p.status !== "ready" && p.status !== "handed" ? { label: "Unschedule", do: () => RS.unschedule(p) } : null]);
 }
 function postCard(anchor, p) {
   const tz = cal.data.channels[p.channel]?.timezone || "";
@@ -157,7 +157,7 @@ function postCard(anchor, p) {
       h("button", { class: "btn", onclick: () => RS.openPeek({ post: p.id }) }, "Open"),
       p.can_move ? h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title) }, "Move…") : null,
       p.can_move ? h("button", { class: "btn", onclick: () => RS.postNow(p) }, "Post now") : null,
-      p.can_move && p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p) }, "Unschedule") : null,
+      p.can_move && p.status !== "ready" && p.status !== "handed" ? h("button", { class: "btn", onclick: () => RS.unschedule(p) }, "Unschedule") : null,
       p.state === "live" ? h("button", { class: "btn", onclick: () => copyLinks(p) }, "Copy links") : null),
     p.state === "live" ? h("p", { class: "faint small" }, "It is already out. Deleting a live post happens on the platform.") : null);
   el.addEventListener("keydown", (e) => { if ((e.key === "m" || e.key === "M") && p.can_move) { closePops(); RS.moveDialog(p.id, p.title); } });

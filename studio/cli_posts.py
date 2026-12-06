@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from studio import config, pipeline, scheduler
 from studio.cli_common import CliError, Out
 
-WRITES = ("move", "book", "unschedule", "fill", "now", "undo")
+WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add")
 MEDIA = ("frames", "cover", "caption")      # the post's video artifact: cover frames and captions
 
 
@@ -61,8 +61,24 @@ def _say_change(out: Out, res: dict[str, Any], verb: str) -> None:
     pre = "would " if res.get("dry_run") else ""
     out.say(f"{pre}{verb} #{res['post']} {res['title']}: {after}"
             + (f"  (undo: ./studio.sh post undo {res['change']})" if res.get("change") else ""))
+    if res.get("synced"):
+        out.say("  changed on the platform too: " + ", ".join(
+            c["platform"] + (" (public now)" if not c.get("publish_at") else "") for c in res["synced"]))
     for w in res.get("warnings", []):
         out.warn(w)
+
+
+def _resync(args) -> scheduler.Resync:
+    """Ask the platforms that hold a handed Direct Connect post for its new time (scheduler.held)."""
+    def go(row: dict[str, Any], at: datetime) -> dict[str, Any]:
+        from studio.providers import make_publisher
+        pub = make_publisher(config.load_settings(args.config))
+        if not hasattr(pub, "resync"):
+            raise scheduler.SchedulerError(
+                f"post #{row['id']} was handed through Direct Connect, but the publisher is not direct now",
+                "set PUBLISH_PROVIDER=direct again, or change the post on the platform")
+        return pub.resync(row["id"], at)
+    return go
 
 
 def cmd_post(args, out: Out) -> int:
@@ -93,9 +109,22 @@ def _run(args, out: Out, conn, channels) -> int:
                     f"{r['title'] or ''} -> {slot}{'  (undone)' if r['undone'] else ''}")
         return 0
     if c == "undo":
-        res = scheduler.undo(conn, args.change_id, by=by, dry_run=dry)
+        res = scheduler.undo(conn, args.change_id, by=by, dry_run=dry, resync=_resync(args))
         out.set(**res)
         _say_change(out, res, "put back")
+        return 0
+    if c == "add":
+        if str(args.to).strip().lower() == "now" and not args.yes and not dry:
+            raise CliError(f"this hands story {args.story}'s video to the publisher within a minute",
+                           "run again with --yes (or --dry-run to only see it)")
+        settings = config.load_settings(args.config)
+        res = add_post(conn, settings, channels, args.story, args.to, by=by, dry_run=dry, channel=args.channel)
+        out.set(**res)
+        pre = "would book" if res.get("dry_run") else "booked"
+        out.say(f"{pre} story {res['story']} {res['title']}: {res['local']}"
+                + (f" as post #{res['post']}" if res.get("post") else ""))
+        for w in res.get("warnings", []):
+            out.warn(w)
         return 0
     if c == "fill":
         where, params = "p.status = 'ready'", []
@@ -161,7 +190,8 @@ def _run(args, out: Out, conn, channels) -> int:
             raise CliError(f"post #{row['id']} already has a time ({row['status']})", "use post move")
         if c == "move" and not args.to:
             raise CliError("say where: --to WHEN", 'e.g. --to "sat 10:30", --to sat, --to next')
-        res = scheduler.move(conn, row, _conf(channels, row), args.to or "next", by=by, dry_run=dry)
+        res = scheduler.move(conn, row, _conf(channels, row), args.to or "next", by=by, dry_run=dry,
+                             resync=_resync(args))
         out.set(**res)
         _say_change(out, res, "moved" if c == "move" else "booked")
         return 0
@@ -174,12 +204,59 @@ def _run(args, out: Out, conn, channels) -> int:
         if not args.yes and not dry:
             raise CliError(f"this hands #{row['id']} ({row['title']}) to the publisher within a minute",
                            "run again with --yes (or --dry-run to only see it)")
-        res = scheduler.post_now(conn, row, by=by, dry_run=dry)
+        res = scheduler.post_now(conn, row, by=by, dry_run=dry, resync=_resync(args))
         res["local"] = datetime.fromisoformat(res["after"]["slot_at"]).astimezone(tz).strftime("%a %d %b %H:%M")
         out.set(**res)
         _say_change(out, res, "posting")
         return 0
     raise CliError(f"unknown post command {c}")
+
+
+def _script_title(conn, settings: dict[str, Any], story_id: int) -> str | None:
+    """The title in the story's script.json, as the publish stage uses it; None when unreadable."""
+    import tempfile
+    art = conn.execute("select key_prefix from artifacts where story_id = %s and files ? 'script.json'"
+                       " order by created_at desc limit 1", (story_id,)).fetchone()
+    if art is None:
+        return None
+    try:
+        from studio.providers import make_storage
+        with tempfile.TemporaryDirectory() as tmp:
+            data = json.loads(_local(make_storage(settings), art["key_prefix"] + "script.json", Path(tmp)).read_text())
+        return (str(data.get("title") or "").strip() or None) if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001 - the post falls back to the story's topic
+        return None
+
+
+def add_post(conn, settings: dict[str, Any], channels: dict[str, dict[str, Any]], story_ref: str, when: str = "next",
+             *, by: str = "you", dry_run: bool = False, channel: str | None = None) -> dict[str, Any]:
+    """`post add`: book a finished video that never got a post (a look test, or one made while the
+    channel had no publisher or no platforms), then queue its publish job (scheduler.add)."""
+    import re
+    m = re.fullmatch(r"(?:story:)?#?(\d+)", str(story_ref).strip())
+    if not m:
+        raise CliError("say which story: its id (12 or story:12)", "./studio.sh video list shows them")
+    story = scheduler.get_story(conn, int(m.group(1)))
+    if story is None:
+        raise CliError(f"no story {m.group(1)}", "./studio.sh video list shows them")
+    story = dict(story)
+    if channel and story["channel"] != channel:
+        raise CliError(f"story {story['id']} is in {story['channel']}, not {channel}")
+    provider = str((settings.get("publish") or {}).get("provider") or "")
+    if provider in ("", "none"):
+        raise CliError("publishing is off (PUBLISH_PROVIDER=none), so nothing can post it",
+                       "connect accounts: ./studio.sh account connect youtube (Direct Connect)")
+    meta = {k: v for k, v in (story.get("meta") or {}).items() if k != "preview"}
+    view = pipeline.story_channel(channels, {**story, "meta": meta})
+    if view is None:
+        raise CliError(f"channel {story['channel']} (format {story.get('format')}) is not in the config")
+    if not any(e.get("role") == "publish" for e in view.get("pipeline") or []):
+        raise CliError(f"channel {story['channel']} has no publish step in its pipeline")
+    res = scheduler.add(conn, story, view.get("publish") or {}, provider, when or "next",
+                        title=_script_title(conn, settings, story["id"]), by=by, dry_run=dry_run)
+    if not dry_run:
+        res["stage"] = pipeline.advance(conn, story["id"], channels, settings)
+    return res
 
 
 def _list(args, out: Out, conn, channels) -> int:
@@ -425,7 +502,7 @@ def _day_bound(text: str, channels, channel: str | None, end: bool = False) -> d
 def add_parsers(sub, leaf) -> None:
     po = sub.add_parser("post", help="See and change the posting schedule")
     psub = po.add_subparsers(dest="post_cmd", required=True,
-                             metavar="{list,show,move,book,unschedule,fill,now,frames,cover,caption,changes,undo}")
+                             metavar="{list,show,move,book,add,unschedule,fill,now,frames,cover,caption,changes,undo}")
     ref_help = 'which post: its id (12 or #12), story:<id>, or words from its title ("day on venus")'
     when_help = ('when, in the channel\'s time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", '
                  '"sat" (its first free posting time) or "next" (the next free one)')
@@ -449,7 +526,9 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--channel", help="look only in this channel")
     p = leaf(psub, "move", cmd_post, "Give a post a new time",
              "Refuses a time another post holds (and lists free ones), a time too soon, and a series "
-             "episode before the previous one. A Ready post gets the time too.")
+             "episode before the previous one. A Ready post gets the time too. A post already handed to "
+             "Direct Connect moves on the platforms that still hold it for its time (YouTube, Facebook); "
+             "when none can, nothing changes and it says why.")
     p.add_argument("post", help=ref_help)
     p.add_argument("--to", required=True, help=when_help)
     p.add_argument("--channel", help="look only in this channel")
@@ -460,6 +539,16 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--to", help=when_help + " (default next)")
     p.add_argument("--channel", help="look only in this channel")
     writes(p)
+    p = leaf(psub, "add", cmd_post, "Post a finished video that never got a post (a look test, or one made "
+             "while publishing was off)",
+             "For a preview (look test) or a story whose publish step found no publisher or no platforms. "
+             "It books the video (default: the next free posting time) and queues its publish step. "
+             "--to now posts it within a minute (needs --yes).")
+    p.add_argument("story", help="which story: its id (12 or story:12)")
+    p.add_argument("--to", default="next", help=when_help + ', or "now" (default next)')
+    p.add_argument("--yes", action="store_true", help="really post it now (with --to now)")
+    p.add_argument("--channel", help="the story must be in this channel")
+    writes(p)
     p = leaf(psub, "unschedule", cmd_post, "Take a post's time away; it waits under Ready",
              "The video is kept. Book it again with post book, or post fill.")
     p.add_argument("post", help=ref_help)
@@ -468,7 +557,9 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(psub, "fill", cmd_post, "Book every Ready post into the next free posting times", "")
     p.add_argument("--channel", help="only this channel")
     writes(p)
-    p = leaf(psub, "now", cmd_post, "Hand a post to the publisher within a minute (needs --yes)", "")
+    p = leaf(psub, "now", cmd_post, "Hand a post to the publisher within a minute (needs --yes)",
+             "A post already handed to Direct Connect and held for later by a platform is made public there "
+             "now (YouTube); a platform that can't (Facebook needs 10 minutes) is named and keeps its time.")
     p.add_argument("post", help=ref_help)
     p.add_argument("--yes", action="store_true", help="really post it now")
     p.add_argument("--channel", help="look only in this channel")

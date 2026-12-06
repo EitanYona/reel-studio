@@ -77,7 +77,15 @@ def _item(row: dict[str, Any], channels: dict[str, dict[str, Any]], info: dict[s
             "goes_to": platforms_of(channels, row),
             "targets": [{"platform": t["platform"], "status": t["status"], "url": t["url"], "error": t["error"]}
                         for t in targets],
-            "source": row.get("source") or "rocco", "can_move": row["status"] in scheduler.CHANGEABLE}
+            "source": row.get("source") or "rocco", "can_edit": row["status"] in scheduler.CHANGEABLE,
+            "can_move": row["status"] in scheduler.CHANGEABLE or _held(row, targets, now)}
+
+
+def _held(row: dict[str, Any], targets: list[dict[str, Any]], now: datetime) -> bool:
+    """A handed Direct Connect post a platform still holds for its time: it can still move there
+    (scheduler.held; `post move` and `post now` ask the platform)."""
+    return (row["status"] == "handed" and row.get("provider") == "direct" and bool(row["slot_at"])
+            and row["slot_at"] > now and any(t["status"] == "scheduled" for t in targets))
 
 
 def calendar(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], start: date, end: date,

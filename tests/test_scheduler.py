@@ -263,3 +263,88 @@ def test_post_commands_round_trip(repo, conn, capsys):
     assert rc == 0 and len(data["booked"]) == 1
     rc, data, _ = run(capsys, "post", "show", f"story:{b['story_id']}", "--json")
     assert rc == 0 and [h["action"] for h in data["post"]["history"]] == ["book", "unschedule", "book"]
+
+
+# ---------- post add: a finished video that never got a post (owner note 2026-12-06) ----------
+
+PUB_SETTINGS = {**SETTINGS, "publish": {"provider": "stub"}}
+
+
+def _finished(conn, tmp_path, *, preview=False, publisher=None):
+    from studio.worker import drive_story
+    channels = channel_with_publish(tmp_path, handoff_minutes=10)
+    prov = prov_with(tmp_path, publisher)
+    story = drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov,
+                        publish=not preview, preview_seconds=1 if preview else None)
+    assert story["status"] == "done" and conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+    return story, channels, prov
+
+
+@needs_db
+@pytest.mark.parametrize("preview", [True, False])
+def test_post_add_books_an_unposted_video_and_it_goes_out(conn, tmp_path, preview):
+    from studio.cli_posts import add_post
+    from studio.worker import run_worker
+    story, channels, prov = _finished(conn, tmp_path, preview=preview)   # a look test / made with no publisher
+    if not preview:
+        assert conn.execute("select meta from artifacts where kind = 'publish'").fetchone()["meta"]["posted"] is False
+    with pytest.raises(SchedulerError, match="has no post yet") as e:
+        scheduler.resolve(conn, f"story:{story['id']}")
+    assert f"post add {story['id']}" in e.value.hint
+
+    dry = add_post(conn, PUB_SETTINGS, channels, str(story["id"]), "now", by="claude", dry_run=True)
+    assert dry["dry_run"] and conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+    res = add_post(conn, PUB_SETTINGS, channels, f"story:{story['id']}", "now", by="claude")
+    assert res["post"] and res["stage"] == "publish" and res["was_preview"] is preview
+    s = scheduler.get_story(conn, story["id"])
+    assert s["status"] == "active" and not s["meta"].get("preview") and bool(s["meta"].get("was_preview")) is preview
+    assert conn.execute("select count(*) as n from artifacts where kind = 'publish'").fetchone()["n"] == 0
+    ch = conn.execute("select by, action, before from changes").fetchone()
+    assert ch == {"by": "claude", "action": "book", "before": None}
+
+    pub = prov["publisher"] = StubPublisher()
+    run_worker("publish", once=True, settings=SETTINGS, channels=channels, conn=conn, providers=prov)
+    post = conn.execute("select * from posts").fetchone()
+    assert len(pub.calls) == 1 and post["status"] == "handed" and post["provider"] == "stub"
+    assert scheduler.get_story(conn, story["id"])["status"] == "done"
+
+    with pytest.raises(SchedulerError, match="already has post"):
+        add_post(conn, PUB_SETTINGS, channels, str(story["id"]), "next")
+
+
+@needs_db
+def test_post_add_takes_the_next_free_time(conn, tmp_path):
+    from studio.cli_posts import add_post
+    story, channels, _ = _finished(conn, tmp_path, preview=True)
+    res = add_post(conn, PUB_SETTINGS, channels, str(story["id"]))
+    post = scheduler.get(conn, res["post"])
+    assert post["status"] == "scheduled" and post["slot_at"] > datetime.now(timezone.utc)
+    assert any("look test" in w for w in res["warnings"])
+
+
+@needs_db
+def test_post_add_refuses_clearly(conn, tmp_path):
+    from studio.cli_common import CliError
+    from studio.cli_posts import add_post
+    story, channels, _ = _finished(conn, tmp_path, preview=True)
+    with pytest.raises(CliError, match="publishing is off"):
+        add_post(conn, {**SETTINGS, "publish": {"provider": "none"}}, channels, str(story["id"]), "now")
+    with pytest.raises(CliError, match="no story 999"):
+        add_post(conn, PUB_SETTINGS, channels, "999", "now")
+    no_plats = {**channels, "demo": {**channels["demo"], "publish": {**channels["demo"]["publish"], "platforms": []}}}
+    with pytest.raises(SchedulerError, match="posts nowhere"):
+        add_post(conn, PUB_SETTINGS, no_plats, str(story["id"]), "now")
+    conn.execute("update stories set status = 'active' where id = %s", (story["id"],))
+    with pytest.raises(SchedulerError, match="still being made"):
+        add_post(conn, PUB_SETTINGS, channels, str(story["id"]), "now")
+    assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+
+@needs_db
+def test_post_add_cli_needs_yes_for_now(repo, conn, capsys):
+    from tests.test_cli import run
+    rc, data, _ = run(capsys, "post", "add", "story:1", "--to", "now", "--json")
+    assert rc == 1 and "--yes" in data["hint"]
+    rc, data, _ = run(capsys, "post", "add", "1", "--json")
+    assert rc == 1 and data["error"] in ("no story 1", "publishing is off (PUBLISH_PROVIDER=none), so nothing can post it")

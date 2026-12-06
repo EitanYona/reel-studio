@@ -163,6 +163,57 @@ class DirectPublisher:
             "targets": [{"platform": r["platform"], "account": r["account_id"], "status": r["status"],
                          "remote_id": r["remote_id"], "url": r["url"], "error": r["error"]} for r in rows]})
 
+    # ---------- a handed post that moved ----------
+
+    def resync(self, post_id: int, slot: datetime) -> dict[str, Any]:
+        """The post was handed, but a platform still holds it for its time (`post move`, `post now`):
+        ask each such platform for `slot` (YouTube: a new publishAt, or public at once when `slot`
+        is within two minutes; Facebook: a new scheduled time, 10 minutes ahead at least).
+        {"changed": [{"platform", "remote_id", "publish_at"}], "kept": [{"platform", "reason"}]}."""
+        c = self.conn()
+        try:
+            return self._resync(c, post_id, slot)
+        finally:
+            if not self._connect:
+                c.close()
+
+    def _resync(self, c, post_id: int, slot: datetime) -> dict[str, Any]:
+        now = self._now()
+        rows = c.execute("select t.*, a.status as account_status, a.token_ref, a.handle"
+                         " from post_targets t join accounts a on a.id = t.account_id"
+                         " where t.post_id = %s and t.status = 'scheduled' order by t.id", (post_id,)).fetchall()
+        changed: list[dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
+        for t in rows:
+            t = dict(t)
+            s = dict(t["settings"] or {})
+            if t["platform"] not in ("youtube", "facebook") or not s.get("publish_at"):
+                kept.append({"platform": t["platform"], "reason": f"{t['platform']} can't change a time it already holds"})
+                continue
+            acc = {"id": t["account_id"], "platform": t["platform"], "token_ref": t["token_ref"]}
+            try:
+                secret = acc_mod.fresh_secret(c, self.store(), self.client(), acc, self.env, now)
+                if t["platform"] == "youtube":
+                    youtube.follow(self.client(), t, secret, s, slot, now)
+                    why = None
+                else:
+                    why = meta.follow_facebook(self.client(), t, secret, s, slot, now)
+            except AccountExpired as e:
+                acc_mod.mark_expired(c, t["account_id"], str(e))
+                why = f"{t['platform']} needs a new sign-in ({e}): ./studio.sh account reconnect {t['account_id']}"
+            except (TargetError, ConnectError) as e:
+                why = str(e)
+            upd: dict[str, Any] = {"settings": s}
+            if why is None and not s.get("publish_at"):
+                upd.update(status="live", posted_at=now)          # made public at once
+            self._update(c, t, upd)
+            if why:
+                kept.append({"platform": t["platform"], "reason": why})
+            else:
+                changed.append({"platform": t["platform"], "remote_id": t["remote_id"],
+                                "publish_at": s.get("publish_at")})
+        return {"changed": changed, "kept": kept}
+
     @staticmethod
     def _may_move(t: dict[str, Any], slot: datetime, now: datetime) -> bool:
         """A target the platform holds for its time: only touched again when the post moved."""

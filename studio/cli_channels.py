@@ -1263,11 +1263,15 @@ def preview_state(conn, story_id: int) -> dict[str, Any] | None:
     """Where a preview story is: status, the stage it is at, the note, and final.mp4 once made."""
     s = conn.execute("select id, channel, topic, status, stage, note, meta from stories where id = %s",
                      (story_id,)).fetchone()
-    if s is None or not (s["meta"] or {}).get("preview"):
+    if s is None or not ((s["meta"] or {}).get("preview") or (s["meta"] or {}).get("was_preview")):
         return None
     files = _final_files(conn, story_id)
+    post = conn.execute("select id, status, slot_at from posts where story_id = %s", (story_id,)).fetchone()
     return {"story_id": s["id"], "channel": s["channel"], "topic": s["topic"], "status": s["status"],
-            "stage": s["stage"], "note": s["note"], "video": f"/media/{s['id']}/final.mp4" if files.get("video") else None}
+            "stage": s["stage"], "note": s["note"], "video": f"/media/{s['id']}/final.mp4" if files.get("video") else None,
+            "post": {"id": post["id"], "status": post["status"],
+                     "slot_at": post["slot_at"].isoformat() if post["slot_at"] else None} if post else None,
+            "can_post": bool(files.get("video")) and s["status"] == "done" and post is None}
 
 
 def cmd_preview(args, out: Out) -> int:
