@@ -71,7 +71,7 @@ You can also skip `setup.sh` and run the same steps yourself:
 
 `init` never changes or prints a value that is already in `.env`; it only adds missing keys (unless `--force`). Every command takes `--json`; the full list is in [cli.md](cli.md).
 
-Pasting a secret: `./studio.sh auth ...` reads it through a hidden prompt. You may paste a token that has been wrapped over several lines. Press Enter once to finish. Spaces, quotes and a leading `#` are removed. It warns you if a subscription token (`sk-ant-oat...`) and an API key (`sk-ant-api...`) look swapped. It refuses to read from a pipe; scripts use `--from-env VAR`.
+Pasting a secret: `./studio.sh auth ...` reads it through a hidden prompt. You may paste a token that has been wrapped over several lines. Press Enter once to finish. Spaces, quotes and a leading `#` are removed. `auth claude` refuses anything that is not a whole subscription token (`sk-ant-oat01-...`), such as an API key or a token that lost its first line, and asks again; nothing is saved until it is right. A channel whose videos a skill makes needs this token even when you signed in with the browser: the skill runs `claude` inside the agent workers, which your own login can't reach. Setup asks for it on the skill screen, and it stays in `.env` across restarts. It refuses to read from a pipe; scripts use `--from-env VAR`.
 
 To create a subscription token, run this on any machine where you are logged in to Claude Code:
 
