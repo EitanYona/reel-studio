@@ -112,7 +112,7 @@ function toast(text, opts = {}) {
 function dialog(build) {
   return new Promise((resolve) => {
     const close = (v) => { veil.remove(); document.removeEventListener("keydown", key, true); resolve(v); };
-    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(null); } };
+    const key = (e) => { if (e.key === "Escape" && [...document.querySelectorAll(".veil")].pop() === veil) { e.stopImmediatePropagation(); close(null); } };  // only the top one
     const box = h("div", { class: "dialog", role: "dialog", "aria-modal": "true" });
     const veil = h("div", { class: "veil", onclick: (e) => { if (e.target === veil) close(null); } }, box);
     build(box, close);

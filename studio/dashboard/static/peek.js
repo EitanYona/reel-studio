@@ -202,12 +202,17 @@ async function agentCheck() {   // a skill renders on agent workers: offer to st
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const TELL = { narrator: "One narrator tells it", dialogue: "The characters talk, each in their own voice", both: "A narrator plus the characters' voices" };
 const PLATS = [["youtube", "YouTube"], ["instagram", "Instagram"], ["facebook", "Facebook"], ["tiktok", "TikTok"]];
+const PLAT_NAME = Object.fromEntries(PLATS);
+const PLAT_VIA = { youtube: "Google", instagram: "Meta", facebook: "Meta", tiktok: "TikTok" };
+const PLAT_COL = { youtube: "#F2A7A5", instagram: "#D9B8C4", facebook: "#8EC5EE", tiktok: "#A7D7D0" };
+const plogo = (p) => h("span", { class: "plogo", style: `background:${PLAT_COL[p] || "#C9C8C5"}` }, { youtube: "YT", instagram: "IG", facebook: "FB", tiktok: "TT" }[p] || String(p).slice(0, 2).toUpperCase());
 const SETTINGS_NAV = [
   ["Content", [["general", "General", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0"],
                ["writing", "Writing", "M4 20h4L19 9l-4-4L4 16z"]]],
   ["Look & sound", [["visual", "Visual", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
                     ["narrator", "Narrator", "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z|M5 11a7 7 0 0 0 14 0M12 18v3"]]],
   ["Publishing", [["posting", "Posting", "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4"],
+                  ["connections", "Connections", "M15 7h3a5 5 0 0 1 0 10h-3|M9 17H6a5 5 0 0 1 0-10h3|M8 12h8"],
                   ["ending", "Ending & website", "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"]]],
   ["Running", [["production", "Production", "M3 20V10l6 4v-4l6 4V5h6v15z"]]]];
 RS.pickVisual = (slug, c) => RS.channelSettings(slug, c, "visual");
@@ -216,7 +221,10 @@ RS.channelSettings = async function (slug, c, start) {
     c.can?.accounts ? api("/api/accounts").catch(() => null) : null]);
   let S = c.settings || {};
   let cur = c.look || { kind: "builtin", colors: "midnight" };
-  let accounts = (acc?.accounts || []).filter((a) => (a.channels || []).some((x) => x === slug || x.slug === slug || x.channel === slug));
+  const onCh = (a) => (a.channels || []).some((x) => x === slug || x.slug === slug || x.channel === slug);
+  let allAccounts = acc?.accounts || [];
+  let accounts = allAccounts.filter(onCh);
+  const reloadAccounts = async () => { const r = await api("/api/accounts").catch(() => null); if (r) { allAccounts = r.accounts || []; accounts = allAccounts.filter(onCh); } };
   let localSkills = null;                                   // ~/.claude/skills, asked once per window
   const fmt = c.format;
   const F = () => (S.formats || {})[fmt] || Object.values(S.formats || {})[0] || {};
@@ -409,19 +417,133 @@ RS.channelSettings = async function (slug, c, start) {
         row("When a video is finished", f.auto === false ? "It waits under \"Ready, no slot\" until you place it." : "It takes the next free time. You can still move it.",
           select(f.auto === false ? "hold" : "auto", [["auto", "Schedule automatically"], ["hold", "Hold for me"]], (v) => local(() => { f.auto = v === "auto"; save(["channel", "posting", slug, v === "auto" ? "--auto" : "--hold"]); }), "When a video is finished")),
         row("Plans ahead", "How many days of posting times the calendar holds.", select(f.days_ahead ?? 7, [1, 2, 3, 5, 7, 10, 14, 21, 30].map((n) => [n, `${n} day${n > 1 ? "s" : ""}`]), (v) => { f.days_ahead = +v; edit(["--days-ahead", v]); }, "Plans ahead")),
-        ...sub("Platforms", "Where this channel's videos are posted."),
-        ...PLATS.map(([id, name]) => row(name, f.platforms.includes(id) ? "Videos go here." : "Not posting here.", toggle(f.platforms.includes(id), (on) => {
-          const next = on ? [...f.platforms, id] : f.platforms.filter((x) => x !== id);
-          if (!next.length) { say("Keep at least one platform", "err"); return; }
-          local(() => { f.platforms = next; edit(["--platforms", next.join(","), ...fmtArgs]); });
-        }, `Post to ${name}`))),
-        ...sub("Accounts", "The connected accounts this channel posts with. Turn one off to stop posting there without disconnecting it."),
-        ...(accounts.length ? accounts.map((a) => row(a.handle, `${a.platform}${a.status === "expired" ? " · signed out, reconnect it" : ""}`, toggle(a.status !== "paused", (on) => local(() => {
-            a.status = on ? "active" : "paused";
-            post(`/api/accounts/${a.id}/${on ? "resume" : "pause"}`, {}).then(() => { anyChange = true; say("Saved", "ok"); }).catch((e) => { a.status = on ? "paused" : "active"; toast(e.message, { err: true }); show(current); });
-          }), `Post to ${a.handle}`)))
-          : [row("No account yet", "Connect one under Connections.", h("a", { class: "btn", href: "#/settings/connections", onclick: () => close(true) }, "Connect"))])];
+        row("Where it posts", c.can?.accounts ? `${accounts.length ? accounts.map((a) => PLAT_NAME[a.platform] || a.platform).join(", ") : "No account yet"}. Platforms and accounts are under Connections.` : (f.platforms || []).map((p) => PLAT_NAME[p] || p).join(", "),
+          h("button", { class: "btn", onclick: () => { pane.scrollTop = 0; show("connections"); } }, "Open Connections"))];
     };
+
+    // ---- Connections: the platforms this channel posts to, one account each ----
+    pages.connections = () => {
+      const f = F();
+      f.platforms = f.platforms || [];
+      if (!c.can?.accounts) {                      // no Direct Connect in this build: plain platform switches
+        return [...head("Connections", "Where this channel's videos are posted."),
+          ...PLATS.map(([id, name]) => row(name, f.platforms.includes(id) ? "Videos go here." : "Not posting here.", toggle(f.platforms.includes(id), (on) => {
+            const next = on ? [...f.platforms, id] : f.platforms.filter((x) => x !== id);
+            if (!next.length) { say("Keep at least one platform", "err"); return; }
+            local(() => { f.platforms = next; edit(["--platforms", next.join(","), ...fmtArgs]); });
+          }, `Post to ${name}`)))];
+      }
+      const plats = [...new Set([...f.platforms, ...accounts.map((a) => a.platform)])].filter((p) => PLAT_NAME[p]);
+      const rowsFor = (p) => {
+        const mine = accounts.filter((a) => a.platform === p);
+        const actions = (a) => h("span", { class: "row" },
+          a && a.status === "expired" ? h("button", { class: "btn sm primary", onclick: () => accountDo(a, "reconnect") }, "Reconnect") : null,
+          h("button", { class: "btn sm", onclick: () => openConnect(p) }, a ? "Change account" : "Pick account"),
+          h("button", { class: "btn sm ghost", onclick: () => removePlat(p) }, "Remove"));
+        if (!mine.length) return [h("div", { class: "conn" }, plogo(p), h("div", { class: "grow" }, h("div", {}, PLAT_NAME[p]),
+          h("div", { class: "sdesc" }, "No account picked, so nothing posts here yet.")), h("span", { class: "tag red" }, "no account"), actions(null))];
+        return mine.map((a) => {
+          const others = (a.channels || []).length - 1;
+          return h("div", { class: "conn" }, plogo(p), h("div", { class: "grow" }, h("div", {}, PLAT_NAME[p], h("span", { class: "mono dim small" }, `  ${a.handle}`)),
+            h("div", { class: "sdesc" }, `via ${PLAT_VIA[p]}${others > 0 ? ` · also posts for ${others} other channel${others > 1 ? "s" : ""}` : ""}`)),
+            h("span", { class: `tag ${a.status === "connected" ? "green" : a.status === "paused" ? "gray" : "red"}` }, a.status === "expired" ? "signed out" : a.status),
+            h("button", { class: `switch${a.status !== "paused" ? " on" : ""}`, role: "switch", "aria-checked": String(a.status !== "paused"), "aria-label": `Post to ${a.handle}`, title: a.status === "paused" ? "Paused: posts wait" : "Posting", onclick: () => pauseAcct(a) }),
+            actions(a));
+        });
+      };
+      return [h("div", { class: "conhead" }, h("div", {}, ...head("Connections", `${plats.length} of ${PLATS.length} platforms. Sign in once per login; that login is then ready for every channel.`)),
+          h("button", { class: "btn primary", onclick: () => openConnect(null) }, "+ Connect a platform")),
+        h("div", { class: "connlist" }, plats.length ? plats.flatMap(rowsFor) : h("div", { class: "conn dim" }, "Not posting anywhere yet. Connect a platform to start.")),
+        h("p", { class: "sintro" }, "Logins live in Settings › Connections. Signing out a login there marks its platforms red on every channel that uses it.")];
+    };
+    const pauseAcct = (a) => local(() => {
+      const on = a.status === "paused";
+      a.status = on ? "connected" : "paused";
+      post(`/api/accounts/${a.id}/${on ? "resume" : "pause"}`, {}).then(() => { anyChange = true; say("Saved", "ok"); })
+        .catch((e) => { a.status = on ? "paused" : "connected"; toast(e.message, { err: true }); show(current); });
+    });
+    const setPlatforms = (next) => { const f = F(); if (next.join() === (f.platforms || []).join()) return; f.platforms = next; edit(["--platforms", next.join(","), ...fmtArgs]); };
+    const removePlat = async (p) => {
+      const f = F(), mine = accounts.filter((a) => a.platform === p);
+      const next = (f.platforms || []).filter((x) => x !== p);
+      if (!next.length && !mine.length) { say("Keep at least one platform", "err"); return; }
+      say("Saving…", "busy");
+      for (const a of mine) await post(`/api/accounts/${a.id}/unassign`, { channel: slug }).catch((e) => toast(e.message, { err: true }));
+      anyChange = true;
+      await reloadAccounts();
+      if (next.length) setPlatforms(next); else say("Saved. It stays listed: a channel keeps at least one platform.", "ok");
+      show(current);
+    };
+    // the modal: pick a platform, then an account from the logins you already have
+    const openConnect = (startPlat) => dialog((mbox, mclose) => {
+      mbox.className = "dialog connect";
+      let plat = startPlat, pick = null, q = "", signing = false, poll = null;
+      const done = (v) => { clearInterval(poll); mclose(v); };
+      const search = h("input", { type: "search", placeholder: `Search ${PLATS.length} platforms`, "aria-label": "Search platforms", oninput: () => { q = search.value.trim().toLowerCase(); draw(); } });
+      const left = h("div", { class: "plist" }), right = h("div", { class: "alist" });
+      const goBtn = h("button", { class: "btn primary", onclick: () => connectIt() });
+      const draw = () => {
+        const taken = new Set(accounts.map((a) => a.platform));
+        const avail = PLATS.filter(([id, n]) => (id === startPlat || !taken.has(id)) && (!q || n.toLowerCase().includes(q)));
+        const ready = avail.filter(([id]) => allAccounts.some((a) => a.platform === id)), rest = avail.filter(([id]) => !allAccounts.some((a) => a.platform === id));
+        const opt = ([id, n]) => { const k = allAccounts.filter((a) => a.platform === id).length;
+          return h("button", { class: `opt${plat === id ? " on" : ""}`, onclick: () => { plat = id; pick = null; signing = false; draw(); } }, plogo(id), h("span", { class: "grow" }, n),
+            h("span", { class: k ? "small green" : "small dim" }, k ? `${k} account${k > 1 ? "s" : ""} ready` : "sign in")); };
+        left.replaceChildren(h("div", { class: "step" }, "1. Platform"), search,
+          h("div", { class: "scroll" }, ready.length ? h("div", { class: "grp" }, "Signed in already") : null, ...ready.map(opt),
+            rest.length ? h("div", { class: "grp" }, "All platforms") : null, ...rest.map(opt),
+            !avail.length ? h("p", { class: "dim small" }, q ? `No platform called “${search.value}”.` : "Every platform is connected.") : null));
+        const list = plat ? allAccounts.filter((a) => a.platform === plat) : [];
+        const name = (ch) => chName(ch.slug || ch.channel || ch);
+        right.replaceChildren(h("div", { class: "step" }, "2. Account"),
+          !plat ? h("p", { class: "dim small" }, "Pick a platform on the left.") : h("div", { class: "scroll" },
+            h("div", { class: "pname" }, PLAT_NAME[plat]),
+            list.length ? h("div", { class: "grp" }, `${PLAT_VIA[plat]} · ${list.length} account${list.length > 1 ? "s" : ""}`) : h("p", { class: "dim small" }, `No ${PLAT_VIA[plat]} login yet. Sign in once and its accounts are ready for every channel.`),
+            ...list.map((a) => { const used = (a.channels || []).filter((x) => (x.slug || x.channel || x) !== slug);
+              return h("button", { class: `opt${pick?.id === a.id ? " on" : ""}`, onclick: () => { pick = a; draw(); } },
+                h("span", { class: "mono grow" }, a.handle),
+                onCh(a) ? h("span", { class: "tag blue" }, "this channel") : null,
+                a.status === "expired" ? h("span", { class: "tag red" }, "signed out") : null,
+                used.length ? h("span", { class: "tag gray" }, `on ${used.map(name).slice(0, 2).join(", ")}${used.length > 2 ? ` +${used.length - 2}` : ""}`) : null); }),
+            h("button", { class: "opt link", onclick: () => signIn() }, `+ Sign in with ${list.length ? "another" : "a"} ${PLAT_VIA[plat]} account`),
+            signing ? h("p", { class: "small yellow" }, `Sign in in the new window. Every account it can post to joins this list, and every other channel's list too.`) : null));
+        goBtn.disabled = !pick; goBtn.textContent = pick ? `Connect ${pick.handle}` : "Pick an account";
+      };
+      const signIn = async () => {
+        let r = null;
+        try { r = await post("/api/accounts/connect", { platform: plat, channel: slug }); }
+        catch (e) { toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return; }
+        if (r?.url) window.open(r.url, "_blank", "noopener");
+        signing = true; draw();
+        const before = new Set(allAccounts.map((a) => a.id));
+        clearInterval(poll);
+        poll = setInterval(async () => {                     // the new login shows up here by itself
+          if (!mbox.isConnected) { clearInterval(poll); return; }
+          await reloadAccounts();
+          const fresh = allAccounts.find((a) => !before.has(a.id) && a.platform === plat);
+          if (fresh) { clearInterval(poll); signing = false; pick = fresh; }
+          draw();
+        }, 3000);
+      };
+      const connectIt = async () => {
+        if (!pick) return;
+        goBtn.disabled = true; goBtn.textContent = "Connecting…";
+        try {
+          if (!onCh(pick)) await post(`/api/accounts/${pick.id}/assign`, { channels: [slug], include_booked: true });
+          for (const a of accounts.filter((a) => a.platform === plat && a.id !== pick.id)) await post(`/api/accounts/${a.id}/unassign`, { channel: slug });
+        } catch (e) { toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); draw(); return; }
+        anyChange = true;
+        await reloadAccounts();
+        const f = F();
+        if (!(f.platforms || []).includes(plat)) setPlatforms([...(f.platforms || []), plat]); else say("Saved", "ok");
+        done(true); show(current);
+      };
+      mbox.append(h("header", { class: "shdr" }, h("h3", {}, startPlat ? `${PLAT_NAME[startPlat]} account` : "Connect a platform"), h("button", { class: "x", "aria-label": "Close", onclick: () => done(null) }, "×")),
+        h("div", { class: "cbody" }, left, right),
+        h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => done(null) }, "Cancel"), goBtn));
+      draw();
+      setTimeout(() => (plat ? goBtn : search).focus(), 0);
+    });
 
     pages.ending = () => {
       const e = S.ending || { kind: "none" };
@@ -537,7 +659,7 @@ RS.channelPage = async function (slug) {
         ...item("Narrator", `${S.voice?.name || "default"}${S.voice?.speed && S.voice.speed !== 1 ? ` · ${S.voice.speed}×` : ""} · ${S.telling || "narrator"}`, "narrator"),
         ...item("Posting times", `${c.slots.join(" · ") || "none"} ${c.timezone} · ${days}`, "posting"),
         ...item("Posts to", accounts ? (accounts.map((a) => `${a.platform} · ${a.handle}${a.status === "paused" ? " (off)" : ""}${a.status === "expired" ? " · signed out" : ""}`).join(" · ") || "no account yet")
-          : (f.platforms || []).join(" · ") || "nothing", "posting"),
+          : (f.platforms || []).join(" · ") || "nothing", "connections"),
         ...item("Finished videos", c.auto ? "Scheduled automatically" : "Held for you", "posting"),
         ...item("Review", c.review_human ? "A person approves each video" : "Off", "production"),
         ...item("Daily limit", c.budget != null ? money(c.budget) : "none", "production")),
