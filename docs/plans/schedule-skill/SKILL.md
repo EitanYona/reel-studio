@@ -1,6 +1,6 @@
 ---
 name: schedule
-description: See and change the reel-studio posting schedule through the studio's command line. Use whenever the user asks what is going out and when, or to move, book, hold, unschedule, fill, post now or undo a post ("move Friday's Venus video to Saturday", "what posts tomorrow?", "hold the Mars one", "put it back"). Never use a browser for this.
+description: See and change the reel-studio posting schedule through the studio's command line. Use whenever the user asks what is going out and when, or to move, swap, shift, book, hold, unschedule, fill, retry, copy, delete, post now or undo a post, or change its caption, cover, platforms or YouTube/TikTok settings ("move Friday's Venus video to Saturday", "what posts tomorrow?", "hold the Mars one", "put it back"). Never use a browser for this.
 ---
 
 # The posting schedule
@@ -31,6 +31,17 @@ dashboard or any website to do this.
 | Post it now | `./studio.sh post now <post> --yes --by claude --json` |
 | What changed, who did it | `./studio.sh post changes --json` |
 | Undo a change | `./studio.sh post undo <change_id> --by claude --json` |
+| Who posts at one time (a crowded hour) | `./studio.sh post list --at "thu 18:00" --json` |
+| What each platform will get | `./studio.sh post preview <post> [--platform youtube] --json` |
+| Two posts trade times | `./studio.sh post swap <post> <other> --by claude --json` (undo: swap again) |
+| Move a whole day | `./studio.sh post shift --day thu --amount +2h [--after 12:00] [--channel <slug>] --by claude --json` (all or none) |
+| Send a failed post again | `./studio.sh post retry <post> [--to "<when>"\|now] --by claude --json` |
+| Copy a post | `./studio.sh post duplicate <post> [--to "<when>"] --by claude --json` |
+| Delete a post (not handed yet) | `./studio.sh post delete <post> --yes --by claude --json` |
+| Which platforms it goes to | `./studio.sh post platforms <post> [--add x] [--remove y] [--only a,b] --json` |
+| YouTube title, privacy, tags; TikTok privacy, comments | `./studio.sh post settings <post> --platform youtube --title "..." --privacy unlisted --tags a,b --json`; `--platform tiktok --privacy friends --comments off` |
+| Caption, all or one platform | `./studio.sh post caption <post> --text "..." [--platform tiktok] --json` |
+| Cover | `./studio.sh post frames <post> --json`, then `./studio.sh post cover <post> --frame 3.5 --by claude --json` |
 
 `<post>` is an id (`12` or `#12`), `story:<id>`, or words from the title (`"day on venus"`).
 `<when>` is in the channel's time zone: `"2026-12-12 10:30"`, `"sat 10:30"`, `"tomorrow 14:00"`,
@@ -44,7 +55,7 @@ dashboard or any website to do this.
    what will change ("A day on Venus: Fri 11 Dec 17:00 → Sat 12 Dec 10:30"), then run it without
    `--dry-run`. Skip the confirmation only when the user's request was exact and changes one post.
 3. **Always pass `--by claude`**, so the change log and the dashboard show that Claude made it.
-4. **`post now` and anything that touches many posts** (`fill`, a list of moves): ask the user first,
+4. **`post now`, `post delete` and anything that touches many posts** (`fill`, `shift`, a list of moves): ask the user first,
    every time. `post now` needs `--yes`.
 5. **When it fails, read `error`, `hint` and `candidates`.**
    - `"N posts match"`: show the candidates (title and time) and ask which one.

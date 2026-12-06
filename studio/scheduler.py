@@ -547,6 +547,11 @@ def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: 
         raise SchedulerError(f"no change {change_id}", "./studio.sh post changes lists them")
     if ch["undone"]:
         raise SchedulerError(f"change {change_id} was already undone")
+    if ch["action"] == "swap":
+        raise SchedulerError(f"change {change_id} was a swap", "swap the two posts again: ./studio.sh post swap A B")
+    if ch["action"] == "retry":
+        raise SchedulerError(f"change {change_id} sent a failed post again and can't be undone",
+                             "move or unschedule the post instead")
     if not ch["before"] or ch["post_id"] is None:
         raise SchedulerError(f"change {change_id} can't be undone (it created the post)",
                              "unschedule the post instead")
@@ -573,4 +578,178 @@ def undo(conn: psycopg.Connection, change_id: int, *, by: str = "you", dry_run: 
         res = _apply(conn, row, b["status"], slot, by, "undo", dry_run)
     if not dry_run:
         conn.execute("update changes set undone = true where id = %s", (change_id,))
+    return res
+
+
+# ---------- swap, shift and retry (owner note 2026-12-06: every calendar action is a command) ----------
+
+def _lead(conf: dict[str, Any], now: datetime) -> datetime:
+    return now + timedelta(minutes=float(conf.get("lead_minutes", 15)))
+
+
+def _fits(conn: psycopg.Connection, row: dict[str, Any], at: datetime, conf: dict[str, Any], now: datetime,
+          moving: dict[int, datetime]) -> str | None:
+    """Why `row` can't take `at` while the posts in `moving` (id -> new time) move too; None if it can."""
+    tz = _tz(conf)
+    if at < _lead(conf, now):
+        return f"{at.astimezone(tz):%a %d %b %H:%M} is too soon or has passed"
+    if at > now + timedelta(days=MAX_DAYS):
+        return f"{at.astimezone(tz):%a %d %b} is more than {MAX_DAYS} days ahead"
+    after, before = _episode_bounds(conn, row)
+    if row.get("series_id") and row.get("episode"):
+        for r in conn.execute("select p.id, s.episode from posts p join stories s on s.id = p.story_id"
+                              " where s.series_id = %s and s.episode in (%s, %s) and p.id = any(%s)",
+                              (row["series_id"], int(row["episode"]) - 1, int(row["episode"]) + 1, list(moving))):
+            if r["episode"] < row["episode"]:
+                after = moving[r["id"]]
+            else:
+                before = moving[r["id"]]
+    if after and at <= after:
+        return f"episode {row['episode']} can't go out before episode {row['episode'] - 1}"
+    if before and at >= before:
+        return f"episode {row['episode']} can't go out after episode {row['episode'] + 1}"
+    clash = conn.execute("select p.id, coalesce(p.title, s.topic) as title from posts p join stories s on s.id = p.story_id"
+                         " where p.channel = %s and p.slot_at = %s and not (p.id = any(%s))",
+                         (row["channel"], at, list(moving))).fetchone()
+    if clash or any(i != row["id"] and t == at and conn.execute(
+            "select 1 from posts where id = %s and channel = %s", (i, row["channel"])).fetchone() for i, t in moving.items()):
+        return f"{at.astimezone(tz):%a %d %b %H:%M} is taken" + (f" by post {clash['id']} ({clash['title']})" if clash else "")
+    return None
+
+
+def _reslot(conn: psycopg.Connection, plan: list[tuple[dict[str, Any], datetime]], by: str, action: str,
+            confs: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give several scheduled posts new times in one transaction (each freed first, so they can trade)."""
+    out = []
+    with conn.transaction():
+        for row, _ in plan:
+            if conn.execute("update posts set slot_at = null where id = %s and status = 'scheduled'"
+                            " and slot_at is not distinct from %s returning id", (row["id"], row["slot_at"])).fetchone() is None:
+                raise SchedulerError(f"post {row['id']} changed while this ran", "look again: ./studio.sh post list")
+        for row, at in plan:
+            conn.execute("update posts set slot_at = %s, updated_at = now() where id = %s", (at, row["id"]))
+            after = {"status": "scheduled", "slot_at": at.isoformat()}
+            change = log_change(conn, row["id"], by, action, _snap(row), after)
+            wake(conn, row["story_id"])
+            out.append({"post": row["id"], "title": row["title"], "before": _snap(row), "after": after, "change": change,
+                        "local": at.astimezone(_tz(confs[row["id"]])).strftime("%a %d %b %H:%M")})
+    return out
+
+
+def swap(conn: psycopg.Connection, a: dict[str, Any], b: dict[str, Any], confs: dict[int, dict[str, Any]], *,
+         by: str = "you", dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    """Two scheduled posts trade times (any channels). Undo: swap them again."""
+    _check_by(by)
+    now = now or now_utc()
+    if a["id"] == b["id"]:
+        raise SchedulerError("that is the same post twice")
+    for r in (a, b):
+        _need_changeable(r)
+        if r["status"] != "scheduled":
+            raise SchedulerError(f"post {r['id']} ({r['title']}) has no time to trade", "give it one: ./studio.sh post book")
+    moving = {a["id"]: b["slot_at"], b["id"]: a["slot_at"]}
+    for r, at in ((a, b["slot_at"]), (b, a["slot_at"])):
+        why = _fits(conn, r, at, confs[r["id"]], now, moving)
+        if why:
+            raise SchedulerError(f"post {r['id']} ({r['title']}) can't take that time: {why}")
+    plan = [(a, b["slot_at"]), (b, a["slot_at"])]
+    if dry_run:
+        return {"dry_run": True, "moves": [{"post": r["id"], "title": r["title"], "before": _snap(r),
+                                             "after": {"status": "scheduled", "slot_at": at.isoformat()},
+                                             "local": at.astimezone(_tz(confs[r["id"]])).strftime("%a %d %b %H:%M")}
+                                            for r, at in plan]}
+    try:
+        return {"moves": _reslot(conn, plan, by, "swap", confs)}
+    except psycopg.errors.UniqueViolation:
+        raise SchedulerError("one of those times was just taken", "try again") from None
+
+
+def parse_delta(text: str) -> timedelta:
+    """"+2h", "-30m", "1h30m", "1d" -> a timedelta (sign optional, + by default)."""
+    t = str(text).strip().lower().replace(" ", "")
+    m = re.fullmatch(r"([+-])?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m(?:in)?)?", t)
+    if not m or not any(m.group(i) for i in (2, 3, 4)):
+        raise SchedulerError(f"can't read {text!r} as an amount of time", 'e.g. "+2h", "-30m", "1h30m", "1d"')
+    d = timedelta(days=int(m.group(2) or 0), hours=int(m.group(3) or 0), minutes=int(m.group(4) or 0))
+    return -d if m.group(1) == "-" else d
+
+
+def shift(conn: psycopg.Connection, rows: list[dict[str, Any]], confs: dict[int, dict[str, Any]], delta: timedelta, *,
+          by: str = "you", dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    """Move every scheduled post in `rows` by `delta`, all or none. Handed and ready posts are left
+    out and listed under `skipped`."""
+    _check_by(by)
+    now = now or now_utc()
+    if not delta:
+        raise SchedulerError("shift by how much? 0 changes nothing")
+    take = [r for r in rows if r["status"] == "scheduled" and r.get("slot_at")]
+    skipped = [{**summary(r), "why": "already handed to the publisher" if r["status"] == "handed" else "has no time"}
+               for r in rows if r not in take]
+    if not take:
+        raise SchedulerError("no scheduled post to shift there", "./studio.sh post list --since DAY --until DAY")
+    moving = {r["id"]: r["slot_at"] + delta for r in take}
+    problems = [f"post {r['id']} ({r['title']}): {why}" for r in take
+                if (why := _fits(conn, r, moving[r["id"]], confs[r["id"]], now, moving))]
+    if problems:
+        raise SchedulerError("nothing was shifted: " + "; ".join(problems), "shift by another amount, or move those posts first",
+                             problems)
+    plan = [(r, moving[r["id"]]) for r in take]
+    if dry_run:
+        return {"dry_run": True, "skipped": skipped, "moves": [
+            {"post": r["id"], "title": r["title"], "before": _snap(r), "after": {"status": "scheduled", "slot_at": at.isoformat()},
+             "local": at.astimezone(_tz(confs[r["id"]])).strftime("%a %d %b %H:%M")} for r, at in plan]}
+    try:
+        return {"moves": _reslot(conn, plan, by, "shift", confs), "skipped": skipped}
+    except psycopg.errors.UniqueViolation:
+        raise SchedulerError("a time was just taken", "try again") from None
+
+
+def failed_targets(conn: psycopg.Connection, post_id: int) -> list[dict[str, Any]]:
+    if conn.execute("select to_regclass('post_targets') as t").fetchone()["t"] is None:
+        return []
+    return [dict(r) for r in conn.execute("select id, platform, error from post_targets where post_id = %s"
+                                          " and status = 'failed' order by id", (post_id,))]
+
+
+def retry(conn: psycopg.Connection, row: dict[str, Any], conf: dict[str, Any], when: str | None = None, *,
+          by: str = "you", dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    """Send a post again to the platforms that refused it (Direct Connect). The others keep what
+    they have. Default time: its own if still ahead, else a minute from now."""
+    _check_by(by)
+    now = now or now_utc()
+    failed = failed_targets(conn, row["id"])
+    if not failed:
+        raise SchedulerError(f"post {row['id']} ({row['title']}) has no platform that failed",
+                             "a video whose every platform refused has no post any more: ./studio.sh story retry "
+                             f"{row['story_id']}" if row["status"] != "handed" else "")
+    warnings: list[str] = []
+    if when and str(when).strip().lower() != "now":
+        at, warnings = _target(conn, row, conf, when, now)
+    elif not when and row.get("slot_at") and row["slot_at"] >= _lead(conf, now):
+        at = row["slot_at"]
+    else:
+        at = _soon(conn, row, now)
+    after = {"status": "scheduled", "slot_at": at.isoformat()}
+    res = {"post": row["id"], "title": row["title"], "before": _snap(row), "after": after,
+           "platforms": [f["platform"] for f in failed], "errors": {f["platform"]: f["error"] for f in failed},
+           "local": at.astimezone(_tz(conf)).strftime("%a %d %b %H:%M")}
+    if warnings:
+        res["warnings"] = warnings
+    if dry_run:
+        return {**res, "dry_run": True}
+    with conn.transaction():
+        conn.execute("update post_targets set status = 'queued', error = null, retryable = null, attempts = 0,"
+                     " run_after = null, remote_id = null, updated_at = now() where post_id = %s and status = 'failed'",
+                     (row["id"],))
+        conn.execute("update posts set status = 'scheduled', slot_at = %s, updated_at = now() where id = %s", (at, row["id"]))
+        res["change"] = log_change(conn, row["id"], by, "retry", _snap(row), after)
+        job = conn.execute("select id, status from jobs where story_id = %s and stage = 'publish' order by id desc limit 1",
+                           (row["story_id"],)).fetchone()
+        if job and job["status"] in ("done", "failed"):
+            conn.execute("update jobs set status = 'queued', attempts = 0, run_after = now(), finished_at = null,"
+                         " last_error = null, locked_by = null, locked_at = null where id = %s", (job["id"],))
+        elif job:
+            wake(conn, row["story_id"])
+        conn.execute("update stories set status = 'active', updated_at = now() where id = %s and status = 'failed'",
+                     (row["story_id"],))
     return res

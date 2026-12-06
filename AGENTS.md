@@ -55,6 +55,8 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Which messages, is it working? | `./studio.sh notify events --made on --posted on --problem on --json`, `./studio.sh notify status --json`, `./studio.sh notify test --json` |
 | What posts when? | `./studio.sh post list --free --json` |
 | Move, book, hold or post now | `./studio.sh post move <post> --to "sat 10:30" --by claude --json` (also `post book`, `unschedule`, `fill`, `now --yes`; `--dry-run` first) |
+| Swap, shift a day, retry, copy, delete | `./studio.sh post swap <a> <b>`, `post shift --day thu --amount +2h`, `post retry <post>`, `post duplicate <post>`, `post delete <post> --yes` (all `--by claude --json`, `--dry-run` first) |
+| A post's platforms and settings | `./studio.sh post platforms <post> --remove tiktok`, `post settings <post> --platform youtube --title "..." --privacy unlisted`, `post preview <post>` |
 | Undo a schedule change | `./studio.sh post changes --json`, then `./studio.sh post undo <change_id> --json` |
 | What waits for a person? | `./studio.sh needs list --json` (the dashboard's Needs you) |
 | Every video, by stage | `./studio.sh video list --stage making\|needs_you\|ready\|scheduled\|live\|stopped --channel <slug> --json` |

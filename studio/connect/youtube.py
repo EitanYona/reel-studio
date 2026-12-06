@@ -127,9 +127,12 @@ def _check(r: httpx.Response, what: str) -> dict[str, Any]:
     return r.json() if r.content else {}
 
 
-def _status(slot: datetime, now: datetime, ai: bool) -> dict[str, Any]:
-    st: dict[str, Any] = {"selfDeclaredMadeForKids": False, "containsSyntheticMedia": ai}
-    if slot - now > timedelta(minutes=2):
+def _status(slot: datetime, now: datetime, ai: bool, s: dict[str, Any] | None = None) -> dict[str, Any]:
+    s = s or {}
+    st: dict[str, Any] = {"selfDeclaredMadeForKids": bool(s.get("made_for_kids", False)), "containsSyntheticMedia": ai}
+    if s.get("privacy") in ("unlisted", "private"):      # `post settings --privacy`: never goes public by itself
+        st["privacyStatus"] = s["privacy"]
+    elif slot - now > timedelta(minutes=2):
         st.update(privacyStatus="private", publishAt=iso(slot))
     else:
         st["privacyStatus"] = "public"
@@ -146,7 +149,7 @@ def step(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], req, slo
                             "description": (s.get("caption") or req.caption)[:5000],
                             **({"tags": s["tags"]} if s.get("tags") else {}),
                             **({"categoryId": str(s["category_id"])} if s.get("category_id") else {})},
-                "status": _status(slot, now, ai)}
+                "status": _status(slot, now, ai, s)}
         r = http.post(f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": "snippet,status"},
                       json=body, headers={**_h(secret), "X-Upload-Content-Type": "video/mp4",
                                           "X-Upload-Content-Length": str(size)})
@@ -197,7 +200,7 @@ def follow(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], s: dic
     True when it asked YouTube for a change."""
     if not s.get("publish_at"):
         return False
-    want = _status(slot, now, bool(s.get("ai_disclosure", True)))
+    want = _status(slot, now, bool(s.get("ai_disclosure", True)), s)
     if want.get("publishAt") == s["publish_at"]:
         return False
     r = http.put(f"{API}/videos", params={"part": "status"}, json={"id": t["remote_id"], "status": want},

@@ -14,8 +14,10 @@ from zoneinfo import ZoneInfo
 from studio import config, pipeline, scheduler
 from studio.cli_common import CliError, Out
 
-WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add")
-MEDIA = ("frames", "cover", "caption")      # the post's video artifact: cover frames and captions
+WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add", "swap", "shift", "retry", "duplicate",
+          "delete", "platforms", "settings")
+PLATS = ("youtube", "instagram", "facebook", "tiktok")
+MEDIA = ("frames", "cover", "caption", "platforms", "settings", "preview", "duplicate")      # the post's video artifact: cover frames and captions
 
 
 def _ctx(args) -> tuple[Any, dict[str, dict[str, Any]]]:
@@ -145,8 +147,27 @@ def _run(args, out: Out, conn, channels) -> int:
             out.say("nothing is waiting for a time")
         return 0
 
+    if c == "shift":
+        return _shift(args, out, conn, channels, by, dry)
+    if c == "swap":
+        a = scheduler.resolve(conn, args.post, args.channel)
+        b = scheduler.resolve(conn, args.other, args.channel)
+        res = scheduler.swap(conn, a, b, {r["id"]: _conf(channels, r) for r in (a, b)}, by=by, dry_run=dry)
+        out.set(**res)
+        for m in res["moves"]:
+            _say_change(out, m, "swapped")
+        return 0
+
     row = scheduler.resolve(conn, args.post, getattr(args, "channel", None))
     tz = _tz(channels, row)
+    if c == "retry":
+        res = scheduler.retry(conn, row, _conf(channels, row), args.to, by=by, dry_run=dry)
+        out.set(**res)
+        _say_change(out, res, "sending again")
+        out.say("  to: " + ", ".join(f"{p} (it said: {res['errors'][p] or 'no reason'})" for p in res["platforms"]))
+        return 0
+    if c == "delete":
+        return _delete(args, out, conn, row, dry)
     if c in MEDIA:
         from studio.providers import make_storage
         settings = config.load_settings(args.config)
@@ -165,6 +186,8 @@ def _run(args, out: Out, conn, channels) -> int:
             out.say(f"cover of #{row['id']}: {'frame at ' + format(args.frame, '.1f') + ' s' if args.frame is not None else args.file}"
                     " (TikTok takes the frame time only)")
             return 0
+        if c in ("platforms", "settings", "preview", "duplicate"):
+            return _edit(args, out, conn, settings, channels, storage, row, by, dry)
         res = set_caption(conn, storage, row, args.text, platform=args.platform)
         out.set(post=row["id"], **res)
         out.say(f"caption of #{row['id']}{' for ' + args.platform if args.platform else ''} saved")
@@ -177,8 +200,11 @@ def _run(args, out: Out, conn, channels) -> int:
         s.update(provider=row["provider"], ref=row["ref"], handed_at=row["posted_at"],
                  platforms=[p.get("platform") for p in (_conf(channels, row).get("platforms") or [])],
                  history=hist)
+        s.update(_details(conn, args, channels, row))
         out.set(post=s)
         out.say(_line(s))
+        if s.get("locked"):
+            out.say(f"  locked: {s['locked']}")
         out.say(f"  posts to: {', '.join(s['platforms']) or 'nothing'}; publisher: {row['provider']}"
                 + (f", ref {row['ref']}" if row["ref"] else ""))
         for h in hist:
@@ -270,6 +296,11 @@ def _list(args, out: Out, conn, channels) -> int:
     if args.status:
         where.append("p.status = any(%s)")
         params.append(args.status.split(","))
+    if getattr(args, "at", None):
+        at = _day_bound(args.at, channels, args.channel)
+        where.append("p.slot_at = %s")
+        params.append(at)
+        args.since = args.since or args.at
     lo = _day_bound(args.since, channels, args.channel) if args.since else now - timedelta(days=1)
     hi = _day_bound(args.until, channels, args.channel, end=True) if args.until else None
     where.append("(p.slot_at is null or p.slot_at >= %s)")
@@ -502,7 +533,7 @@ def _day_bound(text: str, channels, channel: str | None, end: bool = False) -> d
 def add_parsers(sub, leaf) -> None:
     po = sub.add_parser("post", help="See and change the posting schedule")
     psub = po.add_subparsers(dest="post_cmd", required=True,
-                             metavar="{list,show,move,book,add,unschedule,fill,now,frames,cover,caption,changes,undo}")
+                             metavar="{list,show,preview,move,swap,shift,book,add,unschedule,fill,now,retry,duplicate,delete,platforms,settings,frames,cover,caption,changes,undo}")
     ref_help = 'which post: its id (12 or #12), story:<id>, or words from its title ("day on venus")'
     when_help = ('when, in the channel\'s time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", '
                  '"sat" (its first free posting time) or "next" (the next free one)')
@@ -521,6 +552,7 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--until", help="up to this day (included) or time")
     p.add_argument("--free", action="store_true", help="also list the free posting times")
     p.add_argument("--limit", type=int, default=100, help="at most this many posts (default 100)")
+    p.add_argument("--at", help='only the posts at this time, every channel ("thu 18:00"): a crowded hour')
     p = leaf(psub, "show", cmd_post, "One post: time, status, platforms and its history", "")
     p.add_argument("post", help=ref_help)
     p.add_argument("--channel", help="look only in this channel")
@@ -583,6 +615,66 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--text", required=True, help="the caption")
     p.add_argument("--platform", choices=["youtube", "instagram", "facebook", "tiktok"], help="only this platform")
     p.add_argument("--channel", help="look only in this channel")
+    p = leaf(psub, "preview", cmd_post, "What each platform will get: title, caption, settings, cover, time", "")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--platform", choices=list(PLATS), help="only this platform")
+    p.add_argument("--channel", help="look only in this channel")
+    p = leaf(psub, "swap", cmd_post, "Two scheduled posts trade times",
+             "Any two channels. Checked like move (too soon, series order, taken). Undo: swap them again.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("other", help="the other post")
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "shift", cmd_post, "Move every scheduled post of a day by an amount (all or none)",
+             'E.g. --day thu --amount +2h. Handed posts stay and are listed. --after 12:00 shifts only the afternoon.')
+    p.add_argument("--day", required=True, help="which day: thu, tomorrow, 2026-12-10")
+    p.add_argument("--amount", required=True, help='how much: "+2h", "-30m", "1h30m", "1d"')
+    p.add_argument("--after", help="only posts at or after this time of that day (HH:MM)")
+    p.add_argument("--channel", help="only this channel")
+    writes(p)
+    p = leaf(psub, "retry", cmd_post, "Send a post again to the platforms that refused it",
+             "Direct Connect. The platforms that took it keep it. Default time: its own if still ahead, else a "
+             "minute from now. A video every platform refused has no post any more: story retry.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--to", help=when_help + ', or "now"')
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "duplicate", cmd_post, "Copy a post's video, caption and settings into a new post",
+             "Works on any post, live ones too. The copy is booked (default: the next free time) and posts on its own.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--to", default="next", help=when_help + ' (default next)')
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "delete", cmd_post, "Delete a post that wasn't handed yet (its video stops; needs --yes)",
+             "Frees its time. A handed post is deleted on the platform. One platform only: post platforms --remove.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--yes", action="store_true", help="really delete it")
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "platforms", cmd_post, "Which of the channel's platforms a post goes to",
+             "Without flags it prints them. Before handoff only.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--add", help="comma list to add")
+    p.add_argument("--remove", help="comma list to drop")
+    p.add_argument("--only", help="comma list: exactly these")
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "settings", cmd_post, "A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments)",
+             "Without --platform it prints them. Empty text removes one (--title \"\"). Before handoff only. "
+             "YouTube: --title --privacy public|unlisted|private --tags a,b --made-for-kids on|off. "
+             "TikTok: --privacy everyone|friends|followers|only-me --comments --duet --stitch on|off. Facebook: --title.")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--platform", choices=["youtube", "tiktok", "facebook", "instagram"], help="which platform")
+    p.add_argument("--title")
+    p.add_argument("--privacy")
+    p.add_argument("--tags", help="comma list")
+    p.add_argument("--made-for-kids", dest="made_for_kids", help="on or off")
+    p.add_argument("--comments", help="on or off")
+    p.add_argument("--duet", help="on or off")
+    p.add_argument("--stitch", help="on or off")
+    p.add_argument("--clear", action="store_true", help="drop this platform's own settings first")
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
     p = leaf(psub, "changes", cmd_post, "The schedule's change log, newest first",
              "Who changed what (you, claude or auto) and the id post undo takes.")
     p.add_argument("--limit", type=int, default=20, help="how many (default 20)")
@@ -590,3 +682,135 @@ def add_parsers(sub, leaf) -> None:
              "Only while nothing changed the post since and the old time is still ahead and free.")
     p.add_argument("change_id", type=int, help="a change id from post changes")
     writes(p)
+
+
+# ---------- swap, shift, retry, delete, platforms, settings, preview, duplicate (owner note 2026-12-06) ----------
+
+def _shift(args, out: Out, conn, channels, by: str, dry: bool) -> int:
+    delta = scheduler.parse_delta(args.amount)
+    lo = _day_bound(args.day, channels, args.channel)
+    hi = _day_bound(args.day, channels, args.channel, end=True)
+    where, params = ["p.slot_at >= %s", "p.slot_at < %s"], [lo, hi]
+    if args.channel:
+        where.append("p.channel = %s")
+        params.append(args.channel)
+    if args.after:
+        where.append("p.slot_at >= %s")
+        params.append(_day_bound(f"{args.day} {args.after}", channels, args.channel))
+    rows = [dict(r) for r in conn.execute(f"select {scheduler.POST_COLS} from posts p join stories s on s.id = p.story_id"
+                                          f" where {' and '.join(where)} order by p.slot_at", params)]
+    res = scheduler.shift(conn, rows, {r["id"]: _conf(channels, r) for r in rows if r["status"] == "scheduled"},
+                          delta, by=by, dry_run=dry)
+    out.set(**res)
+    for m in res["moves"]:
+        _say_change(out, m, "shifted")
+    for k in res["skipped"]:
+        out.say(f"  left: #{k['id']} {k['title']} ({k['why']})")
+    return 0
+
+
+def _delete(args, out: Out, conn, row: dict[str, Any], dry: bool) -> int:
+    """The post and its booked time go; the video stops (story stop). Before handoff only."""
+    from studio import cli_floor
+    if row["status"] not in scheduler.CHANGEABLE:
+        raise CliError(f"post #{row['id']} was already handed to the publisher",
+                       "delete it on the platform; to stop one platform before handoff use post platforms --remove")
+    if not args.yes and not dry:
+        raise CliError(f"this deletes post #{row['id']} ({row['title']}) and stops its video",
+                       "run again with --yes (or --dry-run to only see it)")
+    res = cli_floor.stop(conn, row["story_id"], dry_run=dry)
+    out.set(post=row["id"], title=row["title"], **res)
+    out.say(f"{'would delete' if dry else 'deleted'} #{row['id']} {row['title']}"
+            + (f" (it had {row['slot_at']:%a %d %b %H:%M})" if row.get("slot_at") else ""))
+    return 0
+
+
+def _edit(args, out: Out, conn, settings, channels, storage, row: dict[str, Any], by: str, dry: bool) -> int:
+    from studio import post_edit
+    c = args.post_cmd
+    conf = _conf(channels, row) if c != "duplicate" else {}
+    if c == "preview":
+        res = post_edit.preview(conn, storage, row, _conf(channels, row), row["title"], args.platform)
+        res["local"] = scheduler.summary(row, _tz(channels, row)).get("local")
+        out.set(**res)
+        out.say(f"#{row['id']} {row['title']} · {res['local'] or 'no time'} · cover: {res['cover'] or 'from the render'}")
+        for p in res["platforms"]:
+            out.say(f"\n[{p['platform']}]" + (f" title: {p['title']}" if p["title"] else ""))
+            if p["settings"]:
+                out.say("  settings: " + ", ".join(f"{k}={v}" for k, v in p["settings"].items()))
+            out.say("  caption" + (" (its own)" if p["own_caption"] else "") + ":\n    " + (p["caption"] or "(empty)").replace("\n", "\n    "))
+        return 0
+    if c == "platforms":
+        if dry:
+            raise CliError("post platforms has no --dry-run; post preview shows the result")
+        parse = lambda v: [x.strip().lower() for x in v.split(",") if x.strip()] if v else None  # noqa: E731
+        if not (args.add or args.remove or args.only):
+            have = post_edit.read(conn, storage, row)["platforms"]
+            res = {"platforms": have or post_edit.channel_platforms(conf), "own": have is not None}
+        else:
+            res = post_edit.set_platforms(conn, storage, row, conf, add=parse(args.add), remove=parse(args.remove),
+                                          only=parse(args.only))
+        out.set(post=row["id"], **res)
+        out.say(f"#{row['id']} goes to: {', '.join(res['platforms'])}" + ("" if res["own"] else " (the channel's)"))
+        return 0
+    if c == "settings":
+        if dry:
+            raise CliError("post settings has no --dry-run; post preview shows the result")
+        vals = {"title": args.title, "privacy": args.privacy, "tags": args.tags, "made_for_kids": args.made_for_kids,
+                "comments": args.comments, "duet": args.duet, "stitch": args.stitch}
+        if not args.platform:
+            if any(v is not None for v in vals.values()) or args.clear:
+                raise CliError("say which platform: --platform youtube|tiktok|facebook")
+            res = {"settings": post_edit.read(conn, storage, row)["settings"]}
+            out.set(post=row["id"], **res)
+            for p, s in res["settings"].items():
+                out.say(f"{p}: " + ", ".join(f"{k}={v}" for k, v in s.items()))
+            if not res["settings"]:
+                out.say(f"#{row['id']} uses the channel's settings")
+            return 0
+        res = post_edit.set_settings(conn, storage, row, args.platform, vals, clear=args.clear)
+        out.set(post=row["id"], **res)
+        out.say(f"#{row['id']} {args.platform}: " + (", ".join(f"{k}={v}" for k, v in res["settings"].items())
+                                                    or "the channel's settings"))
+        return 0
+    # duplicate
+    if dry:
+        out.set(post=row["id"], dry_run=True, to=args.to)
+        out.say(f"would copy #{row['id']} {row['title']} into a new post at {args.to}")
+        return 0
+    new = post_edit.duplicate(conn, storage, row)
+    res = add_post(conn, settings, channels, str(new), args.to, by=by)
+    out.set(copy_of=row["id"], **res)
+    out.say(f"copied #{row['id']} {row['title']} to post #{res['post']} at {res['local']} (story {new})")
+    return 0
+
+
+def _details(conn, args, channels, row: dict[str, Any]) -> dict[str, Any]:
+    """post show's extras: the post's own platforms and settings, its captions, and what is locked."""
+    d: dict[str, Any] = {}
+    now = datetime.now(timezone.utc)
+    held = scheduler.held(conn, row, now)
+    if row["status"] in scheduler.CHANGEABLE:
+        d["can"] = ["move", "unschedule", "caption", "cover", "platforms", "settings", "delete", "duplicate", "now"]
+    elif held:
+        d["can"] = ["move", "now", "duplicate"]
+        d["locked"] = f"handed; {', '.join(held)} still hold it, so only its time can change"
+    else:
+        d["can"] = ["duplicate"]
+        d["locked"] = "handed to the publisher: change it on the platform"
+    failed = scheduler.failed_targets(conn, row["id"])
+    if failed:
+        d["failed"] = failed
+        d["can"].append("retry")
+    try:
+        from studio import post_edit
+        from studio.providers import make_storage
+        storage = make_storage(config.load_settings(args.config))
+        own = post_edit.read(conn, storage, row)
+        d["caption"] = captions(conn, storage, row)
+        d["settings"] = own["settings"]
+        if own["platforms"] is not None:
+            d["platforms"] = own["platforms"]
+    except CliError:
+        pass
+    return d

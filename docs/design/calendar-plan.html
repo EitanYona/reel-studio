@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publishing Calendar Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a spec page in reel-studio's own dashboard look
+   IDEA the real Publishing page, redone: days as columns, the day as a clock
+   PICTURE the working week timeline, draggable
+   COLOUR reel-studio warm charcoal, pastel channel tags, no shadows
+   TYPE Newsreader titles + Geist text, Geist Mono for times
+   LAYOUT dashboard shell: sidebar left, page right; stacks on a phone */
+:root{color-scheme:dark;--bg:#191919;--side:#202020;--raise:#202020;--panel:#202020;--hover:#262626;--sel:#2C2C2C;--line:#2F2F2F;--line2:#3A3A3A;--rule:#2F2F2F;--grid:#232323;
+--ink:#E9E9E7;--text2:#C9C8C5;--dim:#9B9A97;--faint:#8C8B86;--ghost:#6F6E6A;
+--green:#9FCB9F;--green-bg:#243026;--red:#F2A7A5;--red-bg:#3B2526;--yellow:#E9C26A;--yellow-bg:#3A3220;--blue:#8EC5EE;--blue-bg:#1F2F3D;
+--c1:#8EC5EE;--c2:#E9C26A;--c3:#9FCB9F;--c4:#C5B3E6;
+--sans:Geist,"Helvetica Neue",Arial,sans-serif;--serif:Newsreader,Georgia,serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace;--r:6px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 var(--sans);overflow-x:clip}
+.shell{display:flex;min-height:100vh}
+.sidebar{flex:0 0 220px;background:var(--side);border-right:1px solid var(--line);padding:10px 8px;color:var(--dim);position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:8px;color:var(--ink);font-weight:500}
+.brand i{width:22px;height:22px;border-radius:5px;background:var(--ink);color:var(--bg);font:600 12px var(--sans);display:grid;place-items:center;font-style:normal}
+.nav{display:flex;gap:8px;align-items:center;padding:4px 8px;border-radius:5px}.nav.on{background:var(--sel);color:var(--ink)}
+.navhead{padding:18px 8px 4px;font-size:12px;color:var(--faint)}
+.cdot{width:8px;height:8px;border-radius:2px;background:var(--cc)}
+.main{flex:1}
+h1,h2,h3{margin:0;font-weight:500}
+h1{font:500 44px/1.1 var(--serif);letter-spacing:-.03em}
+h2{font:500 26px/1.2 var(--serif);letter-spacing:-.02em;margin-bottom:8px}
+h3{font-size:15px;margin:0 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+code{font-family:var(--mono);font-size:12px;color:var(--text2)}
+.band{padding:28px max(3vw,16px);border-bottom:1px solid var(--line)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{display:flex;flex-wrap:wrap;gap:12px 40px;align-items:end;justify-content:space-between;margin-bottom:16px}
+.dim{color:var(--dim)}.small{font-size:12px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.seg b{font-weight:400;font-size:13px;padding:3px 10px;color:var(--dim);border-right:1px solid var(--line)}.seg b:last-child{border:0}.seg b.on{background:var(--sel);color:var(--ink)}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;line-height:18px;padding:0 6px;border-radius:4px;background:var(--sel);color:var(--text2);white-space:nowrap}
+.chip i{display:inline-block;width:8px;height:8px;border-radius:2px}
+.btn{display:inline-flex;align-items:center;gap:6px;font:13px/1.5 var(--sans);border:1px solid var(--line);background:var(--bg);color:var(--text2);border-radius:var(--r);padding:4px 10px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--hover);color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}.btn.warn{background:#8F3B38;border-color:#8F3B38;color:#fff}
+.scroll{overflow-x:auto}
+.week{position:relative;min-width:820px;display:grid;grid-template-columns:52px repeat(7,minmax(0,1fr))}
+.dh{font-size:12px;color:var(--dim);padding:6px 8px;border-bottom:1px solid var(--line);border-left:1px solid var(--line)}
+.dh b{font:500 18px var(--serif);color:var(--ink);margin-left:4px}.dh.today b{color:var(--red)}
+.col{position:relative;border-left:1px solid var(--line);background:repeating-linear-gradient(transparent 0 43px,var(--grid) 43px 44px)}
+.col.off{background:repeating-linear-gradient(135deg,var(--grid) 0 6px,transparent 6px 12px)}
+.col.hot{background-color:var(--blue-bg);outline:1px solid var(--blue);outline-offset:-1px}
+.hrs div{height:44px;font:11px var(--mono);color:var(--faint);text-align:right;padding-right:6px;transform:translateY(-8px)}
+.p{position:absolute;left:3px;right:3px;height:40px;border-radius:4px;background:var(--raise);border:1px solid var(--line2);border-left:3px solid var(--cc);padding:2px 6px;font-size:12px;line-height:1.3;overflow:hidden;cursor:grab;touch-action:none;user-select:none;color:var(--text2)}
+.p:hover{background:var(--hover)}
+.p b{display:block;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p span{font:11px var(--mono);color:var(--faint);white-space:nowrap}
+.p.live{opacity:.55;cursor:default}.p.handed{background:var(--sel)}
+.p.failed{border-color:var(--red-bg);background:var(--red-bg)}.p.failed b{color:var(--red)}.p.lock{cursor:not-allowed}
+.p.drag{z-index:5;border-color:var(--blue)}.p.ghost{opacity:.35;border-style:dashed}
+.p.sel{border-color:var(--blue)}
+.free{position:absolute;left:3px;right:3px;height:20px;border:1px dashed var(--line2);color:var(--faint);border-radius:4px;font:11px/18px var(--mono);padding:0 5px;white-space:nowrap;overflow:hidden}
+.free:before{content:"";display:inline-block;width:6px;height:6px;border-radius:2px;background:var(--cc);margin-right:4px}
+.now{position:absolute;left:0;right:0;height:1px;background:var(--red);z-index:4}.now:before{content:"";position:absolute;left:-4px;top:-3px;width:7px;height:7px;border-radius:50%;background:var(--red)}
+.tip{position:absolute;z-index:6;background:var(--sel);border:1px solid var(--line2);color:var(--ink);font-size:12px;padding:3px 8px;border-radius:4px;white-space:nowrap;pointer-events:none}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--sel);border:1px solid var(--line2);color:var(--ink);padding:8px 14px;border-radius:var(--r);font-size:13px;display:none;gap:14px;z-index:9}
+.toast u{cursor:pointer;color:var(--blue)}
+.side{display:grid;grid-template-columns:minmax(0,1fr) 230px}
+.tray{border-left:1px solid var(--line);padding:10px;background:var(--side)}
+.tray .p{position:relative;left:0;right:0;margin-bottom:6px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--dim);padding:8px 10px;border-top:1px solid var(--line)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:20px;height:12px;border-radius:3px;border:1px solid var(--line2);display:inline-block}
+.two{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px}
+.day{position:relative;display:grid;grid-template-columns:52px repeat(3,minmax(0,1fr));min-width:520px}
+.day .p{height:60px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:400;font-size:12px;color:var(--faint)}
+.y{color:var(--green)}.n{color:var(--red)}.m{color:var(--yellow)}
+.ed{display:grid;grid-template-columns:240px minmax(0,1fr)}
+.vid{background:#0f0f0f;border:1px solid var(--line);color:var(--dim);aspect-ratio:9/16;border-radius:var(--r);margin:14px;display:grid;place-items:center;font-size:12px;text-align:center;padding:10px}
+.frames{display:flex;gap:4px;margin:0 14px 10px}.frames i{flex:1;aspect-ratio:9/16;background:var(--sel);border-radius:3px;border:1px solid var(--line)}.frames i.on{border-color:var(--blue)}
+.form{padding:14px 18px;border-left:1px solid var(--line)}
+.tabs{display:flex;gap:2px;flex-wrap:wrap;margin-bottom:10px;border-bottom:1px solid var(--line)}.tabs b{font-weight:400;font-size:13px;padding:4px 10px;color:var(--dim);border-bottom:2px solid transparent}.tabs b.on{color:var(--ink);border-color:var(--ink)}
+label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+.in{font:14px var(--sans);width:100%;border:1px solid var(--line);border-radius:var(--r);padding:5px 8px;background:var(--bg);color:var(--ink)}
+.in:focus{outline:1px solid var(--blue)}.in.ta{min-height:84px;resize:vertical}.in[disabled]{opacity:.45}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:10px}
+.foot{display:flex;flex-wrap:wrap;gap:6px;padding:10px 18px;border-top:1px solid var(--line);justify-content:flex-end}
+.foot .btn:first-child{margin-right:auto}
+.lockmsg{font-size:12.5px;background:var(--yellow-bg);color:var(--yellow);border-radius:4px;padding:6px 10px;margin-bottom:8px;display:none}
+.cnt{float:right;font:11px var(--mono);color:var(--faint)}
+.stack td.k{color:var(--ink)}
+@media(max-width:1000px){.sidebar{display:none}}
+@media(max-width:860px){.side,.two,.ed{grid-template-columns:minmax(0,1fr)}.tray{border-left:0;border-top:1px solid var(--line)}.form{border-left:0}.vid{max-width:200px;margin-inline:auto}}
+@media(max-width:600px){h1{font-size:34px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:1px 0}.stack td::before{content:attr(data-l);color:var(--faint)}}
+.ux{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0;border:1px solid var(--line);border-radius:var(--r);margin-bottom:22px}
+.ux div{padding:10px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.ux b{display:block;color:var(--ink);font-weight:500;margin-bottom:2px}.ux p{font-size:13px;color:var(--dim);margin:0}
+.stk{position:absolute;left:3px;right:3px;height:40px;border-radius:4px;background:var(--sel);border:1px solid var(--line2);padding:2px 6px;font-size:12px;cursor:pointer;color:var(--ink);z-index:2}
+.stk:hover{border-color:var(--blue)}.stk span{display:flex;gap:2px;margin-top:3px}.stk span i{width:7px;height:7px;border-radius:2px;background:var(--cc)}
+.pop{position:absolute;left:3px;width:max(calc(200% - 6px),200px);z-index:7;background:var(--side);border:1px solid var(--line2);border-radius:var(--r);padding:6px;max-height:300px;overflow:auto}
+.pop .p{position:relative;left:0;right:0;margin-bottom:4px}.pop h4{margin:2px 4px 6px;font-size:12px;font-weight:500;color:var(--dim)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav class="sidebar"><div class="brand"><i>R</i>reel-studio</div>
+<div class="nav">Home</div><div class="nav">Needs you</div><div class="nav on">Publishing</div><div class="nav">Videos</div>
+<div class="navhead">Channels</div>
+<div class="nav"><span class="cdot" style="--cc:var(--c1)"></span>Our Planet</div><div class="nav"><span class="cdot" style="--cc:var(--c2)"></span>Travel Docs</div><div class="nav"><span class="cdot" style="--cc:var(--c3)"></span>Prepping</div>
+</nav>
+<main class="main">
+<section class="band"><div class="wrap">
+  <div class="lede">
+    <div><h1>Publishing calendar, redone</h1>
+    <p class="dim" style="margin-top:8px">Week is the default and each day is a clock. Drag any post that isn't out yet; click one to edit it like in Postiz. Try it below (sample week).</p></div>
+    <div class="small dim">Plan for approval · 6 Dec 2026 · nothing built yet</div>
+  </div>
+
+  <h2>UX plan</h2>
+  <div class="ux">
+    <div><b>Week opens first</b><p>Days as columns, the day as a clock (07–23, scrolls to the first post). Last view is remembered.</p></div>
+    <div><b>Click a post: side panel</b><p>Editor slides in from the right; the calendar stays visible. Esc closes it. No popups.</p></div>
+    <div><b>Click a free slot: book it</b><p>Pick a Ready video from that channel, or "Fill" to take the next one.</p></div>
+    <div><b>Drag to any time</b><p>Snaps to 5 min. The column turns blue, or red with the reason. Undo toast after every move.</p></div>
+    <div><b>Crowded hour</b><p>Up to 2 posts sit side by side. 3 or more become one stack: "10 videos · 18:00" with a dot per channel. Click it for the list; drag any one out of it. Try Thu 18:00.</p></div>
+    <div><b>Day view = one column per channel</b><p>Ten videos at one hour show as ten columns side by side; scroll sideways past six. Channel filter narrows it.</p></div>
+    <div><b>Locked is visible, not hidden</b><p>Handed and live posts look different and explain why on drag. Failed is red and also in Needs you.</p></div>
+    <div><b>Phone</b><p>Opens on Day. Week shows 3 days and swipes. Long-press to drag.</p></div>
+    <div><b>Keyboard</b><p>← → change the week, T today, D/W/M switch view, Esc closes the panel.</p></div>
+  </div>
+  <div class="card">
+    <div class="bar">
+      <span class="seg"><b>Day</b><b class="on">Week</b><b>Month</b><b>List</b></span>
+      <button class="btn">‹</button><b style="font-weight:500">7 – 13 Dec</b><button class="btn">›</button><button class="btn">Today</button>
+      <span style="flex:1"></span>
+      <span class="chip"><i style="background:var(--c1)"></i>Our Planet</span>
+      <span class="chip"><i style="background:var(--c2)"></i>Travel Docs</span>
+      <span class="chip"><i style="background:var(--c3)"></i>Prepping</span>
+      <button class="btn">Filters</button><button class="btn pri">Fill free slots</button>
+    </div>
+    <div class="side">
+      <div class="scroll"><div class="week" id="week"></div></div>
+      <aside class="tray">
+        <h3>Ready, no slot</h3>
+        <p class="small dim">Finished videos without a time. Drag one onto the board to book it.</p>
+        <div id="tray"></div>
+      </aside>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="border-left:4px solid var(--c1)"></i>Scheduled: drag freely</span>
+      <span><i class="sw" style="background:color-mix(in srgb,var(--c1) 12%,transparent)"></i>⏵ Handed: drag only where the platform allows</span>
+      <span><i class="sw" style="opacity:.5"></i>Live: fixed</span>
+      <span><i class="sw" style="border-color:var(--red)"></i>Failed: drag to retry</span>
+      <span><i class="sw" style="border:1px dashed var(--c1)"></i>Free posting time</span>
+      <span><i class="sw" style="background:repeating-linear-gradient(135deg,var(--grid) 0 4px,transparent 4px 8px)"></i>Channel off that day</span>
+    </div>
+  </div>
+  <p class="small dim" style="margin-top:8px">Sample data. "Now" is Wed 14:05. Drops snap to 5 minutes; a day hour row is 44 px; 07:00 to 23:00 shown, scrolls to the earliest post.</p>
+</div></section>
+
+<section class="band" ><div class="wrap two">
+  <div>
+    <h2>Day view: one column per channel</h2>
+    <p class="dim small">Same clock, wider cards with cover and platforms. Drag up and down to change the time, sideways only within a channel.</p>
+    <div class="card scroll"><div class="day" id="day"></div></div>
+  </div>
+  <div>
+    <h2>What can be dragged</h2>
+    <table class="stack">
+      <thead><tr><th>Post</th><th>Drag?</th><th>What a drop does</th></tr></thead>
+      <tbody>
+        <tr><td class="k" data-l="Post">Ready (tray)</td><td data-l="Drag?" class="y">Yes</td><td data-l="Does">Books it at that time (<code>post book</code>)</td></tr>
+        <tr><td class="k" data-l="Post">Scheduled</td><td data-l="Drag?" class="y">Yes</td><td data-l="Does">New time (<code>post move</code>), Undo toast</td></tr>
+        <tr><td class="k" data-l="Post">Failed</td><td data-l="Drag?" class="y">Yes</td><td data-l="Does">Retries at the new time</td></tr>
+        <tr><td class="k" data-l="Post">Handed · YouTube</td><td data-l="Drag?" class="m">Yes, if still private</td><td data-l="Does">Changes publishAt on YouTube (new)</td></tr>
+        <tr><td class="k" data-l="Post">Handed · Postiz</td><td data-l="Drag?" class="m">Yes, before its time</td><td data-l="Does">Updates the Postiz post's date (new)</td></tr>
+        <tr><td class="k" data-l="Post">Handed · IG / FB / TikTok direct</td><td data-l="Drag?" class="n">No</td><td data-l="Does">Already uploaded; card shakes, says why</td></tr>
+        <tr><td class="k" data-l="Post">Live</td><td data-l="Drag?" class="n">No</td><td data-l="Does">Fixed; "Duplicate" to post it again</td></tr>
+      </tbody>
+    </table>
+    <p class="small dim" style="margin-top:10px">Refused drops show the reason on the column: past time, channel off that day, a slot another post holds, or a series episode before the one it follows.</p>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Edit panel</h2>
+  <p class="dim small">Opens on the right when you click a post. Click a card in the week above to load it here.</p>
+  <div class="card ed">
+    <div><div class="vid" id="vtitle">▶ 0:42</div>
+      <div class="frames"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></div>
+      <p class="small dim" style="margin:0 14px 14px">Cover: pick a frame or upload an image</p></div>
+    <div>
+      <div class="form">
+        <div class="lockmsg" id="lock"></div>
+        <div class="tabs"><b class="on">All platforms</b><b>YouTube ✎</b><b>Instagram</b><b>Facebook</b><b>TikTok</b></div>
+        <label for="t">YouTube title <span class="cnt">38 / 100</span></label>
+        <input class="in" id="t" value="">
+        <label for="c">Caption, all platforms <span class="cnt">212 / 2,200</span></label>
+        <textarea class="in ta" id="c">Venus spins so slowly that one day there lasts longer than its whole year. Here's why…</textarea>
+        <p class="small dim" style="margin:4px 0 0">"Edit separately" on a platform tab gives it its own caption; ✎ marks one that has its own.</p>
+        <div class="row">
+          <div><label for="d">Date and time</label><input class="in" id="d" value="Thu 10 Dec · 18:00"></div>
+          <div><label for="pv">YouTube privacy</label><select class="in" id="pv"><option>Public</option><option>Unlisted</option><option>Private</option></select></div>
+          <div><label for="tk">TikTok</label><select class="in" id="tk"><option>Everyone · comments on</option><option>Friends only</option></select></div>
+        </div>
+        <label>Free times this channel</label>
+        <span class="chip">Thu 18:00</span> <span class="chip">Fri 09:00</span> <span class="chip">Sat 12:30</span>
+        <label>Platforms</label>
+        <span class="chip">✓ YouTube</span> <span class="chip">✓ Instagram</span> <span class="chip">✓ TikTok</span> <span class="chip dim">+ Facebook</span>
+      </div>
+      <div class="foot"><button class="btn warn">Delete…</button><button class="btn">Duplicate</button><button class="btn">Unschedule</button><button class="btn">Preview</button><button class="btn">Post now</button><button class="btn pri">Save</button></div>
+    </div>
+  </div>
+
+  <h3 style="margin-top:26px">What can change, before and after handoff</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Field</th><th>Scheduled</th><th>Handed, YouTube</th><th>Handed, Postiz</th><th>Handed, IG/FB/TT</th><th>Live</th></tr></thead>
+    <tbody>
+      <tr><td>Date and time</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td><td class="n">—</td></tr>
+      <tr><td>Caption</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td><td class="m">YT only</td></tr>
+      <tr><td>YouTube title, tags, privacy</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td>n/a</td><td class="m">YT only</td></tr>
+      <tr><td>Cover</td><td class="y">✓</td><td class="y">✓</td><td class="m">?</td><td class="n">—</td><td class="m">YT only</td></tr>
+      <tr><td>Platforms</td><td class="y">✓</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+      <tr><td>Delete</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="m">our copy only</td><td class="m">our copy only</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small dim">"?" is to confirm in the Postiz API when building. Locked fields stay visible, greyed, with one line saying why.</p>
+</div></section>
+
+<section class="band" ><div class="wrap">
+  <h2>Postiz has it, we don't (yet)</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Postiz feature</th><th>Us today</th><th>Plan</th></tr></thead>
+    <tbody id="gaps"></tbody>
+  </table></div>
+</div></section>
+
+</main></div>
+<section class="band"><div class="wrap">
+  <h2>Claude can do all of it</h2>
+  <p class="dim">Rule: every button and drag on this calendar is a <code>./studio.sh post …</code> command first; the dashboard only calls it. All take <code>--json</code>, <code>--dry-run</code> and <code>--by claude</code>, and land in <code>post changes</code> so <code>post undo</code> works.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Calendar action</th><th>Command</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="k" data-l="Action">See the week, a day, a crowded hour</td><td data-l="Cmd"><code>post list --since mon --until sun --free</code> · add <code>--at "thu 18:00"</code></td><td data-l="Status" class="m">Have · add --at</td></tr>
+      <tr><td class="k" data-l="Action">Open one post</td><td data-l="Cmd"><code>post show 12</code> (adds settings, platforms, what's locked and why)</td><td data-l="Status" class="m">Have · extend</td></tr>
+      <tr><td class="k" data-l="Action">Drag to a new time</td><td data-l="Cmd"><code>post move 12 --to "thu 18:05"</code></td><td data-l="Status" class="y">Have</td></tr>
+      <tr><td class="k" data-l="Action">Drag a handed YouTube / Postiz post</td><td data-l="Cmd"><code>post move</code> on handed posts (updates publishAt / Postiz date)</td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Drop on a taken time</td><td data-l="Cmd"><code>post swap 12 15</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Move many at once</td><td data-l="Cmd"><code>post shift --day thu --by 2h [--channel x]</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Drag from Ready tray / Fill</td><td data-l="Cmd"><code>post book 20 --to "sat 12:30"</code> · <code>post fill</code></td><td data-l="Status" class="y">Have</td></tr>
+      <tr><td class="k" data-l="Action">Unschedule / Post now</td><td data-l="Cmd"><code>post unschedule 12</code> · <code>post now 12 --yes</code></td><td data-l="Status" class="y">Have</td></tr>
+      <tr><td class="k" data-l="Action">Caption, all or one platform</td><td data-l="Cmd"><code>post caption 12 --text "…" [--platform tiktok]</code></td><td data-l="Status" class="y">Have</td></tr>
+      <tr><td class="k" data-l="Action">Cover</td><td data-l="Cmd"><code>post frames 12</code> · <code>post cover 12 --frame 3.5</code></td><td data-l="Status" class="y">Have</td></tr>
+      <tr><td class="k" data-l="Action">YouTube title, privacy, tags, made for kids</td><td data-l="Cmd"><code>post settings 12 --platform youtube --title "…" --privacy public --tags a,b</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">TikTok / Instagram options</td><td data-l="Cmd"><code>post settings 12 --platform tiktok --privacy everyone --comments on</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Platforms of a post</td><td data-l="Cmd"><code>post platforms 12 --add facebook --remove tiktok</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Preview as each platform shows it</td><td data-l="Cmd"><code>post preview 12 [--platform youtube]</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Duplicate</td><td data-l="Cmd"><code>post duplicate 12 [--to "fri 09:00"]</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Delete (all or one platform)</td><td data-l="Cmd"><code>post delete 12 [--platform instagram] --yes</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Retry a failed post</td><td data-l="Cmd"><code>post retry 12 [--to next]</code></td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">History and undo</td><td data-l="Cmd"><code>post changes</code> · <code>post undo &lt;id&gt;</code></td><td data-l="Status" class="y">Have</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small dim">Build order: commands first (with tests), then the calendar UI on top of them. The <code>schedule</code> skill gets the new commands so Claude knows them.</p>
+</div></section>
+
+<div class="toast" id="toast"><span id="tmsg"></span><u id="undo">Undo</u></div>
+
+<script>
+{
+const H0=7,H1=23,RH=44,DAYS=["Mon 7","Tue 8","Wed 9","Thu 10","Fri 11","Sat 12","Sun 13"],NOW={d:2,m:14*60+5};
+const CH={op:{n:"Our Planet",c:"var(--c1)",days:[0,1,2,3,4,5,6]},td:{n:"Travel Docs",c:"var(--c2)",days:[0,1,2,3,4,5,6]},pr:{n:"Prepping",c:"var(--c3)",days:[0,2,4,5]}};
+const XC=["Space Kids","Old Maps","Deep Sea","Tiny Homes","Lost Cities","Night Sky","Wild Rivers","Ice Age"],XCOL=["var(--c4)","#EDB487","var(--c1)","var(--c2)","var(--c3)","var(--c4)","#EDB487","#F2A7A5"];
+XC.forEach((n,i)=>CH["k"+i]={n,c:XCOL[i],days:[0,1,2,3,4,5,6]});
+let openStack="";
+const toM=t=>{const[a,b]=t.split(":");return a*60+ +b},toT=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+let P=[
+{id:1,d:0,t:"09:00",ch:"op",ti:"A day on Venus",st:"live",pl:"YT IG TT"},
+{id:2,d:0,t:"18:00",ch:"td",ti:"The town under the lake",st:"live",pl:"YT IG"},
+{id:3,d:1,t:"09:00",ch:"op",ti:"Why Mars is red",st:"live",pl:"YT IG TT"},
+{id:4,d:1,t:"12:30",ch:"td",ti:"Petra at night",st:"failed",pl:"IG",err:"Instagram: token expired"},
+{id:5,d:2,t:"09:00",ch:"pr",ti:"Lost 9 days in the Andes",st:"live",pl:"YT TT"},
+{id:6,d:2,t:"14:10",ch:"op",ti:"Saturn's vanishing rings",st:"handed",pl:"YT",via:"yt"},
+{id:7,d:2,t:"14:10",ch:"td",ti:"Hallstatt's bone house",st:"handed",pl:"IG",via:"ig"},
+{id:8,d:2,t:"18:00",ch:"op",ti:"The coldest place in space",st:"scheduled",pl:"YT IG TT"},
+{id:9,d:3,t:"09:00",ch:"op",ti:"Moon quakes",st:"scheduled",pl:"YT IG TT"},
+{id:10,d:3,t:"12:30",ch:"td",ti:"The door to hell, Turkmenistan",st:"scheduled",pl:"YT IG"},
+{id:11,d:4,t:"09:00",ch:"pr",ti:"Water from a plastic bag",st:"scheduled",pl:"YT TT"},
+{id:12,d:4,t:"18:00",ch:"td",ti:"The island of dolls",st:"scheduled",pl:"YT IG"},
+{id:13,d:5,t:"12:30",ch:"op",ti:"A year on Neptune",st:"scheduled",pl:"YT IG TT"},
+{id:14,d:6,t:"18:00",ch:"op",ti:"Black holes can sing",st:"scheduled",pl:"YT IG TT"}];
+P.push({id:29,d:3,t:"18:00",ch:"op",ti:"Why the Moon drifts away",st:"scheduled",pl:"YT IG TT"},{id:30,d:3,t:"18:00",ch:"td",ti:"Iceland's black beach",st:"scheduled",pl:"YT IG"});
+XC.forEach((n,i)=>P.push({id:31+i,d:3,t:"18:00",ch:"k"+i,ti:["Why rockets lean","The map with a fake town","Fish that glow","A house in a tree","The city under sand","Why stars twinkle","The river that flows back","Mammoths on an island"][i],st:"scheduled",pl:"YT IG TT"}));
+let T=[{id:20,ch:"pr",ti:"Lightning on a ridge",st:"ready",pl:"YT TT"},{id:21,ch:"td",ti:"Bhutan's cliff monastery",st:"ready",pl:"YT IG"}];
+const SLOTS={op:["09:00","18:00"],td:["12:30","18:00"],pr:["09:00"]};
+const past=(d,m)=>d<NOW.d||(d==NOW.d&&m<=NOW.m);
+function why(p,d,m){
+  if(p.st=="live")return"Already live. Use Duplicate to post it again.";
+  if(p.st=="handed"&&p.via=="ig")return"Already uploaded to Instagram. Its time can't change now.";
+  if(!CH[p.ch].days.includes(d))return CH[p.ch].n+" doesn't post on "+DAYS[d].split(" ")[0]+".";
+  if(past(d,m))return"That time has passed.";
+  if(P.some(q=>q!==p&&q.ch==p.ch&&q.d==d&&q.t==toT(m)))return"Another "+CH[p.ch].n+" post holds that time.";
+  return"";
+}
+const card=(p,cls="")=>`<div class="p ${p.st} ${p.st=="live"||p.via=="ig"?"lock":""} ${cls}" data-id="${p.id}" style="--cc:${CH[p.ch].c}" title="${p.err||""}"><b>${p.st=="handed"?"⏵ ":p.st=="failed"?"⚠ ":p.st=="live"?"✓ ":""}${p.ti}</b><span>${p.t?p.t+" · ":""}${p.pl}</span></div>`;
+function lanes(list){const g={};list.forEach(p=>(g[p.d+p.t]=g[p.d+p.t]||[]).push(p));return g}
+function drawWeek(){
+  const w=document.getElementById("week");let s=`<div></div>`+DAYS.map((d,i)=>`<div class="dh ${i==NOW.d?"today":""}">${d.split(" ")[0]}<b>${d.split(" ")[1]}</b></div>`).join("");
+  s+=`<div class="hrs">${Array.from({length:H1-H0},(_,i)=>`<div>${i?String(H0+i).padStart(2,"0")+":00":""}</div>`).join("")}</div>`;
+  const g=lanes(P);
+  for(let d=0;d<7;d++){
+    let c="";
+    const fr={};for(const k in SLOTS)if(CH[k].days.includes(d))SLOTS[k].forEach(t=>{if(!past(d,toM(t))&&!P.some(p=>p.ch==k&&p.d==d&&p.t==t))(fr[t]=fr[t]||[]).push(k)});
+    for(const t in fr)fr[t].forEach((k,i,a)=>{const n=a.length;c+=`<div class="free" style="--cc:${CH[k].c};top:${(toM(t)/60-H0)*RH+(P.some(p=>p.d==d&&p.t==t)?22:2)}px;left:calc(3px + ${i}*(100% - 6px)/${n});right:auto;width:calc((100% - 6px)/${n} - 2px)">+ ${t}</div>`});
+    P.filter(p=>p.d==d).forEach(p=>{const L=g[p.d+p.t],i=L.indexOf(p),n=L.length;const top=(toM(p.t)/60-H0)*RH+2;
+      if(n>2){if(i)return;const k=d+"|"+p.t;
+        c+=`<div class="stk" data-k="${k}" style="top:${top}px">${n} videos · ${p.t}<span>${L.map(q=>`<i style="--cc:${CH[q.ch].c}"></i>`).join("")}</span></div>`;
+        if(openStack==k)c+=`<div class="pop" style="top:${top+44}px;${d>3?"left:auto;right:3px":""}"><h4>${DAYS[d]} · ${p.t} · drag one out to move it</h4>${L.map(q=>card(q)).join("")}</div>`;return}
+      c+=card(p).replace('style="',`style="top:${top}px;left:calc(3px + ${i}*(100% - 6px)/${n});right:auto;width:calc((100% - 6px)/${n} - 2px);`)});
+    if(d==NOW.d)c+=`<div class="now" style="top:${(NOW.m/60-H0)*RH}px"></div>`;
+    s+=`<div class="col ${CH.op.days.includes(d)&&CH.pr.days.includes(d)?"":""}" data-d="${d}" style="height:${(H1-H0)*RH}px">${c}</div>`;
+  }
+  w.innerHTML=s;
+  document.getElementById("tray").innerHTML=T.map(p=>card(p)).join("")||`<p class="small dim">Nothing waiting.</p>`;
+}
+function drawDay(){
+  const D=3,el=document.getElementById("day"),h0=8,h1=20;
+  let s=`<div></div>`+["op","td","pr"].map(k=>CH[k]).map(c=>`<div class="dh"><i class="sw" style="background:${c.c};width:10px;height:10px;border-radius:50%;border:0;margin-right:6px"></i>${c.n}</div>`).join("");
+  s+=`<div class="hrs">${Array.from({length:h1-h0},(_,i)=>`<div style="height:${RH*1.4}px">${i?String(h0+i).padStart(2,"0")+":00":""}</div>`).join("")}</div>`;
+  for(const k of ["op","td","pr"]){let c="";const on=CH[k].days.includes(D);
+    if(on)SLOTS[k].forEach(t=>{if(!P.some(p=>p.ch==k&&p.d==D&&p.t==t))c+=`<div class="free" style="--cc:${CH[k].c};top:${(toM(t)/60-h0)*RH*1.4+2}px">+ free ${t}</div>`});
+    P.filter(p=>p.d==D&&p.ch==k).forEach(p=>c+=card(p).replace('style="',`style="top:${(toM(p.t)/60-h0)*RH*1.4+2}px;`));
+    s+=`<div class="col ${on?"":"off"}" style="height:${(h1-h0)*RH*1.4}px;background-size:100% ${RH*1.4}px">${c}</div>`}
+  el.innerHTML=s;
+}
+function edit(p){
+  document.querySelectorAll(".p.sel").forEach(x=>x.classList.remove("sel"));
+  document.querySelectorAll(`.p[data-id="${p.id}"]`).forEach(x=>x.classList.add("sel"));
+  document.getElementById("t").value=p.ti;document.getElementById("vtitle").textContent="▶  "+p.ti;
+  document.getElementById("d").value=p.t?DAYS[p.d]+" Dec · "+p.t:"Not booked";
+  const lk=document.getElementById("lock"),fixed=p.st=="live"||p.via=="ig";
+  lk.style.display=p.st=="handed"||p.st=="live"||p.st=="failed"?"block":"none";
+  lk.textContent=p.st=="live"?"Live. Only the YouTube title, caption and cover can still change.":p.via=="ig"?"Handed to Instagram. Nothing can change here now.":p.via=="yt"?"Handed to YouTube (private until its time). Time, title, caption and cover can still change.":p.st=="failed"?"Failed: "+p.err+". Fix it, then drag or pick a new time to retry.":"";
+  document.querySelectorAll(".form .in").forEach(i=>i.disabled=fixed&&!(p.st=="live"&&(i.id=="t"||i.id=="c")));
+}
+let toastT,last;
+function toast(msg,undo){const t=document.getElementById("toast");document.getElementById("tmsg").textContent=msg;document.getElementById("undo").style.display=undo?"":"none";t.style.display="flex";clearTimeout(toastT);toastT=setTimeout(()=>t.style.display="none",4500)}
+document.getElementById("undo").onclick=()=>{if(!last)return;const{p,d,t,wasTray}=last;if(wasTray){P=P.filter(x=>x!==p);delete p.d;delete p.t;p.st="ready";T.push(p)}else{p.d=d;p.t=t}last=null;drawWeek();drawDay();toast("Put back",false)};
+let drag=null;
+document.addEventListener("click",e=>{const s=e.target.closest(".stk");if(s){openStack=openStack==s.dataset.k?"":s.dataset.k;drawWeek()}else if(!e.target.closest(".pop")&&openStack){openStack="";drawWeek()}});
+document.addEventListener("pointerdown",e=>{
+  const el=e.target.closest(".p");if(!el||!el.closest("#week,#tray"))return;
+  const id=+el.dataset.id,p=P.find(x=>x.id==id)||T.find(x=>x.id==id);
+  drag={p,el,x:e.clientX,y:e.clientY,moved:false};el.setPointerCapture(e.pointerId);
+});
+document.addEventListener("pointermove",e=>{
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<6)return;
+  if(!drag.moved){drag.moved=true;const r=why(drag.p,-1,0);if(drag.p.st=="live"||drag.p.via=="ig"){toast(r,false);drag=null;return}
+    drag.clone=drag.el.cloneNode(true);drag.clone.classList.add("drag");drag.clone.style.position="fixed";drag.clone.style.width=drag.el.offsetWidth+"px";drag.clone.style.left="0";drag.clone.style.right="auto";document.body.append(drag.clone);drag.el.classList.add("ghost");
+    drag.tip=document.createElement("div");drag.tip.className="tip";document.body.append(drag.tip);drag.tip.style.position="fixed"}
+  drag.clone.style.transform=`translate(${e.clientX-20}px,${e.clientY-14}px)`;drag.clone.style.top="0";
+  document.querySelectorAll(".col.hot").forEach(c=>c.classList.remove("hot"));drag.target=null;
+  const col=document.elementsFromPoint(e.clientX,e.clientY).find(x=>x.matches&&x.matches("#week .col"));
+  if(col){const d=+col.dataset.d,r=col.getBoundingClientRect();let m=Math.round(((e.clientY-r.top-12)/RH*60+H0*60)/5)*5;m=Math.max(H0*60,Math.min(H1*60-30,m));
+    const w=why(drag.p,d,m);drag.tip.textContent=w||DAYS[d]+" · "+toT(m);drag.tip.style.background=w?"var(--red)":"";
+    drag.tip.style.left=e.clientX+14+"px";drag.tip.style.top=e.clientY+22+"px";drag.tip.style.display="block";
+    if(!w){col.classList.add("hot");drag.target={d,m}}}else drag.tip.style.display="none";
+});
+document.addEventListener("pointerup",()=>{
+  if(!drag)return;const{p,moved,target}=drag;
+  if(drag.clone){drag.clone.remove();drag.tip.remove();drag.el.classList.remove("ghost")}
+  document.querySelectorAll(".col.hot").forEach(c=>c.classList.remove("hot"));drag=null;
+  if(!moved){edit(p);document.querySelector(".ed").scrollIntoView({behavior:"smooth",block:"start"});return}
+  if(!target)return;
+  const wasTray=p.st=="ready";last={p,d:p.d,t:p.t,wasTray};
+  if(wasTray){T=T.filter(x=>x!==p);p.st="scheduled";P.push(p)}else if(p.st=="failed")p.st="scheduled";
+  p.d=target.d;p.t=toT(target.m);drawWeek();drawDay();
+  toast(`${wasTray?"Booked":"Moved"} "${p.ti}" to ${DAYS[p.d]} · ${p.t}${p.via=="yt"?" (YouTube publishAt updated)":""}`,true);
+});
+const G=[
+["Week and day as a time-of-day grid","Month grid, Day is a list","Build now"],
+["Drag to any time, snap to minutes","Drag to a day's first free time","Build now"],
+["Click an empty slot to schedule there","Free-slot popover","Build now: drop a Ready video or pick one"],
+["Editor: one caption for all, or per platform","post caption --platform (CLI)","Build now in the panel"],
+["Per-platform settings: YT title, tags, privacy, made for kids; TikTok privacy, duet, stitch, comments; IG collaborators","Not stored","Build now: YT title + privacy, TikTok privacy + comments. Rest later"],
+["Cover / thumbnail","post frames + post cover","Build now in the panel"],
+["Change platforms of a post","Fixed by channel","Build now (before handoff only)"],
+["Preview per post","Video file only","Build now: player + caption as each platform shows it"],
+["Duplicate","None","Build now: copies to Ready"],
+["Delete (all or one platform)","Unschedule only","Build now: delete our copy, and the platform's if not live"],
+["Post now","post now --yes","Already have; add to panel"],
+["Reschedule after handoff","Refused","Build now for YouTube (publishAt) and Postiz; IG/FB/TT stay locked"],
+["Statistics on hover","None","Later"],
+["Drafts that hold a slot","Ready tray","Skip: Ready tray does this"],
+["Repeat post every N days","None","Skip: our videos post once"],
+["Tags with colours","Colour per channel","Skip: channel colour is enough"],
+["First comment / thread","None","Later: pinned first comment on YouTube"],
+["Public preview link with comments","None","Skip for now"],
+["Signatures, short links, sets, customers","Channel ending line","Skip"]];
+document.getElementById("gaps").innerHTML=G.map(([a,b,c])=>`<tr><td data-l="Postiz" class="k">${a}</td><td data-l="Us today">${b}</td><td data-l="Plan" class="${c.startsWith("Build")||c.startsWith("Already")?"y":c.startsWith("Later")?"m":"dim"}">${c}</td></tr>`).join("");
+drawWeek();drawDay();edit(P[7]);
+}
+</script>
+</body>
+</html>

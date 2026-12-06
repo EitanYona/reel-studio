@@ -96,6 +96,14 @@ never appear in any output.
 | [`post frames`](#post-frames) | Take candidate cover frames from a post's video (kept next to it) | stack |
 | [`post cover`](#post-cover) | Choose a post's cover: a frame of the video or your own image | stack |
 | [`post caption`](#post-caption) | Change a post's caption, for every platform or one | stack |
+| [`post preview`](#post-preview) | What each platform will get: title, caption, settings, cover, time | stack |
+| [`post swap`](#post-swap) | Two scheduled posts trade times | stack |
+| [`post shift`](#post-shift) | Move every scheduled post of a day by an amount (all or none) | stack |
+| [`post retry`](#post-retry) | Send a post again to the platforms that refused it | stack |
+| [`post duplicate`](#post-duplicate) | Copy a post's video, caption and settings into a new post | stack |
+| [`post delete`](#post-delete) | Delete a post that wasn't handed yet (its video stops; needs --yes) | stack |
+| [`post platforms`](#post-platforms) | Which of the channel's platforms a post goes to | stack |
+| [`post settings`](#post-settings) | A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments) | stack |
 | [`post changes`](#post-changes) | The schedule's change log, newest first | stack |
 | [`post undo`](#post-undo) | Put a post back where a change found it | stack |
 | [`notify telegram link`](#notify-telegram-link) | Link Telegram: a one-time link / QR, then wait for Start | plain |
@@ -1122,6 +1130,7 @@ From a day ago on by default. Statuses: ready (finished, no time), scheduled (ha
 | `--until` |  |  |  | up to this day (included) or time |
 | `--free` |  |  |  | also list the free posting times |
 | `--limit` |  | `100` |  | at most this many posts (default 100) |
+| `--at` |  |  |  | only the posts at this time, every channel ("thu 18:00"): a crowded hour |
 
 ### post show
 
@@ -1290,6 +1299,157 @@ Without --platform it replaces the shared caption (post.txt); with it, that plat
 | `--text` | yes |  |  | the caption |
 | `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
 | `--channel` |  |  |  | look only in this channel |
+
+### post preview
+
+What each platform will get: title, caption, settings, cover, time.
+
+```sh
+./studio.sh post preview <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
+| `--channel` |  |  |  | look only in this channel |
+
+### post swap
+
+Two scheduled posts trade times.
+
+Any two channels. Checked like move (too soon, series order, taken). Undo: swap them again.
+
+```sh
+./studio.sh post swap <post> <other> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `other` | yes |  |  | the other post |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post shift
+
+Move every scheduled post of a day by an amount (all or none).
+
+E.g. --day thu --amount +2h. Handed posts stay and are listed. --after 12:00 shifts only the afternoon.
+
+```sh
+./studio.sh post shift --day DAY --amount AMOUNT [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--day` | yes |  |  | which day: thu, tomorrow, 2026-12-10 |
+| `--amount` | yes |  |  | how much: "+2h", "-30m", "1h30m", "1d" |
+| `--after` |  |  |  | only posts at or after this time of that day (HH:MM) |
+| `--channel` |  |  |  | only this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post retry
+
+Send a post again to the platforms that refused it.
+
+Direct Connect. The platforms that took it keep it. Default time: its own if still ahead, else a minute from now. A video every platform refused has no post any more: story retry.
+
+```sh
+./studio.sh post retry <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--to` |  |  |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one), or "now" |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post duplicate
+
+Copy a post's video, caption and settings into a new post.
+
+Works on any post, live ones too. The copy is booked (default: the next free time) and posts on its own.
+
+```sh
+./studio.sh post duplicate <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--to` |  | `next` |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one) (default next) |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post delete
+
+Delete a post that wasn't handed yet (its video stops; needs --yes).
+
+Frees its time. A handed post is deleted on the platform. One platform only: post platforms --remove.
+
+```sh
+./studio.sh post delete <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--yes` |  |  |  | really delete it |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post platforms
+
+Which of the channel's platforms a post goes to.
+
+Without flags it prints them. Before handoff only.
+
+```sh
+./studio.sh post platforms <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--add` |  |  |  | comma list to add |
+| `--remove` |  |  |  | comma list to drop |
+| `--only` |  |  |  | comma list: exactly these |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post settings
+
+A post's own settings per platform (YouTube title, privacy, tags; TikTok privacy, comments).
+
+Without --platform it prints them. Empty text removes one (--title ""). Before handoff only. YouTube: --title --privacy public|unlisted|private --tags a,b --made-for-kids on|off. TikTok: --privacy everyone|friends|followers|only-me --comments --duet --stitch on|off. Facebook: --title.
+
+```sh
+./studio.sh post settings <post> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--platform` |  |  | youtube, tiktok, facebook, instagram | which platform |
+| `--title` |  |  |  |  |
+| `--privacy` |  |  |  |  |
+| `--tags` |  |  |  | comma list |
+| `--made-for-kids` |  |  |  | on or off |
+| `--comments` |  |  |  | on or off |
+| `--duet` |  |  |  | on or off |
+| `--stitch` |  |  |  | on or off |
+| `--clear` |  |  |  | drop this platform's own settings first |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
 
 ### post changes
 

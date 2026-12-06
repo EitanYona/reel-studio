@@ -900,6 +900,17 @@ def _with_captions(platforms: list[dict[str, Any]], path: Path | None) -> list[d
     return out
 
 
+def _with_post(platforms: list[dict[str, Any]], path: Path | None, provider: str) -> list[dict[str, Any]]:
+    """platforms narrowed to the post's own list and given its own settings (post.json, set by
+    `post platforms` / `post settings`; studio/post_edit.py)."""
+    from studio import post_edit
+    try:
+        data = json.loads(path.read_text()) if path else {}
+    except (OSError, ValueError):
+        data = {}
+    return post_edit.apply(platforms, data, provider) if isinstance(data, dict) and data else platforms
+
+
 def publish(ctx: StageContext) -> None:
     """Book the finished video into the channel's schedule, then hand it to the publisher shortly
     before its time (studio/scheduler.py). Until the handoff the post stays ours: `post move`,
@@ -952,7 +963,8 @@ def publish(ctx: StageContext) -> None:
                              caption=vfiles["post.txt"].read_text().strip() if "post.txt" in vfiles
                              else script_data.get("caption", ""),
                              video=vfiles["final.mp4"], cover=vfiles.get("cover.jpg"),
-                             when=when, platforms=_with_captions(conf["platforms"], vfiles.get("captions.json")))
+                             when=when, platforms=_with_post(_with_captions(conf["platforms"], vfiles.get("captions.json")),
+                                                      vfiles.get("post.json"), provider))
         try:
             result = ctx.publisher.publish(req)
         except ProviderError as exc:
@@ -964,7 +976,7 @@ def publish(ctx: StageContext) -> None:
                                (result.ref, Jsonb(result.detail), when, row["id"])).fetchone()
     when = row["slot_at"].astimezone(slots.ZoneInfo(conf["timezone"]))
     out = {"posted": True, "provider": row["provider"], "ref": row["ref"], "slot": row["slot_at"].isoformat(),
-           "platforms": [p["platform"] for p in conf["platforms"]]}
+           "platforms": [p["platform"] for p in _with_post(conf["platforms"], video[1].get("post.json"), provider)]}
     ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {**out, "detail": row["detail"]})}, out)
     if ctx.notify:
         ctx.notify("uploaded", f"📅 {ctx.channel['name']}: \"{req_title(found[1], ctx)}\" scheduled for "
