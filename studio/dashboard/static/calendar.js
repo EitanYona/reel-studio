@@ -286,7 +286,8 @@ function tlColumn(iso, chan, posts, frees, lo, hi) {
   const col = h("div", { class: `tlcol${today ? " today" : ""}${off ? " off" : ""}`, style: `height:${(hi - lo) * RH}px` });
   const top = (t) => ((toMin(t) - lo * 60) / 60) * RH + 2;
   // items whose cards would overlap (within 55 minutes, chained) share lanes; 3+ posts become one stack
-  const items = [...posts.map((p) => ({ t: p.time, p })), ...frees.map((f) => ({ t: f.time, f }))].sort((a, b) => toMin(a.t) - toMin(b.t));
+  const items = posts.map((p) => ({ t: p.time, p }))    // free posting times are not drawn (owner 2026-12-06)
+    .sort((a, b) => toMin(a.t) - toMin(b.t));
   const clusters = [];
   for (const it of items) {
     const c = clusters[clusters.length - 1];
@@ -337,7 +338,7 @@ function canDropIgnoringPast(slug, d) {
 }
 function timeline(posts, frees, s, e) {
   const day = cal.view === "day";
-  const [lo, hi] = hours([...posts, ...frees]);
+  const [lo, hi] = hours(posts);
   const hoursCol = h("div", { class: "tlhours" }, Array.from({ length: hi - lo }, (_, i) => h("div", { style: `height:${RH}px` }, i ? `${pad(lo + i)}:00` : "")));
   let cols;
   if (day) {
