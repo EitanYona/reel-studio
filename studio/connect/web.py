@@ -154,6 +154,35 @@ def handle(method: str, path: str, query: Any, body: Any, token_ok: bool) -> tup
                            "hint": "./studio.sh auth youtube-app (or meta-app, tiktok-app) creates the key; then ./studio.sh up"})
 
 
+# The page's CSP only allows its own images, so a channel's picture is fetched here and served from
+# /api/accounts/<id>/avatar (owner 2026-12-06: show the channel's picture once it is connected).
+AVATAR_HOSTS = ("ggpht.com", "googleusercontent.com", "ytimg.com", "fbcdn.net", "cdninstagram.com",
+                "facebook.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "ibyteimg.com", "byteimg.com")
+AVATAR_MAX = 512 * 1024
+_avatars: dict[tuple[int, str], tuple[str, bytes]] = {}
+
+
+def _avatar(acc: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+    from urllib.parse import urlsplit
+    url = acc.get("avatar_url") or ""
+    host = (urlsplit(url).hostname or "").lower()
+    if not url.startswith("https://") or not any(host == h or host.endswith("." + h) for h in AVATAR_HOSTS):
+        return _json(404, {"ok": False, "error": "no picture for this account", "hint": ""})
+    key = (int(acc["id"]), url)
+    if key not in _avatars:
+        try:
+            r = _http().get(url, follow_redirects=True)
+        except Exception:  # noqa: BLE001 - the page falls back to the platform letters
+            return _json(502, {"ok": False, "error": "could not fetch the picture", "hint": ""})
+        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        if r.status_code != 200 or not ctype.startswith("image/") or ctype == "image/svg+xml" \
+                or len(r.content) > AVATAR_MAX:
+            return _json(502, {"ok": False, "error": "the platform did not return a picture", "hint": ""})
+        _avatars[key] = (ctype, r.content)
+    ctype, body = _avatars[key]
+    return 200, {"Content-Type": ctype, "Cache-Control": "private, max-age=86400"}, body
+
+
 def _api(conn, method: str, path: str, query: Any, data: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
     if method == "GET" and path == "/api/accounts":
         return _json(200, {"ok": True, "accounts": A.list_accounts(conn)})
@@ -171,6 +200,8 @@ def _api(conn, method: str, path: str, query: Any, data: dict[str, Any]) -> tupl
     if not m:
         return _json(404, {"ok": False, "error": "not found", "hint": ""})
     aid, verb = int(m.group(1)), m.group(2)
+    if method == "GET" and verb == "avatar":
+        return _avatar(A.get(conn, aid))
     if method == "GET" and verb is None:
         acc = A.get(conn, aid)
         return _json(200, {"ok": True, "account": A.public(conn, acc), "booked": A.booked_count(conn, aid)})

@@ -898,8 +898,14 @@ async function connections() {
     { label: a.status === "paused" ? "Resume posting here" : "Pause posting here", do: () => accountDo(a, a.status === "paused" ? "resume" : "pause") },
     { label: "Choose channels…", do: () => chooseChannels(a) }, "-",
     { label: "Disconnect…", do: () => disconnect(a) }]); };
+  // the channel's picture comes through the dashboard (the CSP blocks other sites); the platform letters if it fails
+  const acctAv = (a) => { const txt = () => h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase());
+    if (!a.avatar_url || !a.id) return txt();
+    const img = h("img", { class: "av", src: `/api/accounts/${a.id}/avatar?u=${[...a.avatar_url].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`, alt: "" });
+    img.addEventListener("error", () => img.replaceWith(txt()), { once: true });
+    return img; };
   const rows = accts === null ? h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Direct Connect isn't in this build. Posts go through Postiz."), h("span"), h("span"))
-    : accts.length ? accts.map((a) => h("div", { class: "acct" }, a.avatar_url ? h("img", { class: "av", src: a.avatar_url, alt: "" }) : h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()),
+    : accts.length ? accts.map((a) => h("div", { class: "acct" }, acctAv(a),
       h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform} · Posts for ${(a.channels || []).map((x) => chName(x.slug || x.channel || x)).join(", ") || "no channel"}`)),
       h("span", { class: `tag ${a.status === "connected" ? "green" : a.status === "paused" ? "gray" : "red"}` }, a.status === "expired" ? "signed out" : a.status),
       h("span", { class: "row" }, a.status === "expired" ? h("button", { class: "btn sm primary", onclick: () => accountDo(a, "reconnect") }, "Reconnect") : null,

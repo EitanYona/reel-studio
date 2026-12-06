@@ -283,6 +283,7 @@ ol.script { padding-left: 18px; font-size: 13px; } ol.script li { margin-bottom:
 .radios small { display: block; color: var(--dim); margin-top: 2px; }
 .acct { display: grid; grid-template-columns: 28px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .acct:last-child { border-bottom: 0; }
+.acct img.av { object-fit: cover; }
 .acct .av { width: 28px; height: 28px; border-radius: 6px; background: var(--sel); display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; color: var(--text2); }
 .list { border: 1px solid var(--line); border-radius: 8px; }
 .switch { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--line2); border: 0; padding: 0; flex: 0 0 28px; }
