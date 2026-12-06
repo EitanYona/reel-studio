@@ -20,8 +20,8 @@ makes `setup.sh` use the terminal.
 
 | Screen | What you do | What runs |
 |---|---|---|
-| 01 Hello | Rocco says hi; three checks under the button | `detect` (and `auth status` when `.env` exists) |
-| 01b Your account | Email and password (twice): what opens the studio on its own address, like Postiz | kept as email + scrypt hash in `.studio-account` (mode 600), saved by `up` (`users import`), then the file is deleted |
+| 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address, like Postiz. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved by `up` (`users import`), then the file is deleted |
+| 01b Hello | Rocco says hi; three checks under the button | `detect` (and `auth status` when `.env` exists) |
 | 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page says to run `claude` in a Terminal and log in (it can open one for you) and checks again every 15 s |
 | 02b / 02c API key | Paste the key in the Terminal window the page opened; a refused key shows why and that nothing was saved | `init --llm anthropic`, `auth key` (hidden prompt, in the Terminal) |
 | 03 Your channel | One box: topic, audience, tone, what to avoid. Rephrase it, work it out with Claude in a side chat, add a website, then check "I read it as" | `idea refine --style …`, `idea chat --turns …`, `channel parse --text …`, `channel create`, `channel website <slug> <url> [--no-promote]` |

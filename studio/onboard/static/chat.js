@@ -373,7 +373,7 @@ const SCREENS = {};
 SCREENS.hello = () => {
   const checks = el("div", { class: "chk", "aria-live": "polite" }, el("span", {}, el("span", { class: "spin", style: "display:inline-block;vertical-align:-3px;margin-right:8px" }), "Checking this Mac…"));
   const resume = saved();
-  const canResume = resume && resume.screen && !["hello", "congrats", "finish", "later"].includes(resume.screen);
+  const canResume = resume && resume.screen && !["account", "hello", "congrats", "finish", "later"].includes(resume.screen);
   const btn = el("button", { class: "go", type: "button", id: "primary", disabled: true, style: "margin-bottom:40px" },
     "Get started", el("kbd", {}, "↵"));
   btn.onclick = () => helloNext();
@@ -413,10 +413,6 @@ async function checkMac(checks, btn) {
   }
 }
 function helloNext() {
-  track("onboarding_started", {});
-  go("account");
-}
-function afterAccount() {
   if (S.secrets.ANTHROPIC_API_KEY) {            // connected before: nothing to do at the Claude step
     S.ans.claude = "API key";
     S.initDone = "anthropic";
@@ -424,6 +420,9 @@ function afterAccount() {
     return go("channel");
   }
   go("claude");
+}
+function afterAccount() {
+  go("hello");
 }
 function pickUp(r) {
   for (const k of KEEP) if (r[k] !== undefined) S[k] = r[k];
@@ -434,7 +433,7 @@ function pickUp(r) {
   go(to, false);
 }
 
-// 01b Your account: the email and password that open the studio on its own address (and sign in there).
+// 01 Your account, the first screen (like signing up): the email and password that open the studio on its own address (and sign in there).
 // The studio isn't running yet: the setup server keeps only the email and a hash (.studio-account) and
 // `./studio.sh up` saves it. The password never stays in this page or in its saved state.
 SCREENS.account = () => {
@@ -444,10 +443,14 @@ SCREENS.account = () => {
   const pw = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "Password (at least 10 characters)", "aria-label": "Password" });
   const pw2 = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "The same password again", "aria-label": "Password again" });
   const done = S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null;
-  const { holder } = screen({ q: "First, your studio account.",
-    help: "You'll use this email and password to open your studio from anywhere, on your phone too. Only you (and the people you add later) can get in.",
+  const resume = saved();
+  const canResume = !S.history.length && resume && resume.screen && !["account", "hello", "congrats", "finish", "later"].includes(resume.screen);
+  if (!S.history.length) track("onboarding_started", {});
+  const { holder } = screen({ q: "Create your studio account.",
+    help: "This email and password open your studio from anywhere, on your phone too. Only you (and the people you add later) can get in.",
     body: [el("div", { style: "display:grid;gap:10px;max-width:420px" }, email, pw, pw2, done)],
-    primary: { label: S.ans.account ? "Continue" : "Create my account", fn: () => submit() } });
+    primary: { label: S.ans.account ? "Continue" : "Create my account", fn: () => submit() },
+    secondary: canResume ? [el("button", { class: "ghost", type: "button", onclick: () => pickUp(resume) }, "Pick up where you left off")] : [] });
   setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
   async function submit() {
     holder.querySelectorAll(".err").forEach((n) => n.remove());
@@ -1548,5 +1551,5 @@ SCREENS.connected = () => {
     S.history = [];
     track("onboarding_started", { mode: MODE });
     go("channel", false);
-  } else go("hello", false);
+  } else go("account", false);
 })();
