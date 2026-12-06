@@ -331,7 +331,7 @@ function wave() { return el("span", { class: "wave", "aria-hidden": "true" }, [6
 // The free narrator's voices and their samples, fetched once in the background as soon as the voice
 // screen shows: one `voices sample` for all six (each `studio` command starts a container, so one call
 // instead of one per play button), and each MP3 loaded by the browser so play starts at once.
-let kokoroList = null, kokoroSamples = null;
+let kokoroList = null, kokoroSamples = null, kokoroFailed = false;
 const voiceFiles = {}, voiceAudio = {};
 function kokoroVoices() {
   if (!kokoroList) kokoroList = (S.voices ? Promise.resolve(S.voices) : quick("voices", {}).then((r) => (S.voices = r.voices || [])))
@@ -355,11 +355,11 @@ function preloadKokoro() {
       voiceAudio[s.file] = au;
     }
     return voiceFiles;
-  }).catch((e) => { kokoroSamples = null; throw e; });
+  }).catch((e) => { kokoroSamples = null; kokoroFailed = true; throw e; });
   return kokoroSamples;
 }
 async function voiceFile(id) {           // the preloaded sample, or one made now when the preload failed
-  try { await preloadKokoro(); } catch (_) { /* made below */ }
+  if (!kokoroFailed) { try { await preloadKokoro(); } catch (_) { /* made below */ } }
   if (voiceFiles[id]) return voiceFiles[id];
   const f = (((await quick("voice_sample", { voices: [id] })).samples || [])[0] || {}).file;
   if (f) voiceFiles[id] = f;
@@ -986,7 +986,7 @@ SCREENS.kokoro = () => {
     const vs = shownVoices(S.voices);
     list.replaceChildren(...vs.map((v) => {
       const row = el("div", { class: "voice" + (a.voice === v.id ? " sel" : "") });
-      const ready = !!voiceFiles[v.id];
+      const ready = !!voiceFiles[v.id] || kokoroFailed;
       const play = el("button", { class: "play" + (ready ? "" : " loading"), type: "button", "aria-label": ready ? `Play ${v.name}` : `Play ${v.name} (loading)`,
         "aria-busy": ready ? null : "true", html: ICON.play, onclick: async (e) => {
         e.stopPropagation();
