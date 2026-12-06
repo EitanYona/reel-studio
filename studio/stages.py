@@ -523,10 +523,15 @@ def voice(ctx: StageContext) -> None:
         words = voice_dialogue(ctx.tts, lines, vmap, float(cfg.get("speed", 1.0)),
                                float(cfg.get("gap_seconds", 0.25)), audio)
         meta["voices"] = vmap
+        characters = sum(len(text) for _, text in speaker_groups(lines))
     else:
         narration = " ".join(line["say"].strip() for line in lines)
         words = ctx.tts.synthesize(text=narration, voice=cfg.get("name", ""),
                                    speed=float(cfg.get("speed", 1.0)), out_path=audio)
+        characters = len(narration)
+    if ctx.add_cost:        # the characters sent to the voice provider, priced (docs/costs.md)
+        from studio import ledger
+        ctx.add_cost(ledger.tts_usage(ctx.settings, characters))
     ctx.save_artifact(kind_of(ctx.stage), {"voice.mp3": audio,
                                            "words.json": _write_json(ctx, "words.json", words)},
                       {"words": len(words), "seconds": words[-1]["end"] if words else 0, **meta})

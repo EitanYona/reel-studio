@@ -30,6 +30,8 @@ llm:
 
 tts:
   provider: ${TTS_PROVIDER:-kokoro}      # kokoro | openai | elevenlabs | fake (fake = silent audio with even word timings)
+  prices_usd_per_1k_chars:               # only for the cost table (docs/costs.md); a provider with no row counts 0
+    elevenlabs: 0.08                     # eleven_v3 / multilingual list price; flash/turbo are 0.04
   url: ${KOKORO_URL:-http://kokoro:8880}
   openai:                                # any OpenAI-compatible speech API, docs/providers/tts.md
     base_url: ${OPENAI_BASE_URL:-}       # empty = https://api.openai.com/v1

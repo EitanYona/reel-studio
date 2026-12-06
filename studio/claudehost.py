@@ -63,7 +63,7 @@ def check(run: Callable[..., Any] | None = None, which: Callable[[], str | None]
         return {"signed_in": False, "installed": False,
                 "detail": "Claude Code is not installed on this computer",
                 "fix": "install it (https://claude.com/claude-code), run `claude` in a Terminal and log in"}
-    args = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
+    args = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
             "--model", "haiku", "Reply with the single word: ready"]
     try:
         with tempfile.TemporaryDirectory(prefix="claude-check-") as cwd:
@@ -101,7 +101,7 @@ def command(req: dict[str, Any], exe: str) -> list[str]:
     web = bool(req.get("web"))
     tools = "WebSearch,WebFetch" if web else ""
     args = [exe, "-p", "--output-format", "json", "--tools", tools,
-            *(["--allowedTools", tools] if web else []), "--strict-mcp-config",
+            *(["--allowedTools", tools] if web else []), "--strict-mcp-config", "--setting-sources", "",
             "--model", req["model"]]
     if req.get("effort"):
         args += ["--effort", str(req["effort"])]

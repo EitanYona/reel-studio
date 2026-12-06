@@ -156,6 +156,7 @@ never appear in any output.
 | [`video add`](#video-add) | Add a video you made yourself to a channel; it is booked like any other | stack |
 | [`video list`](#video-list) | Every video: title, channel, stage, post time, goes to, length, cost | stack |
 | [`budget set`](#budget-set) | Set the daily spend limit (all lines, or one channel) | plain |
+| [`budget report`](#budget-report) | What was spent, and what one finished video costs all in | stack |
 | [`view save`](#view-save) | Save (or replace) a named view | stack |
 | [`view list`](#view-list) | Saved views | stack |
 | [`view delete`](#view-delete) | Delete a saved view | stack |
@@ -2192,6 +2193,22 @@ Writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in the channe
 |---|---|---|---|---|
 | `--daily` | yes |  |  | US dollars a day |
 | `--channel` |  |  |  | only this channel |
+
+### budget report
+
+What was spent, and what one finished video costs all in.
+
+Every paid call (Claude, voice) by stage, the CPU time per step, and the cost per finished video: everything spent in the window, plus the server, divided by the videos finished (docs/costs.md).
+
+```sh
+./studio.sh budget report [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--days` |  | `7` |  | how many days back (default 7) |
+| `--channel` |  |  |  | only this channel |
+| `--server-usd-per-day` |  |  |  | what the machine costs a day, to add it |
 
 ### view save
 

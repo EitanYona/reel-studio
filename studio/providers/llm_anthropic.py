@@ -79,7 +79,7 @@ class AnthropicLLM:
         extra: dict[str, Any] = {"tools": tools} if tools else {}
         if timeout:
             extra["timeout"] = timeout
-        inp_total = out_total = 0
+        inp_total = out_total = read_total = write_total = 0
         try:
             for _ in range(MAX_CONTINUES + 1):
                 msg = self.client.beta.messages.create(
@@ -95,6 +95,8 @@ class AnthropicLLM:
                 )
                 inp_total += msg.usage.input_tokens
                 out_total += msg.usage.output_tokens
+                read_total += int(getattr(msg.usage, "cache_read_input_tokens", 0) or 0)
+                write_total += int(getattr(msg.usage, "cache_creation_input_tokens", 0) or 0)
                 if progress:
                     from studio.providers.llm_claude_code import tool_step
                     for b in msg.content or []:
@@ -135,5 +137,11 @@ class AnthropicLLM:
         used_model = getattr(msg, "model", None) or model
         price = self.prices.get(used_model) or self.prices.get(model) or {}
         inp, out = inp_total, out_total
-        usd = (inp * price.get("input", 0) + out * price.get("output", 0)) / 1_000_000
-        return LLMResult(data=data, model=used_model, input_tokens=inp, output_tokens=out, usd=usd)
+        # input_tokens from the API counts neither cache reads nor writes; those have their own rates
+        rate = price.get("input", 0)
+        usd = (inp * rate + out * price.get("output", 0)
+               + read_total * price.get("cache_read", rate * 0.1)
+               + write_total * price.get("cache_write", rate * 1.25)) / 1_000_000
+        return LLMResult(data=data, model=used_model, input_tokens=inp + read_total + write_total,
+                         output_tokens=out, usd=usd, cache_read_tokens=read_total,
+                         cache_write_tokens=write_total)

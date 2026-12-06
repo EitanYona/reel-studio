@@ -42,9 +42,11 @@ class Word(TypedDict):
 class LLMResult:
     data: dict[str, Any]   # parsed JSON matching the requested schema
     model: str
-    input_tokens: int
+    input_tokens: int      # all input tokens, cache reads and writes included
     output_tokens: int
     usd: float             # estimated from settings llm.prices_usd_per_mtok, 0 when unknown
+    cache_read_tokens: int = 0     # part of input_tokens read from the prompt cache
+    cache_write_tokens: int = 0    # part of input_tokens written to the prompt cache
 
 
 @dataclass
@@ -53,9 +55,20 @@ class AgentResult:
     text: str              # the agent's final report
     session_id: str        # resume the same agent with Agent.run(resume=session_id)
     model: str
-    input_tokens: int
+    input_tokens: int      # all input tokens, cache reads and writes included
     output_tokens: int
     usd: float
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+@dataclass
+class TTSUsage:
+    """What one voice stage sent to the text-to-speech provider (a row in costs, kind tts)."""
+    provider: str
+    model: str
+    characters: int
+    usd: float             # characters x tts.prices_usd_per_1k_chars, 0 when unknown
 
 
 @dataclass
@@ -163,7 +176,7 @@ class StageContext:
     # filled by the worker:
     load_artifact: Any = None      # (kind) -> (meta: dict, files: dict[name, Path]) | None
     save_artifact: Any = None      # (kind, files: dict[name, Path], meta: dict) -> None
-    add_cost: Any = None           # (LLMResult) -> None
+    add_cost: Any = None           # (LLMResult | AgentResult | TTSUsage) -> None
     notify: Any = None             # (event: str, text: str, video: Path | None = None) -> None, never raises
     conn: Any = None               # psycopg connection, for stages that keep their own rows (publish)
     spawn_episodes: Any = None     # (outline: dict) -> list[int]: queue one story per later episode

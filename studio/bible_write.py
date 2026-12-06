@@ -162,8 +162,9 @@ def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, epi
     if int(episodes) < 1:
         raise BibleError("a season needs at least one episode")
     if llm is None:
+        from studio import ledger
         from studio.providers import make_claude
-        llm = make_claude(settings)
+        llm = ledger.recorded(make_claude(settings), settings, "bible", channel)
     model, effort = topics._models(settings)
     prompt = stages.fill(template(settings, channel), values(
         settings, channel, season=season, episodes=episodes, premise=premise, reference_text=reference_text,

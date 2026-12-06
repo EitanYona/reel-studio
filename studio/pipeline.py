@@ -168,14 +168,17 @@ def load_artifacts(conn: psycopg.Connection, story_id: int) -> dict[str, dict[st
 
 
 def cost_today(conn: psycopg.Connection) -> float:
+    """Claude spend today (llm and agent rows, stories or not); voice is reported, not limited."""
     row = conn.execute("select coalesce(sum(usd), 0) as usd from costs"
-                       " where created_at >= current_date").fetchone()
+                       " where created_at >= current_date and kind in ('llm', 'agent')").fetchone()
     return float(row["usd"])
 
 
 def channel_cost_today(conn: psycopg.Connection, channel: str) -> float:
-    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c join stories s on s.id = c.story_id"
-                       " where s.channel = %s and c.created_at >= current_date", (channel,)).fetchone()
+    """Claude spend today on this channel: its stories, and its calls with no story (research, ideas)."""
+    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c left join stories s on s.id = c.story_id"
+                       " where coalesce(s.channel, c.channel) = %s and c.created_at >= current_date"
+                       " and c.kind in ('llm', 'agent')", (channel,)).fetchone()
     return float(row["usd"])
 
 

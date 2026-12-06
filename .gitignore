@@ -21,3 +21,7 @@ previews/
 channels/*
 !channels/demo/
 .setup-done
+
+# cost lab run outputs (scripts/costlab)
+scripts/costlab/runs/
+*.profraw

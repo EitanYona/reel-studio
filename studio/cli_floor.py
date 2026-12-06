@@ -6,6 +6,7 @@ stopping a video, the spend limit and saved calendar views (docs/dashboard.md).
   topics move <slug> <idea> --to N   the Up next order (1 = made next)
   story approve|redo|stop|retry <id>
   budget set --daily USD [--channel slug]
+  budget report [--days N] [--channel slug] [--server-usd-per-day USD]
   view save|list|delete
 
 The dashboard calls the same functions (studio/dashboard/server.py)."""
@@ -451,6 +452,27 @@ def _run(args, out: Out, settings, channels, conn) -> int:
         out.set(**res)
         out.say(f"daily limit {'for ' + args.channel if args.channel else 'for all lines'}: ${args.daily:g} ({res['file']})")
         return 0
+    if c == "budget_report":
+        from studio import ledger
+        res = ledger.report(conn, args.days, args.channel, args.server_usd_per_day)
+        out.set(**res)
+        made, per = res["videos_finished"], res["per_finished_video"]
+        out.say(f"last {res['days']} days{' on ' + args.channel if args.channel else ''}: ${res['total_usd']:.2f} spent"
+                f" (${res['no_story_usd']:.2f} of it outside videos: research, ideas, bibles)"
+                + (f", server ${res['server_usd']:.2f}" if res["server_usd"] else ""))
+        if made:
+            out.say(f"{made} videos finished: ${res['all_in_per_video']:.3f} each, all in"
+                    f" (${per['mean']:.3f} recorded on the video itself, median ${per['median']:.3f}, max ${per['max']:.3f})")
+        else:
+            out.say("no video finished in that time")
+        for r in res["by_stage"]:
+            what = f"{r['characters']} characters" if r["kind"] == "tts" else (
+                f"{r['input_tokens']} in ({r['cache_read_tokens']} cache read, {r['cache_write_tokens']} cache write),"
+                f" {r['output_tokens']} out")
+            out.say(f"  {r['kind']:<6}{r['stage']:<12}{r['calls']:>5} calls  ${r['usd']:>8.3f}  {what}")
+        for r in res["compute"]:
+            out.say(f"  cpu   {r['role']:<12}{r['jobs']:>5} jobs   {r['cpu_seconds']:>8.0f} CPU s  {r['wall_seconds']:>8.0f} s")
+        return 0
     if c == "view_save":
         res = view_save(conn, args.name, args.filters, args.page)
         out.set(view=res)
@@ -531,12 +553,19 @@ def add_parsers(sub, leaf) -> None:
     ssub.metavar = "{" + ",".join(ssub.choices) + "}"
 
     bd = sub.add_parser("budget", help="The daily spend limit")
-    bsub = bd.add_subparsers(dest="budget_cmd", required=True, metavar="{set}")
+    bsub = bd.add_subparsers(dest="budget_cmd", required=True, metavar="{set,report}")
     p = cmd(leaf(bsub, "set", cmd_floor, "Set the daily spend limit (all lines, or one channel)",
                  "Writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in the channel's channel.yaml."),
             "budget")
     p.add_argument("--daily", type=float, required=True, help="US dollars a day")
     p.add_argument("--channel", help="only this channel")
+    p = cmd(leaf(bsub, "report", cmd_floor, "What was spent, and what one finished video costs all in",
+                 "Every paid call (Claude, voice) by stage, the CPU time per step, and the cost per finished video:"
+                 " everything spent in the window, plus the server, divided by the videos finished (docs/costs.md)."),
+            "budget_report")
+    p.add_argument("--days", type=int, default=7, help="how many days back (default 7)")
+    p.add_argument("--channel", help="only this channel")
+    p.add_argument("--server-usd-per-day", type=float, default=0.0, help="what the machine costs a day, to add it")
 
     vw = sub.add_parser("view", help="Saved views of the publishing calendar")
     wsub = vw.add_subparsers(dest="view_cmd", required=True, metavar="{save,list,delete}")
