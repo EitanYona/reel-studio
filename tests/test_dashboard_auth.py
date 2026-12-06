@@ -140,7 +140,6 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     assert code == 200 and b'/static/login.js?v=' in page and hdrs["Cache-Control"].startswith("private")
     assert call(port, "/static/login.js?v=abc")[0] == 200
     assert call(port, "/", host="evil.example.com")[0] == 403
-    assert call(port, "/", host="localhost:4020")[0] == 200            # this computer stays open
 
     state = json.loads(call(port, "/auth/state")[2])
     assert state["users"] == 0 and state["local"] is False and state["signed_in"] is False
@@ -167,6 +166,26 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     code, hdrs, _ = call(port, "/auth/logout", method="POST", body={}, headers={"Cookie": cookie})
     assert code == 200 and "Max-Age=0" in hdrs["Set-Cookie"]
     assert call(port, "/", headers={"Cookie": cookie})[0] == 303
+
+
+@needs_db
+def test_this_computer_makes_the_account_first(server, conn):  # noqa: F811
+    """A new studio opens on the first-account form, even on this computer; after it, this computer is open."""
+    port, local = server, "localhost:4020"
+    code, hdrs, _ = call(port, "/", host=local)
+    assert code == 303 and hdrs["Location"] == "/login"
+    code, hdrs, _ = call(port, "/calendar?m=1", host=local)
+    assert code == 303 and hdrs["Location"].startswith("/login?next=%2Fcalendar")
+    code, _, out = call(port, "/api/status", host=local)
+    assert code == 401 and "account" in json.loads(out)["error"]
+    assert call(port, "/login", host=local)[0] == 200
+    assert call(port, "/static/login.js", host=local)[0] == 200
+    state = json.loads(call(port, "/auth/state", host=local)[2])
+    assert state["users"] == 0 and state["local"] is True             # login.js shows the setup form
+    code, _, _ = call(port, "/auth/setup", host=local, method="POST", body={"email": "o@example.com", "password": PW})
+    assert code == 200
+    assert call(port, "/", host=local)[0] == 200                       # open from now on, no sign-in
+    assert call(port, "/api/hello", host=local)[0] == 200
 
 
 @needs_db

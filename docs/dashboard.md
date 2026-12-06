@@ -10,6 +10,14 @@ Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.s
 > It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
 > login, VPN or tunnel in front of it.
 
+**First visit.** Until the studio has an account, every page goes to **Create your account**
+(`/login`), on this computer too. `./setup.sh` makes the account in its chat, so after setup the page
+opens straight away; a scripted setup (`./setup.sh --yes`) leaves it for this first visit.
+
+**The demo channel.** The shipped sample channel (`channels/demo`, *Tiny Facts*) is not listed while it
+is off and has made no videos, so a new studio shows only the channels you made. Turn it on with
+`./studio.sh channel on demo` to try it; from then on it is listed like any other.
+
 The page is read-write. Everything it changes, it changes through the same functions and `./studio.sh`
 commands as the command line, so the page and the CLI always agree. Schedule changes made on the page are
 logged with `by='you'` and can be undone (`./studio.sh post changes`, `post undo`).
@@ -32,7 +40,7 @@ There is no login, so the page protects its writes itself:
 
 To open the dashboard from anywhere, put it on the address of your Cloudflare tunnel (the one sign-ins
 already use, say `https://studio.yourdomain.com`). There it asks for an email and password, like Postiz;
-on this computer `http://localhost:4020` stays open without a login. In Claude Code, `/dashboard-domain`
+on this computer `http://localhost:4020` stays open without a login once the first account exists. In Claude Code, `/dashboard-domain`
 walks you through all of it.
 
 1. Make your account. The setup chat (`./setup.sh`) asks for it first, before anything else: it keeps only the
