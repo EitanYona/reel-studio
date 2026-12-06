@@ -361,9 +361,22 @@ function offCard(anchor, c, ideas) {
 function ideaCard(anchor, c, t, n) {
   if (t.series) return popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · a series keeps its episode order.`));
   popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · idea ${n + 1} in line`),
-    h("div", { class: "acts" }, n > 0 ? h("button", { class: "btn", onclick: async () => { await attempt(() => post("/api/topics/move", { channel: c.slug, topic: t.topic, to: 1 }), "It is made next."); refresh(); } }, "Make it next") : null,
+    h("div", { class: "acts" }, h("button", { class: "btn primary", onclick: () => makeNow(c, t.topic) }, "Make it now"),
+      n > 0 ? h("button", { class: "btn", onclick: async () => { await attempt(() => post("/api/topics/move", { channel: c.slug, topic: t.topic, to: 1 }), "It is made next."); refresh(); } }, "Make it next") : null,
       h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: "Remove this idea?", text: t.topic, ok: "Remove" })) { await attempt(() => post("/api/topics/cancel", { channel: c.slug, topic: t.topic }), "Removed."); refresh(); } } }, "Remove")),
     h("p", { class: "faint small" }, "Ideas can't go on the calendar: only finished videos get a time."));
+}
+// Start a video on this idea right away (./studio.sh story add), without waiting for the line's next
+// turn. It counts toward the line's pace like any video the line starts, so a later one waits.
+async function makeNow(c, topic) {
+  const fm = c.formats?.[0] || {};
+  const pace = fm.per_day ? `${fm.per_day} a day` : fm.per_week ? `${fm.per_week} a week` : null;
+  if (!(await confirmBox({ title: "Make it now?", ok: "Make it now",
+    text: `"${topic}" starts now and goes to Making.${pace ? ` It counts toward the line's pace (${pace}), so the line starts one fewer later.` : ""}` }))) return;
+  const r = await attempt(() => run(["story", "add", c.slug, topic]), "Started. It's in Making now.");
+  if (!r) return;
+  await refresh();
+  if (c.skill && typeof agentCheck === "function") agentCheck();   // a skill line renders on agent workers
 }
 // What a video in Making is doing this minute, for its card: a worker is on it (run), it waits for
 // a free worker (line), or something holds it (wait). The card's dot and bar show it at a glance.

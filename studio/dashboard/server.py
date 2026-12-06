@@ -97,7 +97,7 @@ RUNNABLE = {
     "post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
     "post frames", "post cover", "post caption", "post show", "post list", "post swap", "post shift", "post duplicate",
     "post delete", "post platforms", "post settings", "post preview", "post send",
-    "story approve", "story redo", "story stop", "story retry",
+    "story add", "story approve", "story redo", "story stop", "story retry",
     "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
     "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
     "notify status", "notify events", "notify test", "publish status", "needs list", "video list",
