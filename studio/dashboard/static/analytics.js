@@ -1,0 +1,190 @@
+// Analytics: how the posted videos and the connected accounts are doing (studio/analytics.py).
+// The page (#/analytics), the channel page's Analytics tab and the Performance block on a post.
+(() => {
+  const { h, api, chName, when } = RS;
+  const PLATS = [["youtube", "YouTube"], ["instagram", "Instagram"], ["facebook", "Facebook"], ["tiktok", "TikTok"]];
+  const PNAME = Object.fromEntries(PLATS);
+  const n = (v) => (v == null ? "—" : Number(v).toLocaleString("en-US"));
+  const short = (v) => (v == null ? "—" : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}K` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : String(v));
+  const pct = (v) => (v == null ? "—" : `${v}%`);
+  const pdot = (p) => h("span", { class: `pdot p-${p}` });
+
+  RS.an = RS.an || { days: 30, channel: "", platform: "", sort: "posted", dir: -1, cache: {} };
+  async function load(q) {
+    const key = new URLSearchParams(q).toString();
+    const hit = RS.an.cache[key];
+    if (hit && Date.now() - hit.at < 120000) return hit.data;      // the 15 s refresh doesn't refetch
+    const data = await api(`/api/analytics?${key}`).catch((e) => ({ error: e.message }));
+    if (!data.error) RS.an.cache[key] = { at: Date.now(), data };
+    return data;
+  }
+
+  // Stacked bars: views of the videos posted each day, one colour per platform.
+  function bars(daily) {
+    const W = 760, H = 180, top = 10, bottom = 24, left = 40;
+    const max = Math.max(1, ...daily.map((d) => PLATS.reduce((a, [k]) => a + (d[k] || 0), 0)));
+    const step = (W - left) / daily.length, bw = Math.max(2, Math.min(26, step - 4));
+    const y = (v) => top + (H - top - bottom) * (1 - v / max);
+    const kids = [];
+    [0, 0.5, 1].forEach((f) => {
+      kids.push(h("line", { x1: left, x2: W, y1: y(max * f), y2: y(max * f), class: "grid" }));
+      kids.push(h("text", { x: left - 6, y: y(max * f) + 4, "text-anchor": "end", class: "ax" }, short(Math.round(max * f))));
+    });
+    daily.forEach((d, i) => {
+      let acc = 0;
+      const x = left + i * step + (step - bw) / 2;
+      PLATS.forEach(([k, name]) => {
+        const v = d[k] || 0;
+        if (!v) return;
+        kids.push(h("rect", { x, y: y(acc + v), width: bw, height: Math.max(1, y(acc) - y(acc + v)), class: `bar p-${k}` },
+          h("title", {}, `${d.day} · ${name}: ${n(v)} views`)));
+        acc += v;
+      });
+      if (daily.length <= 31 ? i % Math.ceil(daily.length / 10) === 0 : i % 14 === 0)
+        kids.push(h("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle", class: "ax" }, d.day.slice(5).replace("-", "/")));
+    });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "anchart");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Views of the videos posted each day, by platform");
+    const ns = (el) => {                          // h() makes HTML elements; the chart needs SVG ones
+      const s = document.createElementNS("http://www.w3.org/2000/svg", el.tagName.toLowerCase());
+      for (const a of el.attributes) s.setAttribute(a.name, a.value);
+      for (const c of el.childNodes) s.appendChild(c.nodeType === 1 ? ns(c) : c.cloneNode());
+      return s;
+    };
+    kids.forEach((k) => svg.appendChild(ns(k)));
+    return svg;
+  }
+
+  function legend(daily) {
+    const used = PLATS.filter(([k]) => daily.some((d) => d[k]));
+    return h("div", { class: "anlegend" }, (used.length ? used : PLATS.slice(0, 1)).map(([k, w]) => h("span", {}, pdot(k), w)));
+  }
+
+  function needsNote(accounts) {
+    const gaps = (accounts || []).filter((a) => a.missing);
+    if (!gaps.length) return null;
+    return h("div", { class: "note" }, h("b", {}, "Some numbers need more access. "),
+      gaps.map((a, i) => [i ? " · " : "", `${PNAME[a.platform] || a.platform} ${a.handle}: ${a.missing.unlocks}`]),
+      ". Reconnect the account in ", h("a", { href: "#/settings/connections" }, "Connections"), " once reel-studio asks for it.");
+  }
+
+  function videoTable(vids, opts = {}) {
+    const t = RS.an;
+    const rows = vids.slice().sort((a, b) => {
+      const x = a[t.sort] ?? -1, y = b[t.sort] ?? -1;
+      return (x > y ? 1 : x < y ? -1 : 0) * t.dir;
+    });
+    const col = (k, w, cls) => h("th", { class: cls, onclick: () => { t.dir = t.sort === k ? -t.dir : -1; t.sort = k; opts.redo?.(); } },
+      w, t.sort === k ? (t.dir < 0 ? " ↓" : " ↑") : "");
+    const by = (v, k) => (v.platforms || []).find((p) => p.platform === k);
+    const shown = PLATS.filter(([k]) => vids.some((v) => by(v, k)));
+    RS.peekList = rows.map((v) => ({ post: v.post_id }));
+    return h("div", { class: "tblwrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, col("title", "Video"), opts.channel ? null : col("channel", "Channel"), col("posted", "Posted"),
+        shown.map(([k, w]) => h("th", { class: "num" }, w)), col("views", "Views", "num"), col("likes", "Likes", "num"),
+        col("comments", "Comments", "num"), col("engagement", "Engagement", "num"))),
+      h("tbody", {}, rows.map((v, i) => h("tr", { tabindex: "0", onclick: () => RS.openPeek(RS.peekList[i]),
+        onkeydown: (e) => { if (e.key === "Enter") RS.openPeek(RS.peekList[i]); } },
+        h("td", {}, v.title), opts.channel ? null : h("td", {}, chName(v.channel)), h("td", {}, when(v.posted)),
+        shown.map(([k]) => { const p = by(v, k); return h("td", { class: "num" }, p ? (p.views != null ? n(p.views) : p.likes != null ? `${n(p.likes)} ♥` : "—") : ""); }),
+        h("td", { class: "num" }, n(v.views)), h("td", { class: "num" }, n(v.likes)), h("td", { class: "num" }, n(v.comments)),
+        h("td", { class: "num" }, pct(v.engagement)))))));
+  }
+
+  function groupTable(rows, key, label) {
+    return h("div", { class: "tblwrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, label), h("th", { class: "num" }, "Videos"), h("th", { class: "num" }, "Views"),
+        h("th", { class: "num" }, "Avg views"), h("th", { class: "num" }, "Likes"), h("th", { class: "num" }, "Comments"))),
+      h("tbody", {}, rows.map((r) => h("tr", { onclick: () => {
+        if (key === "channel") location.hash = `#/channel/${r.channel}/analytics`;
+        else { RS.an.platform = r.platform; RS.render(); } } },
+        h("td", {}, key === "platform" ? [pdot(r.platform), PNAME[r.platform] || r.platform] : (r.name || chName(r.channel))),
+        h("td", { class: "num" }, n(r.videos)), h("td", { class: "num" }, n(r.views)), h("td", { class: "num" }, n(r.avg_views)),
+        h("td", { class: "num" }, n(r.likes)), h("td", { class: "num" }, n(r.comments)))))));
+  }
+
+  function accountTable(accounts) {
+    return h("div", { class: "tblwrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", {}, "Posts for"), h("th", { class: "num" }, "Followers"),
+        h("th", { class: "num" }, "This week"), h("th", { class: "num" }, "Account views"), h("th", {}, "Read"))),
+      h("tbody", {}, accounts.map((a) => h("tr", { onclick: () => { location.hash = "#/settings/connections"; } },
+        h("td", {}, pdot(a.platform), `${PNAME[a.platform] || a.platform} · ${a.handle}`),
+        h("td", {}, (a.channels || []).map(chName).join(", ") || "—"),
+        h("td", { class: "num" }, n(a.followers)),
+        h("td", { class: `num${a.followers_week > 0 ? " up" : a.followers_week < 0 ? " down" : ""}` },
+          a.followers_week == null ? "—" : `${a.followers_week > 0 ? "+" : ""}${n(a.followers_week)}`),
+        h("td", { class: "num" }, n(a.views)),
+        h("td", { class: "dim" }, a.status !== "connected" ? "signed out" : a.missing && a.followers == null ? `needs ${a.missing.scope}` : a.read || "not yet"))))));
+  }
+
+  // The whole view, for all channels or one (opts.channel).
+  async function view(opts = {}) {
+    const box = h("div", { class: "analytics" }, h("p", { class: "dim" }, "Loading…"));
+    const t = RS.an;
+    const q = { days: t.days };
+    if (opts.channel || t.channel) q.channel = opts.channel || t.channel;
+    if (t.platform) q.platform = t.platform;
+    const d = await load(q);
+    if (d.error) { box.replaceChildren(h("div", { class: "alert" }, d.error)); return box; }
+    const redo = async () => box.replaceWith(await view(opts));
+    const sel = (label, value, items, set) => h("select", { class: "dd", "aria-label": label, onchange: (e) => { set(e.target.value); redo(); } },
+      items.map(([v, w]) => h("option", { value: v, selected: String(value) === String(v) }, w)));
+    const filters = h("div", { class: "filters" },
+      sel("Period", t.days, [[7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"]], (v) => { t.days = +v; }),
+      opts.channel ? null : sel("Channel", t.channel, [["", "Channel: all"], ...(RS.data.channels || []).map((c) => [c.slug, c.name])], (v) => { t.channel = v; }),
+      sel("Platform", t.platform, [["", "Platform: all"], ...PLATS], (v) => { t.platform = v; }),
+      h("span", { class: "sp" }),
+      h("span", { class: "faint small" }, d.last_run ? `Read ${when(d.last_run.at)} · once a day` : "Not read yet: the studio reads the accounts once a day"));
+    const T = d.totals || {};
+    const fig = (label, value, hint) => h("div", { class: "fig", title: hint || "" }, h("span", {}, label), h("b", {}, value));
+    const figs = h("div", { class: "figs anfigs" }, fig("Views", short(T.views)), fig("Likes", short(T.likes)), fig("Comments", short(T.comments)),
+      fig("Engagement", pct(T.engagement), "likes, comments, shares and saves per 100 views"), fig("Videos posted", n(T.videos)), fig("Avg views a video", short(T.avg_views)));
+    const nothing = !d.videos.length && !(d.accounts || []).length;
+    const fill = (...kids) => box.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+    fill(filters, needsNote(d.accounts),
+      nothing ? h("div", { class: "empty" }, h("b", {}, "No numbers yet"),
+        h("p", {}, "Connect an account in ", h("a", { href: "#/settings/connections" }, "Connections"), ". Once videos are live, the studio reads their views, likes and comments every day.")) : [
+        figs,
+        h("h2", { class: "sub" }, "Views by posting day"), h("p", { class: "faint small", style: "margin:-4px 0 8px" }, "Today's views of the videos posted each day."),
+        h("div", { class: "anbox" }, bars(d.daily || []), legend(d.daily || [])),
+        opts.channel ? null : h("div", { class: "ancols" },
+          h("div", {}, h("h2", { class: "sub" }, "By channel"), groupTable(d.by_channel || [], "channel", "Channel")),
+          h("div", {}, h("h2", { class: "sub" }, "By platform"), groupTable(d.by_platform || [], "platform", "Platform"))),
+        h("h2", { class: "sub" }, "Videos"),
+        d.videos.length ? videoTable(d.videos, { channel: opts.channel, redo }) : h("p", { class: "dim" }, "No live videos in this period."),
+        h("div", { class: "tfoot" }, h("span", {}, `${d.videos.length} videos · click one to open it`), h("span", {}, "")),
+        (d.accounts || []).length ? [h("h2", { class: "sub" }, "Accounts"), accountTable(d.accounts)] : null]);
+    return box;
+  }
+
+  RS.analyticsView = view;
+  RS.analyticsPage = async () => h("div", {}, RS.topbarFor("Analytics"),
+    h("div", { class: "page" }, h("h1", { class: "title" }, "Analytics"),
+      h("p", { class: "lede" }, "How every posted video and every connected account is doing, read from the accounts reel-studio posts to."),
+      await view()));
+
+  // Performance block on a post: each platform's numbers against the channel's typical video.
+  RS.postPerformance = (postId) => {
+    const box = h("div", { class: "perf" }, h("span", { class: "dim small" }, "Loading…"));
+    api(`/api/analytics/posts/${postId}`).then((d) => {
+      const live = (d.platforms || []).filter((p) => p.status === "live");
+      if (!live.length) { box.replaceChildren(h("span", { class: "dim small" }, "Numbers come once the video is live.")); return; }
+      box.replaceChildren(...live.map((p) => {
+        const vs = p.views != null && p.typical_views ? p.views / p.typical_views : null;
+        const cell = (label, v) => h("div", {}, h("span", {}, label), h("b", {}, n(v)));
+        return h("div", { class: "perfrow" },
+          h("div", { class: "perfhead" }, pdot(p.platform), h("b", {}, PNAME[p.platform] || p.platform), h("span", { class: "dim small" }, ` ${p.handle}`),
+            h("span", { class: "sp" }), p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener", class: "small" }, "Open ↗") : null),
+          p.read ? h("div", { class: "perfnums" }, cell("Views", p.views), cell("Likes", p.likes), cell("Comments", p.comments),
+            p.shares != null ? cell("Shares", p.shares) : null, p.saves != null ? cell("Saves", p.saves) : null)
+            : h("p", { class: "dim small" }, "Not read yet: the studio reads it within a day."),
+          vs != null ? h("p", { class: `small ${vs >= 1 ? "up" : "dim"}` }, `${vs >= 1 ? `${vs.toFixed(1)}×` : `${Math.round(vs * 100)}% of`} the channel's typical ${PNAME[p.platform]} video (${n(p.typical_views)} views)`) : null,
+          p.missing ? h("p", { class: "faint small" }, `${p.missing.unlocks} need ${p.missing.scope}: reconnect the account once reel-studio asks for it.`) : null);
+      }));
+    }).catch((e) => box.replaceChildren(h("span", { class: "err small" }, e.message)));
+    return box;
+  };
+})();

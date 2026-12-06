@@ -59,7 +59,7 @@ const icon = (d) => { const s = document.createElementNS("http://www.w3.org/2000
   s.setAttribute("width", "15"); s.setAttribute("height", "15"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none");
   s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2.2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
   s.setAttribute("aria-hidden", "true"); for (const p of d.split("|")) { const e = document.createElementNS("http://www.w3.org/2000/svg", "path"); e.setAttribute("d", p); s.append(e); } return s; };
-const ICONS = { floor: "M3 20V10l6 4v-4l6 4V5h6v15z", cal: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4",
+const ICONS = { chart: "M4 20V11|M10 20V5|M16 20v-6|M21 20H3", floor: "M3 20V10l6 4v-4l6 4V5h6v15z", cal: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", out: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4|M10 17l5-5-5-5|M15 12H3", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1z" };
 
 // ---------- talking to the server ----------
@@ -222,6 +222,7 @@ function sidebar() {
     h("a", { class: on("calendar"), href: "#/calendar" }, icon(ICONS.cal), h("span", { class: "grow" }, "Publishing calendar")),
     h("a", { class: route[0] === "settings" && route[1] === "connections" ? "nav on" : "nav", href: "#/settings/connections" }, icon(ICONS.link), h("span", { class: "grow" }, "Connections"),
       (d?.needs || []).some((n) => n.kind === "account_signed_out") ? h("span", { class: "ndot" }) : null),
+    h("a", { class: on("analytics"), href: "#/analytics" }, icon(ICONS.chart), h("span", { class: "grow" }, "Analytics")),
     h("span", { class: "head" }, "Channels"),
     (d?.channels || []).map((c, i) => h("a", { class: `${route[0] === "channel" && route[1] === c.slug ? "nav on" : "nav"} chan`, href: `#/channel/${c.slug}` },
       h("span", { class: `cdot c${i % 8}` }), h("span", { class: "grow" }, c.name),
@@ -513,6 +514,7 @@ async function render() {
   let el;
   if (page === "calendar") el = RS.calendarPage ? await RS.calendarPage() : h("p", {}, "…");
   else if (page === "channel") el = RS.channelPage ? await RS.channelPage(a, RS.route[2]) : null;
+  else if (page === "analytics") el = RS.analyticsPage ? await RS.analyticsPage() : null;
   else if (page === "settings") el = RS.settingsPage ? await RS.settingsPage(a || "general") : null;
   else if (page === "post" || page === "video") el = RS.fullPage ? await RS.fullPage(page, +a) : null;
   else el = floorPage(["lines", "needs", "upnext", "table"].includes(a) ? a : "lines");

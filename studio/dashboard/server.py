@@ -71,13 +71,14 @@ STATIC_FILES = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; 
                 "login.html": "text/html; charset=utf-8", "login.css": "text/css; charset=utf-8",
                 "login.js": "text/javascript; charset=utf-8",
                 "app.js": "text/javascript; charset=utf-8", "calendar.js": "text/javascript; charset=utf-8",
-                "peek.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
+                "peek.js": "text/javascript; charset=utf-8", "analytics.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
                 **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read")}}
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; "
        "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
 POST = re.compile(r"^/api/posts/(\d{1,18})$")
+POST_STATS = re.compile(r"^/api/analytics/posts/(\d{1,18})$")
 COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
 CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
 CHANNEL_TEST = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})/test$")
@@ -728,6 +729,17 @@ def make_handler(app: App):
                                                    channel=q.get("channel") or None, since=since)}
             if m := VIDEO.match(path):
                 return status.video(conn, app.settings, channels, app.scripts, app.postiz, int(m.group(1)))
+            if path == "/api/analytics":
+                from studio import analytics
+                try:
+                    days = max(1, min(365, int(q.get("days") or 30)))
+                except ValueError:
+                    days = 30
+                return analytics.overview(conn, channels, days=days, channel=q.get("channel") or None,
+                                          platform=q.get("platform") or None)
+            if m := POST_STATS.match(path):
+                from studio import analytics
+                return analytics.post_stats(conn, int(m.group(1)))
             if path == "/api/upnext":
                 return {"lines": self._upnext(conn, channels)}
             if path == "/api/calendar":

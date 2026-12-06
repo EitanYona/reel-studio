@@ -138,6 +138,8 @@ never appear in any output.
 | [`users password`](#users-password) | Set a new password (hidden prompt); signs that person out everywhere | stack |
 | [`users import`](#users-import) | Add the account the setup chat made (JSON on stdin: email, password_hash) | stack |
 | [`users remove`](#users-remove) | Remove an account and sign it out | stack |
+| [`analytics collect`](#analytics-collect) | Read every connected account and its live posts now | stack |
+| [`analytics show`](#analytics-show) | Totals, every video and every account, from the saved readings | stack |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -1924,6 +1926,38 @@ Remove an account and sign it out.
 |---|---|---|---|---|
 | `email` | yes |  |  |  |
 | `--yes` |  |  |  | really remove it |
+
+### analytics collect
+
+Read every connected account and its live posts now.
+
+Saves today's reading (the orchestrator does this once a day by itself). --json: {accounts: [{id, platform, handle, ok, posts, error?, missing?: {scope, unlocks}}], posts}
+
+```sh
+./studio.sh analytics collect [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--account` |  |  |  | only this account id (./studio.sh account list) |
+
+### analytics show
+
+Totals, every video and every account, from the saved readings.
+
+--json: {totals, daily, by_channel, by_platform, videos, accounts, last_run}; with --post: {post_id, platforms: [{platform, views, likes, comments, typical_views, history}]}
+
+```sh
+./studio.sh analytics show [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--days` |  | `30` |  | videos posted in the last N days (default 30) |
+| `--channel` |  |  |  | only this channel |
+| `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
+| `--post` |  |  |  | one post's numbers per platform and per day |
+| `--limit` |  | `20` |  | videos listed in the text output |
 
 ### migrate
 

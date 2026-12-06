@@ -18,6 +18,7 @@ from studio import cli_idea
 from studio import cli_accounts
 from studio import cli_tunnel
 from studio import cli_users
+from studio import cli_analytics
 from studio.cli_common import CliError, Out, Parser
 
 log = logging.getLogger("studio.cli")
@@ -133,6 +134,7 @@ def build_parser() -> Parser:
     cli_accounts.add_parsers(sub, _leaf)
     cli_tunnel.add_parsers(sub, _leaf)
     cli_users.add_parsers(sub, _leaf)
+    cli_analytics.add_parsers(sub, _leaf)
 
     _leaf(sub, "migrate", cmd_migrate, "Apply database migrations", "Run by the stack's migrate service.")
     _leaf(sub, "health", cmd_health, "Container healthcheck (heartbeat fresh?)", "Used by compose.")

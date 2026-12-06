@@ -144,6 +144,7 @@ function postPanel(p, opts) {
       h("div", { class: "row", style: "margin-top:6px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["post", "retry", String(p.id), "--platform", t.platform]), "Trying again.") }, `Retry ${t.platform}`),
         h("button", { class: "btn", onclick: () => attempt(() => run(["post", "skip", String(p.id), "--platform", t.platform]), "Skipped.") }, `Skip ${t.platform}`)))),
     h("div", { class: "player" }, player),
+    (p.targets || []).some((t) => t.status === "live") && RS.postPerformance ? sec("Performance", RS.postPerformance(p.id)) : null,
     sec("Cover", strip, coverNote),
     sec("Caption", h("p", { class: "faint small", style: "margin:0 0 6px" }, "One text for every platform. Open a platform below to write its own."),
       h("textarea", { "aria-label": "Caption", disabled: !editable, oninput: saveCaption(null) }, p.caption?.text || ""),
@@ -705,7 +706,10 @@ RS.channelPage = async function (slug, tab) {
   const fm = c.per_day ? `${c.per_day} a day` : "";
   const item = (label, value, tab) => [h("span", {}, label), h("span", {}, value, " ", h("button", { class: "linkish", onclick: () => open(tab) }, "Edit"))];
   const look = c.look?.kind === "skill" ? `${lookLabel(c.look)} · animated` : `${c.look?.colors || "midnight"} · simple`;
-  return top(
+  const tabs = h("div", { class: "tabs" }, h("a", { class: tab === "analytics" ? "" : "on", href: `#/channel/${slug}` }, "Overview"),
+    h("a", { class: tab === "analytics" ? "on" : "", href: `#/channel/${slug}/analytics` }, "Analytics"));
+  if (tab === "analytics") return top(tabs, RS.analyticsView ? RS.analyticsView({ channel: slug }) : null);
+  return top(tabs,
       h("div", { class: "props", style: "max-width:720px" },
         ...item("Status", [c.enabled ? "Making videos" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : ""].join(""), "production"),
         ...item("Visual", look, "visual"),

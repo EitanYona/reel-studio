@@ -1,0 +1,410 @@
+"""Analytics: how every posted video and every connected account is doing.
+
+Read only from the accounts reel-studio posts to itself (studio/connect, the `accounts` table), with
+the access those accounts were given at sign-in. One reading a day: `account_stats` per account and
+`target_stats` per live post target (migration 012). What an account's access can't read yet is
+written down in raw.missing, so the page can say "reconnect to see this" instead of showing a zero.
+
+collect() reads the platforms; maybe_collect() runs it at most once a day from the orchestrator.
+overview() and post_stats() are what the dashboard and `studio analytics show` print.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+log = logging.getLogger(__name__)
+
+LOOKBACK_DAYS = 120          # posts older than this are no longer read every day
+EVERY_HOURS = 20             # maybe_collect: a new run once the last one is this old
+YT_API = "https://www.googleapis.com/youtube/v3"
+
+# What each platform needs beyond the scopes reel-studio asks for today, and what it unlocks.
+NEEDS = {
+    "instagram": ("instagram_manage_insights", "views, reach, saves and shares"),
+    "facebook": ("read_insights", "video views and reach"),
+    "tiktok": ("video.list", "views, likes, comments and shares"),
+}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return None if v is None else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------- reading the platforms ----------
+
+def _get(http, url: str, params: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
+    from studio.connect import AccountExpired, TargetError
+    r = http.get(url, params=params, headers=headers or {})
+    if r.status_code == 401:
+        raise AccountExpired(r.text[:300])
+    if r.status_code >= 400:
+        try:
+            err = r.json().get("error")
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            if isinstance(err, dict) and err.get("code") == 190:
+                raise AccountExpired(msg)
+        except ValueError:
+            msg = r.text[:300]
+        raise TargetError(f"{r.status_code}: {msg}")
+    return r.json() if r.content else {}
+
+
+def _youtube(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    h = {"Authorization": f"Bearer {secret['access_token']}"}
+    ch = _get(http, f"{YT_API}/channels", {"part": "statistics", "id": acc["remote_id"]}, h)
+    st = ((ch.get("items") or [{}])[0]).get("statistics", {})
+    account = {"followers": _int(st.get("subscriberCount")), "views": _int(st.get("viewCount")),
+               "videos": _int(st.get("videoCount")), "raw": {"statistics": st}}
+    out: dict[int, dict[str, Any]] = {}
+    by_vid = {t["remote_id"]: t["id"] for t in targets}
+    ids = list(by_vid)
+    for i in range(0, len(ids), 50):
+        res = _get(http, f"{YT_API}/videos", {"part": "statistics", "id": ",".join(ids[i:i + 50])}, h)
+        for item in res.get("items", []):
+            s = item.get("statistics", {})
+            out[by_vid[item["id"]]] = {"views": _int(s.get("viewCount")), "likes": _int(s.get("likeCount")),
+                                       "comments": _int(s.get("commentCount")), "raw": {"statistics": s}}
+    return account, out
+
+
+def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    from studio.connect.meta import GRAPH
+    tok = secret["access_token"]
+    me = _get(http, f"{GRAPH}/{acc['remote_id']}", {"fields": "followers_count,media_count", "access_token": tok})
+    account = {"followers": _int(me.get("followers_count")), "videos": _int(me.get("media_count")), "raw": me}
+    insights = NEEDS["instagram"][0] in (acc.get("scopes") or [])
+    out: dict[int, dict[str, Any]] = {}
+    for t in targets:
+        try:
+            m = _get(http, f"{GRAPH}/{t['remote_id']}", {"fields": "like_count,comments_count", "access_token": tok})
+        except Exception as e:  # noqa: BLE001 - one deleted post must not stop the rest
+            out[t["id"]] = {"raw": {"error": str(e)[:300]}}
+            continue
+        row = {"likes": _int(m.get("like_count")), "comments": _int(m.get("comments_count")), "raw": {"media": m}}
+        if insights:
+            try:
+                ins = _get(http, f"{GRAPH}/{t['remote_id']}/insights",
+                           {"metric": "views,reach,saved,shares", "access_token": tok})
+                vals = {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
+                row.update(views=_int(vals.get("views")), reach=_int(vals.get("reach")),
+                           saves=_int(vals.get("saved")), shares=_int(vals.get("shares")))
+                row["raw"]["insights"] = vals
+            except Exception as e:  # noqa: BLE001
+                row["raw"]["insights_error"] = str(e)[:300]
+        out[t["id"]] = row
+    return account, out
+
+
+def _facebook(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    from studio.connect.meta import GRAPH
+    tok, page = secret["access_token"], secret.get("page_id") or acc["remote_id"]
+    me = _get(http, f"{GRAPH}/{page}", {"fields": "followers_count,fan_count", "access_token": tok})
+    account = {"followers": _int(me.get("followers_count") or me.get("fan_count")), "raw": me}
+    insights = NEEDS["facebook"][0] in (acc.get("scopes") or [])
+    out: dict[int, dict[str, Any]] = {}
+    for t in targets:
+        try:
+            v = _get(http, f"{GRAPH}/{t['remote_id']}",
+                     {"fields": "likes.summary(true).limit(0),comments.summary(true).limit(0)", "access_token": tok})
+        except Exception as e:  # noqa: BLE001
+            out[t["id"]] = {"raw": {"error": str(e)[:300]}}
+            continue
+        row = {"likes": _int(((v.get("likes") or {}).get("summary") or {}).get("total_count")),
+               "comments": _int(((v.get("comments") or {}).get("summary") or {}).get("total_count")),
+               "raw": {"video": v}}
+        if insights:
+            try:
+                ins = _get(http, f"{GRAPH}/{t['remote_id']}/video_insights",
+                           {"metric": "total_video_views,total_video_impressions_unique", "access_token": tok})
+                vals = {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
+                row.update(views=_int(vals.get("total_video_views")),
+                           reach=_int(vals.get("total_video_impressions_unique")))
+                row["raw"]["insights"] = vals
+            except Exception as e:  # noqa: BLE001
+                row["raw"]["insights_error"] = str(e)[:300]
+        out[t["id"]] = row
+    return account, out
+
+
+READERS = {"youtube": _youtube, "instagram": _instagram, "facebook": _facebook}
+
+
+def missing(acc: dict[str, Any]) -> dict[str, str] | None:
+    """What this account's access can't read yet: {scope, unlocks}, or None."""
+    need = NEEDS.get(acc["platform"])
+    if need and need[0] not in (acc.get("scopes") or []):
+        return {"scope": need[0], "unlocks": need[1]}
+    return None
+
+
+def collect(conn: psycopg.Connection, store=None, http=None, env: dict[str, str] | None = None,
+            account: int | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """Read every connected account (or one) and its live posts; save today's reading.
+    Returns {accounts: [{id, platform, handle, ok, posts, error?, missing?}], posts}."""
+    from studio.connect import AccountExpired, http_client
+    from studio.connect import accounts as A
+    from studio.connect.store import TokenStore
+    now = now or _now()
+    day = now.date()
+    store = store or TokenStore()
+    own_http = http is None
+    http = http or http_client()
+    run = conn.execute("insert into analytics_runs default values returning id").fetchone()["id"]
+    where = "status = 'connected'" + (" and id = %s" if account else "")
+    accs = conn.execute(f"select * from accounts where {where} order by id",
+                        (account,) if account else ()).fetchall()
+    report, total = [], 0
+    try:
+        for acc in accs:
+            item: dict[str, Any] = {"id": acc["id"], "platform": acc["platform"], "handle": acc["handle"]}
+            gap = missing(acc)
+            if gap:
+                item["missing"] = gap
+            reader = READERS.get(acc["platform"])
+            if reader is None:
+                item.update(ok=False, posts=0, error=f"{acc['platform']} needs {gap['scope']}" if gap else "no reader")
+                conn.execute("insert into account_stats (account_id, day, raw) values (%s, %s, %s)"
+                             " on conflict (account_id, day) do update set raw = excluded.raw, taken = now()",
+                             (acc["id"], day, Jsonb({"missing": gap})))
+                report.append(item)
+                continue
+            targets = conn.execute(
+                "select t.id, t.remote_id from post_targets t join posts p on p.id = t.post_id"
+                " where t.account_id = %s and t.status = 'live' and t.remote_id is not null"
+                " and coalesce(p.posted_at, p.slot_at, t.updated_at) >= %s",
+                (acc["id"], now - timedelta(days=LOOKBACK_DAYS))).fetchall()
+            try:
+                secret = A.fresh_secret(conn, store, http, acc, env, now)
+                a, per = reader(http, acc, secret, targets)
+            except AccountExpired as e:
+                item.update(ok=False, posts=0, error=f"sign in again: {e}")
+                report.append(item)
+                continue
+            except Exception as e:  # noqa: BLE001 - one account's trouble must not stop the others
+                log.warning("analytics: account %s: %s", acc["id"], e)
+                item.update(ok=False, posts=0, error=str(e)[:300])
+                report.append(item)
+                continue
+            raw = dict(a.get("raw") or {})
+            if gap:
+                raw["missing"] = gap
+            conn.execute(
+                "insert into account_stats (account_id, day, followers, views, videos, raw)"
+                " values (%s, %s, %s, %s, %s, %s) on conflict (account_id, day) do update set"
+                " followers = excluded.followers, views = excluded.views, videos = excluded.videos,"
+                " raw = excluded.raw, taken = now()",
+                (acc["id"], day, a.get("followers"), a.get("views"), a.get("videos"), Jsonb(raw)))
+            for tid, s in per.items():
+                conn.execute(
+                    "insert into target_stats (target_id, day, views, likes, comments, shares, saves, reach, raw)"
+                    " values (%s, %s, %s, %s, %s, %s, %s, %s, %s) on conflict (target_id, day) do update set"
+                    " views = excluded.views, likes = excluded.likes, comments = excluded.comments,"
+                    " shares = excluded.shares, saves = excluded.saves, reach = excluded.reach,"
+                    " raw = excluded.raw, taken = now()",
+                    (tid, day, s.get("views"), s.get("likes"), s.get("comments"), s.get("shares"), s.get("saves"),
+                     s.get("reach"), Jsonb(s.get("raw") or {})))
+            item.update(ok=True, posts=len(per))
+            total += len(per)
+            report.append(item)
+    finally:
+        if own_http:
+            http.close()
+        result = {"accounts": report, "posts": total}
+        conn.execute("update analytics_runs set finished_at = now(), result = %s where id = %s",
+                     (Jsonb(result), run))
+    return result
+
+
+_thread: threading.Thread | None = None
+
+
+def maybe_collect(conn: psycopg.Connection, settings: dict[str, Any], now: datetime | None = None) -> bool:
+    """From the orchestrator tick: start a background run when the last one is EVERY_HOURS old.
+    Never waits. False when nothing was started."""
+    global _thread
+    if _thread is not None and _thread.is_alive():
+        return False
+    now = now or _now()
+    last = conn.execute("select max(started_at) as t from analytics_runs").fetchone()["t"]
+    if last and now - last < timedelta(hours=EVERY_HOURS):
+        return False
+    if not conn.execute("select 1 from accounts where status = 'connected' limit 1").fetchone():
+        return False
+
+    def run() -> None:
+        from studio import db
+        try:
+            with db.connect(settings) as c:
+                res = collect(c)
+            log.info("analytics: %s posts read from %s accounts", res["posts"], len(res["accounts"]))
+        except Exception:
+            log.exception("analytics collect failed")
+
+    _thread = threading.Thread(target=run, name="analytics", daemon=True)
+    _thread.start()
+    return True
+
+
+# ---------- reading what was saved ----------
+
+LATEST = ("select distinct on (target_id) target_id, day, views, likes, comments, shares, saves, reach"
+          " from target_stats order by target_id, day desc")
+
+
+def _sum(rows: list[dict[str, Any]], key: str) -> int | None:
+    vals = [r[key] for r in rows if r.get(key) is not None]
+    return sum(vals) if vals else None
+
+
+def videos(conn: psycopg.Connection, days: int = 30, channel: str | None = None, platform: str | None = None,
+           now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every post with a live target in the window, newest first, numbers per platform and summed."""
+    now = now or _now()
+    where, params = ["t.status = 'live'", "coalesce(p.posted_at, p.slot_at) >= %s"], [now - timedelta(days=days)]
+    if channel:
+        where.append("p.channel = %s")
+        params.append(channel)
+    if platform:
+        where.append("t.platform = %s")
+        params.append(platform)
+    rows = conn.execute(
+        "select p.id as post_id, p.story_id, p.channel, coalesce(p.posted_at, p.slot_at) as posted,"
+        " coalesce(p.title, (select a.meta->>'title' from artifacts a where a.story_id = s.id"
+        "  and a.files ? 'script.json' order by a.id desc limit 1), s.topic) as title,"
+        " t.id as target_id, t.platform, t.url, a.handle, l.day, l.views, l.likes, l.comments, l.shares,"
+        " l.saves, l.reach"
+        " from post_targets t join posts p on p.id = t.post_id join stories s on s.id = p.story_id"
+        " join accounts a on a.id = t.account_id"
+        f" left join ({LATEST}) l on l.target_id = t.id"
+        f" where {' and '.join(where)} order by posted desc, p.id desc, t.platform", params).fetchall()
+    out: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        v = out.setdefault(r["post_id"], {"post_id": r["post_id"], "story_id": r["story_id"], "title": r["title"],
+                                          "channel": r["channel"], "posted": r["posted"].isoformat(),
+                                          "platforms": []})
+        v["platforms"].append({k: r[k] for k in ("target_id", "platform", "url", "handle", "views", "likes",
+                                                 "comments", "shares", "saves", "reach")}
+                              | {"read": r["day"].isoformat() if r["day"] else None})
+    for v in out.values():
+        for k in ("views", "likes", "comments", "shares", "saves"):
+            v[k] = _sum(v["platforms"], k)
+        eng = sum(x or 0 for x in (v["likes"], v["comments"], v["shares"], v["saves"]))
+        v["engagement"] = round(100 * eng / v["views"], 2) if v["views"] else None
+    return list(out.values())
+
+
+def account_rows(conn: psycopg.Connection, channel: str | None = None) -> list[dict[str, Any]]:
+    """Each connected account: followers now and a week ago, and what its access can't read."""
+    where, params = "a.status <> 'disconnected'", []
+    if channel:
+        where += " and exists (select 1 from channel_accounts c where c.account_id = a.id and c.channel = %s)"
+        params.append(channel)
+    accs = conn.execute(f"select * from accounts a where {where} order by platform, handle", params).fetchall()
+    out = []
+    for a in accs:
+        st = conn.execute("select day, followers, views, videos from account_stats where account_id = %s"
+                          " order by day desc limit 1", (a["id"],)).fetchone()
+        week = conn.execute("select followers from account_stats where account_id = %s and day <= %s"
+                            " and followers is not null order by day desc limit 1",
+                            (a["id"], (st["day"] if st else date.today()) - timedelta(days=7))).fetchone()
+        chans = [r["channel"] for r in conn.execute(
+            "select channel from channel_accounts where account_id = %s and enabled order by channel", (a["id"],))]
+        out.append({"id": a["id"], "platform": a["platform"], "handle": a["handle"], "status": a["status"],
+                    "avatar_url": a.get("avatar_url"), "channels": chans,
+                    "followers": st["followers"] if st else None, "views": st["views"] if st else None,
+                    "videos": st["videos"] if st else None, "read": st["day"].isoformat() if st else None,
+                    "followers_week": (st["followers"] - week["followers"])
+                    if st and st["followers"] is not None and week else None,
+                    "missing": missing(a)})
+    return out
+
+
+def overview(conn: psycopg.Connection, channels: dict[str, dict[str, Any]] | None = None, days: int = 30,
+             channel: str | None = None, platform: str | None = None,
+             now: datetime | None = None) -> dict[str, Any]:
+    """Everything the Analytics page shows: totals, views by posting day and platform, per channel,
+    per platform, every video and every account."""
+    now = now or _now()
+    vids = videos(conn, days, channel, platform, now)
+    flat = [p | {"channel": v["channel"], "posted": v["posted"]} for v in vids for p in v["platforms"]]
+    totals = {k: _sum(vids, k) for k in ("views", "likes", "comments", "shares", "saves")}
+    totals["videos"] = len(vids)
+    totals["engagement"] = (round(100 * sum((totals[k] or 0) for k in ("likes", "comments", "shares", "saves"))
+                                  / totals["views"], 2) if totals["views"] else None)
+    totals["avg_views"] = round(totals["views"] / len(vids)) if vids and totals["views"] else None
+
+    daily: dict[str, dict[str, int]] = {}
+    start = (now - timedelta(days=days - 1)).date()
+    for i in range(days):
+        daily[(start + timedelta(days=i)).isoformat()] = {}
+    for p in flat:
+        d = p["posted"][:10]
+        if d in daily and p["views"] is not None:
+            daily[d][p["platform"]] = daily[d].get(p["platform"], 0) + p["views"]
+
+    def group(key: str) -> list[dict[str, Any]]:
+        g: dict[str, list[dict[str, Any]]] = {}
+        for p in flat:
+            g.setdefault(p[key], []).append(p)
+        rows = []
+        for name, ps in g.items():
+            r = {key: name, "videos": len({(p["posted"], p.get("target_id")) for p in ps})}
+            r |= {k: _sum(ps, k) for k in ("views", "likes", "comments")}
+            r["avg_views"] = round(r["views"] / r["videos"]) if r["views"] and r["videos"] else None
+            if key == "channel" and channels and name in channels:
+                r["name"] = channels[name].get("name") or name
+            rows.append(r)
+        return sorted(rows, key=lambda r: -(r["views"] or 0))
+
+    last = conn.execute("select started_at, finished_at, result from analytics_runs"
+                        " order by id desc limit 1").fetchone()
+    return {"days": days, "channel": channel, "platform": platform, "totals": totals,
+            "daily": [{"day": d, **v} for d, v in daily.items()],
+            "by_channel": group("channel"), "by_platform": group("platform"),
+            "videos": vids, "accounts": account_rows(conn, channel),
+            "last_run": {"at": last["started_at"].isoformat(),
+                         "done": last["finished_at"].isoformat() if last["finished_at"] else None,
+                         "result": last["result"]} if last else None}
+
+
+def post_stats(conn: psycopg.Connection, post_id: int) -> dict[str, Any]:
+    """One post: each platform's latest numbers, its daily readings, and the channel's typical
+    video on that platform (average of its other posts' latest views)."""
+    p = conn.execute("select id, channel, coalesce(posted_at, slot_at) as posted from posts where id = %s",
+                     (post_id,)).fetchone()
+    if p is None:
+        return {"post_id": post_id, "platforms": []}
+    ts = conn.execute("select t.id, t.platform, t.url, t.status, a.handle, a.scopes, a.platform as aplat"
+                      " from post_targets t join accounts a on a.id = t.account_id"
+                      " where t.post_id = %s order by t.platform", (post_id,)).fetchall()
+    out = []
+    for t in ts:
+        hist = conn.execute("select day, views, likes, comments, shares, saves, reach from target_stats"
+                            " where target_id = %s order by day", (t["id"],)).fetchall()
+        avg = conn.execute(
+            f"select round(avg(l.views)) as v from ({LATEST}) l join post_targets x on x.id = l.target_id"
+            " join posts q on q.id = x.post_id where q.channel = %s and x.platform = %s and x.post_id <> %s"
+            " and l.views is not null", (p["channel"], t["platform"], post_id)).fetchone()["v"]
+        last = hist[-1] if hist else {}
+        out.append({"platform": t["platform"], "handle": t["handle"], "url": t["url"], "status": t["status"],
+                    **{k: last.get(k) for k in ("views", "likes", "comments", "shares", "saves", "reach")},
+                    "read": last["day"].isoformat() if last else None,
+                    "typical_views": int(avg) if avg is not None else None,
+                    "history": [{"day": h["day"].isoformat(), "views": h["views"], "likes": h["likes"],
+                                 "comments": h["comments"]} for h in hist],
+                    "missing": missing({"platform": t["aplat"], "scopes": t["scopes"]})})
+    return {"post_id": post_id, "channel": p["channel"],
+            "posted": p["posted"].isoformat() if p["posted"] else None, "platforms": out}

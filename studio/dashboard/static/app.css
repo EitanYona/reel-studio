@@ -493,3 +493,30 @@ button.tlhead:hover { background: var(--hover); }
 .nav.on { background: rgba(255,255,255,.06); }
 .side .head { text-transform: uppercase; font-size: 11px; letter-spacing: .5px; font-weight: 600; }
 .seg button.on { background: var(--surface); color: var(--accent-hover); }
+
+/* ---------- analytics (analytics.js) ---------- */
+:root { --s-youtube: #4F7BFF; --s-instagram: #A15CF0; --s-facebook: #2FB5A8; --s-tiktok: #F0478C; }
+.pdot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; vertical-align: 1px; background: var(--faint); }
+.pdot.p-youtube, .bar.p-youtube { background: var(--s-youtube); fill: var(--s-youtube); }
+.pdot.p-instagram, .bar.p-instagram { background: var(--s-instagram); fill: var(--s-instagram); }
+.pdot.p-facebook, .bar.p-facebook { background: var(--s-facebook); fill: var(--s-facebook); }
+.pdot.p-tiktok, .bar.p-tiktok { background: var(--s-tiktok); fill: var(--s-tiktok); }
+.analytics .filters .sp, .perfhead .sp { flex: 1; }
+.anfigs { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 6px 0 4px; }
+.anfigs .fig:hover { background: none; }
+.anbox { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px 8px; background: var(--raise); }
+.anchart { width: 100%; height: auto; display: block; }
+.anchart .grid { stroke: var(--line); stroke-width: 1; }
+.anchart .ax { fill: var(--faint); font: 11px var(--sans); }
+.anchart .bar:hover { opacity: .8; }
+.anlegend { display: flex; gap: 16px; font-size: 12.5px; color: var(--dim); padding: 6px 0 2px 44px; }
+.ancols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tbl td.up, .perf .up { color: var(--green); } .tbl td.down { color: var(--red); }
+.perf { display: flex; flex-direction: column; gap: 10px; }
+.perfrow { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.perfhead { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; font-size: 13.5px; }
+.perfnums { display: flex; gap: 22px; }
+.perfnums span { display: block; font-size: 12px; color: var(--dim); }
+.perfnums b { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.perfrow p { margin: 6px 0 0; }
+@media (max-width: 900px) { .anfigs { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ancols { grid-template-columns: 1fr; } }
