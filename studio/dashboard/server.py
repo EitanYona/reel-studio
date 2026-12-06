@@ -31,7 +31,8 @@ Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. 
 name a local Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps
 out DNS rebinding. The one exception is the public address `./studio.sh tunnel dashboard` sets up
 (DASHBOARD_PUBLIC_URL): there every request must carry a valid Cloudflare Access token for this
-application (studio/dashboard/access.py), so only people the Access policy lets in get through. Writes need the per-run token from /api/hello, which only this page can read
+application (studio/dashboard/access.py), so only people the Access policy lets in get through.
+Writes need the per-run token from /api/hello, which only this page can read
 (no CORS), plus a SameSite=Strict cookie with the same token, and a same-origin Origin when sent."""
 from __future__ import annotations
 
