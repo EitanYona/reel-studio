@@ -16,3 +16,7 @@ previews/
 .tunnel/
 .channel-host/
 .studio-account
+
+# your own channels stay on this computer; only the shipped demo is in the repo
+channels/*
+!channels/demo/
