@@ -986,6 +986,7 @@ Runs a story in-process with publishing off (it can't post) and prints the story
 | `--format` |  |  | shorts, long | format (default: shorts if the channel has it) |
 | `--topic` |  |  |  | topic (default: the next unused one) |
 | `--seconds` |  |  |  | cut the script to about this long (default 60 for long, none for shorts) |
+| `--queue` |  |  |  | queue it for the running stack's workers and return at once (default --seconds 10: a quick test of the channel's look) |
 
 ### export
 

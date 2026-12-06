@@ -229,8 +229,47 @@ RS.pickVisual = async function (slug, c) {
       h("div", { class: "acts" }, status, h("button", { class: "btn", onclick: () => close(null) }, "Close"), h("button", { class: "btn primary", onclick: load }, "Load"))].filter(Boolean));
   });
   if (changed && changed.look?.kind === "skill") await agentCheck();
+  if (changed && await confirmBox({ title: "Try the new visual?", text: "Render a short test (up to 10 seconds) in this look. It takes a few minutes and is never posted.", ok: "Render a test" })) await startTest(slug);
   return changed;
 };
+
+// ---------- channel page: a 10-second test of the visual (a preview story: never posted) ----------
+const TEST_KEY = (slug) => `rs.looktest.${slug}`;
+const STAGE_SAY = { script: "writing the script", review: "checking the script", voice: "recording the voice", render: "rendering the picture" };
+async function startTest(slug) {
+  const r = await attempt(() => post(`/api/channels/${slug}/test`, { seconds: 10 }), "Test started. It takes a few minutes and is never posted.");
+  if (!r) return;
+  localStorage.setItem(TEST_KEY(slug), String(r.story_id));
+  if (r.look?.kind === "skill") await agentCheck();
+  RS.render();
+}
+function testPanel(slug) {
+  const id = localStorage.getItem(TEST_KEY(slug));
+  if (!id) return null;
+  const body = h("div", { class: "looktest" }, h("p", { class: "dim small" }, "Loading the test…"));
+  const tick = async () => {
+    if (!body.isConnected && body.dataset.seen) return;          // left the page: stop
+    body.dataset.seen = "1";
+    const t = await api(`/api/tests/${id}`).catch(() => null);
+    if (!t) { localStorage.removeItem(TEST_KEY(slug)); body.replaceChildren(h("p", { class: "faint small" }, "The last test is gone.")); return; }
+    const forget = h("button", { class: "btn sm", onclick: () => { localStorage.removeItem(TEST_KEY(slug)); RS.render(); } }, "Clear");
+    body.classList.toggle("has-video", !!t.video);
+    if (t.video) {
+      body.replaceChildren(h("video", { src: t.video, controls: true, playsinline: true, preload: "metadata" }),
+        h("div", {}, h("p", { class: "small" }, `“${t.topic}”`), h("p", { class: "dim small" }, "A short test of this visual (up to 10 seconds). It is never posted."),
+          h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => startTest(slug) }, "Test again"), forget)));
+      return;
+    }
+    if (t.status !== "active") {
+      body.replaceChildren(h("p", { class: "small" }, `The test stopped: ${t.note || t.status}`), h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => startTest(slug) }, "Try again"), forget));
+      return;
+    }
+    body.replaceChildren(h("p", { class: "small" }, `Making the test: ${STAGE_SAY[t.stage] || t.stage || "queued"}…`), h("p", { class: "faint small" }, `“${t.topic}” · this page updates by itself`), forget);
+    setTimeout(tick, 5000);
+  };
+  tick();
+  return h("div", {}, h("h2", { class: "sub" }, "Visual test"), body);
+}
 
 // ---------- channel page ----------
 RS.channelPage = async function (slug) {
@@ -259,9 +298,11 @@ RS.channelPage = async function (slug) {
         h("span", {}, "Plans ahead"), h("span", {}, `${c.days_ahead} days`),
         h("span", {}, "Finished videos"), h("span", {}, c.auto ? "Schedule automatically" : "Hold for me"),
         h("span", {}, "Visual"), h("span", {}, c.look?.kind === "skill" ? h("span", {}, lookLabel(c.look), h("span", { class: "dim small" }, ` skill · ${shortSource(c.look.source)}`)) : lookLabel(c.look), " ",
-          h("button", { class: "btn sm", disabled: c.can.look === false, onclick: () => RS.pickVisual(slug, c).then((r) => { if (r) reload(); }) }, "Change")),
+          h("button", { class: "btn sm", disabled: c.can.look === false, onclick: () => RS.pickVisual(slug, c).then((r) => { if (r) reload(); }) }, "Change"), " ",
+          h("button", { class: "btn sm", title: "Render a short test (up to 10 seconds) in this look. Never posted.", onclick: () => startTest(slug) }, "Test")),
         h("span", {}, "Review"), h("span", {}, c.review_human ? "A person approves each video before it posts" : "Off"),
         h("span", {}, "Daily limit"), h("span", {}, c.budget != null ? money(c.budget) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget(slug).then(reload) }, "Change"))),
+      testPanel(slug),
       h("h2", { class: "sub" }, "Where it posts"), h("p", { class: "dim small" }, "Turn an account off to stop posting there without disconnecting it."),
       h("div", { class: "list", style: "max-width:720px" }, accounts ? (accounts.length ? accounts.map((a) => h("div", { class: "acct" }, h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()),
           h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform}`)), a.status === "expired" ? h("span", { class: "tag red" }, "reconnect") : h("span"),

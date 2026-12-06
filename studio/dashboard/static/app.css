@@ -312,3 +312,7 @@ ol.script { padding-left: 18px; font-size: 13px; } ol.script li { margin-bottom:
 .dialog .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .dialog .acts [role=status] { margin: 0 auto 0 0; }
 .dialog.busy { opacity: .7; pointer-events: none; }
+.looktest { display: block; gap: 16px; align-items: flex-start; max-width: 720px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.looktest video { width: 180px; aspect-ratio: 9 / 16; background: #000; border-radius: 8px; }
+.looktest .row { display: flex; gap: 8px; margin-top: 8px; }
+.looktest.has-video { display: flex; }

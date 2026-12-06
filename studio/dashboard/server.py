@@ -70,6 +70,8 @@ VIDEO = re.compile(r"^/api/videos/(\d{1,18})$")
 POST = re.compile(r"^/api/posts/(\d{1,18})$")
 COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
 CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
+CHANNEL_TEST = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})/test$")
+TEST = re.compile(r"^/api/tests/(\d{1,18})$")
 MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3|frames/\d{1,5}\.\d\.jpg)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHANNELS_TTL = 10.0
@@ -360,6 +362,17 @@ def make_handler(app: App):
                 from studio import telemetry
                 telemetry.page_event("dashboard", body)
                 return self._json({"ok": True})
+            if (m := CHANNEL_TEST.match(path)):
+                from studio.cli_channels import queue_preview
+                secs = body.get("seconds", 10)
+                if not isinstance(secs, (int, float)) or not 5 <= secs <= 60:
+                    return self._error(400, "seconds: 5 to 60")
+                try:
+                    with app.write_conn() as conn:
+                        res = queue_preview(conn, app.settings, app.channels(), m.group(1), seconds=secs)
+                except CliError as exc:
+                    return self._error(409, str(exc), exc.hint)
+                return self._json({"ok": True, **res})
             if path == "/api/host/up":
                 return self._json(app.host("POST", "/v1/up", {}, timeout=10))
             if path == "/api/run":
@@ -533,6 +546,9 @@ def make_handler(app: App):
                 return calendar.post_detail(conn, channels, int(m.group(1)), storage=app.storage)
             if m := CHANNEL.match(path):
                 return self._channel(conn, channels, m.group(1))
+            if (m := TEST.match(path)):
+                from studio.cli_channels import preview_state
+                return preview_state(conn, int(m.group(1)))
             if path == "/api/host":
                 return app.host("GET", "/health", timeout=10)
             if path == "/api/looks":
