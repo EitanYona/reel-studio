@@ -21,6 +21,7 @@ makes `setup.sh` use the terminal.
 | Screen | What you do | What runs |
 |---|---|---|
 | 01 Hello | Rocco says hi; three checks under the button | `detect` (and `auth status` when `.env` exists) |
+| 01b Your account | Email and password (twice): what opens the studio on its own address, like Postiz | kept as email + scrypt hash in `.studio-account` (mode 600), saved by `up` (`users import`), then the file is deleted |
 | 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page says to run `claude` in a Terminal and log in (it can open one for you) and checks again every 15 s |
 | 02b / 02c API key | Paste the key in the Terminal window the page opened; a refused key shows why and that nothing was saved | `init --llm anthropic`, `auth key` (hidden prompt, in the Terminal) |
 | 03 Your channel | One box: topic, audience, tone, what to avoid. Rephrase it, work it out with Claude in a side chat, add a website, then check "I read it as" | `idea refine --style …`, `idea chat --turns …`, `channel parse --text …`, `channel create`, `channel website <slug> <url> [--no-promote]` |
@@ -70,6 +71,10 @@ to the dashboard.
   by `./studio.sh auth key` / `auth elevenlabs` / `auth postiz` / `auth telegram` with their own hidden
   prompt, in the Terminal that runs `./setup.sh` (the page brings it to the front), or, with no terminal
   attached (macOS), in a new Terminal window; the page only waits until the key is saved (15 minutes at most).
+- **The account's password is typed in the page** (it is your studio login, like any sign-up page), sent
+  to this server on localhost only, and turned into a scrypt hash at once: only the email and the hash are
+  kept (`.studio-account`, mode 600, gitignored) until `./studio.sh up` saves them. It is never logged and
+  never kept in the page's saved state.
 - **No Claude token is captured or stored.** With "Use my Claude Code", you log in to your own `claude`
   yourself; reel-studio only asks `auth claude-code` whether that login works.
 

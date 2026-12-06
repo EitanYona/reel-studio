@@ -35,8 +35,10 @@ already use, say `https://studio.yourdomain.com`). There it asks for an email an
 on this computer `http://localhost:4020` stays open without a login. In Claude Code, `/dashboard-domain`
 walks you through all of it.
 
-1. Make your account: open `http://localhost:4020/login` on this computer (it offers **Create your account**
-   while there is none), or run `./studio.sh users add you@example.com` (the password is typed in a hidden prompt).
+1. Make your account. The setup chat (`./setup.sh`) asks for it first, before anything else: it keeps only the
+   email and a hash (`.studio-account`) until `./studio.sh up` saves it in the database. Later, or without the
+   chat: `http://localhost:4020/login` on this computer (offers **Create your account** while there is none),
+   or `./studio.sh users add you@example.com` (the password is typed in a hidden prompt).
 2. Connect your address: `./studio.sh tunnel auto --tool cloudflare --hostname studio.yourdomain.com`. The
    tunnel sends `/oauth/...` (the platforms' sign-in callbacks) to port 4021 and every other page to the
    dashboard: one address for both (`--no-dashboard` leaves the dashboard out). A tunnel made before this

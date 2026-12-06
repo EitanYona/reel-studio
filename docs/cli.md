@@ -136,6 +136,7 @@ never appear in any output.
 | [`users list`](#users-list) | The dashboard's accounts and their last sign-in | stack |
 | [`users add`](#users-add) | Let one more person sign in (asks for the password, hidden) | stack |
 | [`users password`](#users-password) | Set a new password (hidden prompt); signs that person out everywhere | stack |
+| [`users import`](#users-import) | Add the account the setup chat made (JSON on stdin: email, password_hash) | stack |
 | [`users remove`](#users-remove) | Remove an account and sign it out | stack |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
@@ -1900,6 +1901,16 @@ Set a new password (hidden prompt); signs that person out everywhere.
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `email` | yes |  |  |  |
+
+### users import
+
+Add the account the setup chat made (JSON on stdin: email, password_hash).
+
+`./studio.sh up` runs it with .studio-account, then deletes that file. An existing email gets the new password and is signed out everywhere.
+
+```sh
+./studio.sh users import
+```
 
 ### users remove
 

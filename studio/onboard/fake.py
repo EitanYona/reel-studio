@@ -398,8 +398,19 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         return {"ok": True, "where": "this terminal"}
     if name == "connect_check":
         return _connect_check(str(p.get("platform")))
+    if name == "account_hold":
+        email = str(p.get("email") or "").strip().lower()
+        if "@" not in email or len(str(p.get("password") or "")) < 10:
+            return {"ok": False, "error": "an email and a password of at least 10 characters"}
+        CONNECT["account"] = email
+        return {"ok": True, "email": email}
+    if name == "studio_address":
+        return {"ok": True, "url": "https://studio.example.com" if CONNECT.get("tool") == "cloudflare" else None}
+    if name == "account_held":
+        return {"ok": True, "held": bool(CONNECT.get("account"))}
     if name == "tunnel_auto":
         CONNECT["addr"] = True
+        CONNECT["tool"] = p.get("tool")
         return {"ok": True, "url": "https://my-studio.ngrok-free.app", "tool": p.get("tool")}
     if name == "tunnel_start":
         CONNECT["running"] = True

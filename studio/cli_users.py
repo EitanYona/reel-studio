@@ -30,6 +30,20 @@ def _password(email: str) -> str:
 
 def cmd_users(args, out: Out) -> int:
     action = args.users_cmd
+    if action == "import":
+        import json
+        try:
+            data = json.loads(sys.stdin.read(4096) or "{}")
+        except ValueError as e:
+            raise CliError("stdin is not the held account (JSON)", "./studio.sh up imports .studio-account") from e
+        try:
+            with _conn(args) as c:
+                email, added = auth.import_held(c, data if isinstance(data, dict) else {})
+        except auth.AuthError as e:
+            raise CliError(str(e), e.hint) from e
+        out.set(email=email, added=added)
+        out.say(f"{email} can sign in" + ("" if added else " (new password)"))
+        return 0
     try:
         with _conn(args) as c:
             if action == "list":
@@ -63,7 +77,7 @@ def cmd_users(args, out: Out) -> int:
 
 def add_parsers(sub, leaf) -> None:
     u = sub.add_parser("users", help="Who may sign in to the dashboard on its own address (email and password)")
-    usub = u.add_subparsers(dest="users_cmd", required=True, metavar="{list,add,password,remove}")
+    usub = u.add_subparsers(dest="users_cmd", required=True, metavar="{list,add,password,import,remove}")
     leaf(usub, "list", cmd_users, "The dashboard's accounts and their last sign-in",
          "--json: {users: [{email, created_at, last_login_at}]}")
     p = leaf(usub, "add", cmd_users, "Let one more person sign in (asks for the password, hidden)",
@@ -72,6 +86,9 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("email")
     p = leaf(usub, "password", cmd_users, "Set a new password (hidden prompt); signs that person out everywhere", "")
     p.add_argument("email")
+    leaf(usub, "import", cmd_users, "Add the account the setup chat made (JSON on stdin: email, password_hash)",
+         "`./studio.sh up` runs it with .studio-account, then deletes that file. An existing email gets the new "
+         "password and is signed out everywhere.")
     p = leaf(usub, "remove", cmd_users, "Remove an account and sign it out", "")
     p.add_argument("email")
     p.add_argument("--yes", action="store_true", help="really remove it")

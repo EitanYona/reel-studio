@@ -16,8 +16,8 @@ const S = {
   postiz: "none", accounts: null, assign: {}, detect: null, gen: 0,
 };
 const STAGES = MODE === "connect" ? ["Go live"] : MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
-  : ["Claude", "Channel", "Video", "Voice", "Story", "Go live"];
-const SCREEN_STAGE = { hello: -1, claude: "Claude", apikey: "Claude", channel: "Channel", plan: "Channel",
+  : ["Account", "Claude", "Channel", "Video", "Voice", "Story", "Go live"];
+const SCREEN_STAGE = { hello: -1, account: "Account", claude: "Claude", apikey: "Claude", channel: "Channel", plan: "Channel",
   ending: "Channel", skill: "Video", skillok: "Video", voice: "Voice", kokoro: "Voice", elevenkey: "Voice",
   narrator: "Voice", story: "Story", sample: "Story", golive: "Go live", telegram: "Go live", finish: "Go live",
   congrats: 99, later: -1, connected: 99 };
@@ -414,6 +414,9 @@ async function checkMac(checks, btn) {
 }
 function helloNext() {
   track("onboarding_started", {});
+  go("account");
+}
+function afterAccount() {
   if (S.secrets.ANTHROPIC_API_KEY) {            // connected before: nothing to do at the Claude step
     S.ans.claude = "API key";
     S.initDone = "anthropic";
@@ -430,6 +433,44 @@ function pickUp(r) {
   S.screen = "";
   go(to, false);
 }
+
+// 01b Your account: the email and password that open the studio on its own address (and sign in there).
+// The studio isn't running yet: the setup server keeps only the email and a hash (.studio-account) and
+// `./studio.sh up` saves it. The password never stays in this page or in its saved state.
+SCREENS.account = () => {
+  const gen = S.gen;
+  const email = el("input", { class: "inp", type: "email", autocomplete: "username", placeholder: "you@example.com",
+    "aria-label": "Email", value: S.ans.account || "" });
+  const pw = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "Password (at least 10 characters)", "aria-label": "Password" });
+  const pw2 = el("input", { class: "inp", type: "password", autocomplete: "new-password", placeholder: "The same password again", "aria-label": "Password again" });
+  const done = S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null;
+  const { holder } = screen({ q: "First, your studio account.",
+    help: "You'll use this email and password to open your studio from anywhere, on your phone too. Only you (and the people you add later) can get in.",
+    body: [el("div", { style: "display:grid;gap:10px;max-width:420px" }, email, pw, pw2, done)],
+    primary: { label: S.ans.account ? "Continue" : "Create my account", fn: () => submit() } });
+  setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
+  async function submit() {
+    holder.querySelectorAll(".err").forEach((n) => n.remove());
+    const e = email.value.trim(), p1 = pw.value, p2 = pw2.value;
+    if (S.ans.account && !p1 && !p2 && e.toLowerCase() === S.ans.account) return afterAccount();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e)) { errBox(holder, { error: "That doesn't look like an email address." }); return email.focus(); }
+    if (p1.length < 10) { errBox(holder, { error: "The password needs at least 10 characters." }); return pw.focus(); }
+    if (p1 !== p2) { errBox(holder, { error: "The two passwords are not the same." }); return pw2.focus(); }
+    setPrimary("Saving…", null, true);
+    try {
+      const r = await work(holder, "Saving your account", "account_hold", { email: e, password: p1 });
+      pw.value = ""; pw2.value = "";
+      if (!live(gen)) return;
+      S.ans.account = r.email || e.toLowerCase();
+      save();
+      afterAccount();
+    } catch (err) {
+      if (!live(gen)) return;
+      errBox(holder, err);
+      setPrimary("Create my account", () => submit());
+    }
+  }
+};
 
 // 02 Connect Claude: the user's own Claude Code login, or an API key typed in the Terminal.
 SCREENS.claude = () => {
@@ -1263,7 +1304,7 @@ function connectSetup(body, plat, chk, ready, cancel) {
         .finally(() => { make.disabled = false; make.textContent = "Make it"; });
     } }, "Make it");
     addr = section(1, false, "A sign-in address for this computer", tabs, hint, row(inp, make),
-      note("The platforms don't accept localhost. Only the sign-in goes through this address; your dashboard stays private."));
+      note("The platforms don't accept localhost: they send each sign-in back to this address. With your own domain on Cloudflare it is also where you open your studio from anywhere, with your account."));
   } else if (!reaches) {
     const c = (chk.checks || []).find((x) => x.name === "tunnel reaches this studio") || {};
     addr = section(1, false, "Start the sign-in address", note(cap(c.detail || "The address doesn't answer yet.")),
@@ -1407,6 +1448,7 @@ SCREENS.finish = () => {
         await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
         if (S.postiz === "bundled") await work(holder, "Starting Postiz", "postiz_start", {});
         try { S.status = await quick("status", {}); } catch (_) { S.status = null; }
+        try { S.address = (await quick("studio_address", {})).url || null; } catch (_) { S.address = null; }
       }
       if (!live(gen)) return;
       track("onboarding_completed", { mode: MODE });
@@ -1426,7 +1468,8 @@ SCREENS.congrats = () => {
     location.href = S.dashboard + (hash || "");
   };
   const plats = (a.platforms || []).map((p) => PLATFORM[p] ? PLATFORM[p][1] : p);
-  const built = [["Channel", channelName()], ["Videos by", a.skillName || cap(a.look || "midnight")], ["Narrator", a.voiceName || "Default"],
+  const built = [...(a.account && !channel ? [["Your account", a.account], ["Open it at", S.address || "localhost:4020 (this computer)"]] : []),
+    ["Channel", channelName()], ["Videos by", a.skillName || cap(a.look || "midnight")], ["Narrator", a.voiceName || "Default"],
     ["Plan", planText()], ["First story", a.story || "—"], ["Posts to", (S.accounts && S.accounts.length) ? S.accounts.map((x) => PLATFORM[x.platform] ? PLATFORM[x.platform][1] : x.platform).join(", ") : plats.join(", ")]];
   const first = S.status && (S.status.next_posts || [])[0];
   const firstWhen = first && first.slot_at ? new Date(first.slot_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "At the first posting time";
@@ -1437,7 +1480,8 @@ SCREENS.congrats = () => {
     el("div", { class: "hero", style: "font-size:54px;margin-bottom:12px" }, channel ? `${channelName()} is on the floor.` : "Your studio is live."),
     el("p", { class: "help", style: "margin:0 0 26px;text-align:center;max-width:40ch" }, channel
       ? "It stays off until you switch it on. Nothing posts until you say so."
-      : "You built a whole channel in five minutes. I'm already working on episode one."),
+      : S.address ? `You built a whole channel in five minutes. From now on, open ${S.address.replace("https://", "")} anywhere and sign in with your account.`
+        : "You built a whole channel in five minutes. I'm already working on episode one."),
     el("div", { style: "display:flex;gap:10px;flex-wrap:wrap;justify-content:center" },
       el("button", { class: "go", type: "button", id: "primary", onclick: () => finish(channel ? "" : "#floor") }, channel ? "Back to the floor" : "Watch it being made", el("kbd", {}, "↵")),
       channel ? el("button", { class: "ghost", type: "button", onclick: async (e) => {

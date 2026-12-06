@@ -33,6 +33,7 @@ callbacks (YouTube, Meta, TikTok register `<address>/oauth/<app>/callback`).
 
 ## 1. The account
 
+New installs make it first thing in the setup chat (`./setup.sh`); `up` saves it. Check:
 `./studio.sh users list --json`. If there is none, ask which email they want, then tell them, in one
 message: "On this computer, open http://localhost:4020/login, enter your email and a password (at least
 10 characters, twice) and press **Create account**." Open that page for them if they like; they type the

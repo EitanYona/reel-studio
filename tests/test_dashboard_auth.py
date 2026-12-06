@@ -175,3 +175,41 @@ def test_too_many_wrong_passwords_wait(server, conn):  # noqa: F811
     for _ in range(auth.MAX_FAILS):
         assert call(server, "/auth/login", method="POST", body={"email": "o@example.com", "password": "x" * 12})[0] == 401
     assert call(server, "/auth/login", method="POST", body={"email": "o@example.com", "password": PW})[0] == 429
+
+
+# ---------- the account the setup chat holds until `up` ----------
+
+def test_hold_keeps_only_the_email_and_a_hash(tmp_path):
+    import os
+    assert auth.hold(tmp_path, " Me@Example.com ", PW) == "me@example.com"
+    f = tmp_path / auth.HELD
+    data = json.loads(f.read_text())
+    assert data["email"] == "me@example.com" and PW not in f.read_text()
+    assert auth.check_password(PW, data["password_hash"])
+    assert oct(os.stat(f).st_mode & 0o777) == "0o600"
+    with pytest.raises(auth.AuthError):
+        auth.hold(tmp_path, "me@example.com", "short")
+
+
+def test_setup_chat_actions(tmp_path):
+    from studio.onboard import actions
+    r = actions.build("account_hold", {"email": "a@example.com", "password": PW}, tmp_path).func(lambda m: None)
+    assert r == {"ok": True, "email": "a@example.com"} and (tmp_path / auth.HELD).is_file()
+    bad = actions.build("account_hold", {"email": "nope", "password": PW}, tmp_path).func(lambda m: None)
+    assert bad["ok"] is False
+    assert actions.build("account_held", {}, tmp_path).func(lambda m: None)["held"] is True
+    (tmp_path / ".env").write_text("DASHBOARD_PUBLIC_URL=https://studio.example.com\n")
+    assert actions.build("studio_address", {}, tmp_path).func(lambda m: None)["url"] == "https://studio.example.com"
+
+
+@needs_db
+def test_import_held_adds_then_updates(conn, tmp_path):  # noqa: F811
+    auth.hold(tmp_path, "me@example.com", PW)
+    data = json.loads((tmp_path / auth.HELD).read_text())
+    assert auth.import_held(conn, data) == ("me@example.com", True)
+    assert auth.sign_in(conn, "me@example.com", PW)
+    auth.hold(tmp_path, "me@example.com", PW + "2")
+    assert auth.import_held(conn, json.loads((tmp_path / auth.HELD).read_text())) == ("me@example.com", False)
+    assert auth.sign_in(conn, "me@example.com", PW) is None and auth.sign_in(conn, "me@example.com", PW + "2")
+    with pytest.raises(auth.AuthError):
+        auth.import_held(conn, {"email": "x@example.com", "password_hash": "plain text"})

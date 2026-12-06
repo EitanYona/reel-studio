@@ -7,8 +7,10 @@ Secure cookie (`rs_session`, 30 days). Only the sha256 of the cookie value is st
 Passwords: scrypt (n=2**14, r=8, p=1, 16-byte salt), compared in constant time. At least 10 characters.
 Failed logins: after 5 in 15 minutes from one address, or for one email, more tries wait 15 minutes.
 
-Accounts: the first one is made in the browser on this computer (http://localhost:4020/login, only
-while there are none), the others with `./studio.sh users add <email>` (hidden password prompt).
+Accounts: the first one is made in the setup chat, before anything else (held as a hash in
+.studio-account until `./studio.sh up` imports it), or in the browser on this computer
+(http://localhost:4020/login, only while there are none); the others with `./studio.sh users add <email>`
+(hidden password prompt).
 Tables: migrations/011_dashboard_users.sql.
 """
 from __future__ import annotations
@@ -124,6 +126,41 @@ def first_user(conn, email: str, password: str) -> str:
         if count(conn):
             raise AuthError("the first account is already made", "sign in, or ask its owner to add you")
         return add_user(conn, email, password)
+
+
+# ---------- the account made in the setup chat, before the database runs ----------
+# The setup chat asks for it first, while the studio isn't running yet: the host keeps only the email
+# and the scrypt hash in HELD (mode 600, gitignored), and `./studio.sh up` hands it to `users import`.
+
+HELD = ".studio-account"
+
+
+def hold(root, email: str, password: str) -> str:
+    """Keep the first account for `up` to import: the email and the hash, never the password."""
+    import json
+    from pathlib import Path
+    email, password = email_ok(email), password_ok(password)
+    path = Path(root) / HELD
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"email": email, "password_hash": hash_password(password)}, f)
+    os.replace(tmp, path)
+    return email
+
+
+def import_held(conn, data: dict[str, Any]) -> tuple[str, bool]:
+    """Add the held account, or give an existing one this password. (email, added)."""
+    email = email_ok(str(data.get("email") or ""))
+    h = str(data.get("password_hash") or "")
+    if not re.fullmatch(r"scrypt\$\d+\$\d+\$\d+\$[0-9a-f]{32}\$[0-9a-f]{64}", h):
+        raise AuthError("the held account has no valid password hash", "make the account again in the setup chat")
+    cur = conn.execute("update dashboard_users set password_hash = %s where email = %s", (h, email))
+    if cur.rowcount:
+        conn.execute("delete from dashboard_sessions where email = %s", (email,))
+        return email, False
+    conn.execute("insert into dashboard_users (email, password_hash) values (%s, %s)", (email, h))
+    return email, True
 
 
 # ---------- sign in / sessions ----------

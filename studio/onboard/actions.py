@@ -276,6 +276,29 @@ HOSTNAME = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 CONNECT_APPS = {"facebook": "meta", "instagram": "meta", "youtube": "youtube", "tiktok": "tiktok"}
 
 
+def studio_address(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        from studio import envfile
+        path = root / ".env"
+        url = (envfile.read(path).get("DASHBOARD_PUBLIC_URL") or "").strip() if path.is_file() else ""
+        return {"ok": True, "url": url if url.startswith("https://") else None}
+    return run
+
+
+def account_hold(root: Path, email: str, password: str) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Keep the studio account (email + scrypt hash, .studio-account) for `up` to save in the database.
+    The password itself is never written anywhere."""
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        from studio.dashboard import auth
+        try:
+            held = auth.hold(root, email, password)
+        except auth.AuthError as e:
+            return {"ok": False, "error": str(e), "hint": e.hint}
+        note("Account kept for the studio")
+        return {"ok": True, "email": held}
+    return run
+
+
 def hostname(params: Dict[str, Any], key: str) -> str:
     v = re.sub(r"^https?://", "", str(params.get(key) or "").strip().lower()).rstrip("/")
     if not HOSTNAME.match(v):
@@ -432,6 +455,12 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         if which == "postiz":
             extra = ["--url", web_url(p)]
         return Spec(func=terminal_auth(root, which, extra))
+    if name == "account_hold":          # the first screen: email + password, kept as a hash until `up`
+        return Spec(func=account_hold(root, str(p.get("email") or ""), str(p.get("password") or "")))
+    if name == "studio_address":        # where the studio opens with the account (`tunnel auto` on Cloudflare)
+        return Spec(func=studio_address(root))
+    if name == "account_held":
+        return Spec(func=lambda note: {"ok": True, "held": (root / ".studio-account").is_file()})
     if name == "up":
         return Spec(studio("up", "--onboarded"))
     if name == "status":

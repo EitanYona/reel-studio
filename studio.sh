@@ -539,6 +539,11 @@ host_up() {
   rm -f "$tmp"
   if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; echo "Dashboard: $(dashboard_url)"; fi
   if [ "$rc" = 0 ] && has_flag --onboarded "$@"; then touch .setup-done; fi   # setup ran: later plain ups are allowed
+  if [ "$rc" = 0 ] && [ -f .studio-account ]; then   # the account the setup chat made (email + hash only)
+    if docker compose run --rm -T orchestrator users import --json < .studio-account >/dev/null 2>&1; then
+      rm -f .studio-account; say "your account is ready: sign in with it on your studio's address"
+    else say "warning: could not save your account yet; ./studio.sh up tries again"; fi
+  fi
   return "$rc"
 }
 
