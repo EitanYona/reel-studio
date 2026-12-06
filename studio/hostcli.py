@@ -4,7 +4,7 @@ need this computer: its ~/.claude/skills, its folders and git, its Docker, its o
     python3 -m studio.hostcli skills list [--all] [--json]
     python3 -m studio.hostcli channel skill-check SRC [--format shorts|long|series] [--json]
     python3 -m studio.hostcli auth claude-code [--json]
-    python3 -m studio.hostcli tunnel auto|start|stop ... [--json]     (studio.tunnelhost)
+    python3 -m studio.hostcli tunnel auto|start|stop|dashboard ... [--json]     (studio.tunnelhost)
     python3 -m studio.hostcli connect check meta|youtube|tiktok [--json]
 
 Output matches `studio <command>`: with --json one object, {"ok": true, ...} or
@@ -77,6 +77,12 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true")
     for name in ("start", "stop"):
         tu.add_parser(name).add_argument("--json", action="store_true")
+    a = tu.add_parser("dashboard")
+    a.add_argument("--hostname", default="", help="a subdomain for the dashboard, e.g. app.yourdomain.com")
+    a.add_argument("--team", default="", help="your Cloudflare Zero Trust team domain")
+    a.add_argument("--aud", default="", help="the Access application's Audience (AUD) tag")
+    a.add_argument("--off", action="store_true", help="take the dashboard off the domain")
+    a.add_argument("--json", action="store_true")
     co = sub.add_parser("connect").add_subparsers(dest="cmd", required=True)
     a = co.add_parser("check")
     a.add_argument("app", choices=("meta", "youtube", "tiktok"))
@@ -114,6 +120,8 @@ def _tunnel(args) -> int:
             data = T.connect_check(args.app)
         elif args.cmd == "auto":
             data = T.auto(args.tool, args.hostname, args.domain, install=not args.no_install)
+        elif args.cmd == "dashboard":
+            data = T.dashboard(args.hostname, args.team, args.aud, off=args.off)
         else:
             data = T.start() if args.cmd == "start" else T.stop()
     except ValueError as e:

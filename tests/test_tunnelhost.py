@@ -174,3 +174,80 @@ def test_hostcli_json_for_a_failed_check(repo, monkeypatch, capsys):
 
 def test_stop_when_nothing_runs(repo):
     assert T.stop() == {"stopped": False}
+
+
+# ---------- tunnel dashboard ----------
+
+def _with_tunnel(repo):
+    home = repo / "home"
+    home.mkdir()
+    T.auto("cloudflare", hostname="studio.example.com", run=FakeRun(home), home=home, env_file=repo / ".env")
+    return home
+
+
+def test_dashboard_needs_the_cloudflare_tunnel(repo):
+    with pytest.raises(T.HostError, match="Cloudflare tunnel first"):
+        T.dashboard("app.example.com", "acme", "a" * 64, run=FakeRun(repo), env_file=repo / ".env")
+
+
+@pytest.mark.parametrize("host,team,aud,msg", [
+    ("", "acme", "a" * 64, "--hostname"),
+    ("studio.example.com", "acme", "a" * 64, "sign-in address"),
+    ("app.example.com", "", "a" * 64, "--team"),
+    ("app.example.com", "acme.example.com", "a" * 64, "--team"),
+    ("app.example.com", "acme", "nothex", "--aud"),
+])
+def test_dashboard_refuses_bad_input(repo, host, team, aud, msg):
+    _with_tunnel(repo)
+    with pytest.raises(T.HostError, match=msg):
+        T.dashboard(host, team, aud, run=FakeRun(repo), env_file=repo / ".env")
+
+
+def test_dashboard_routes_writes_both_rules_and_saves(repo):
+    home = _with_tunnel(repo)
+    run = FakeRun(home, exists=True)
+    res = T.dashboard("App.example.com", "acme", "A" * 64, run=run, env_file=repo / ".env")
+    assert ["tunnel", "route", "dns", "reel-studio", "app.example.com"] in run.calls
+    cfg = (repo / ".tunnel" / "cloudflared.yml").read_text()
+    assert "hostname: studio.example.com\n    service: http://localhost:4021" in cfg
+    assert "hostname: app.example.com\n    service: http://localhost:4020" in cfg
+    env = envfile.read(repo / ".env")
+    assert env["DASHBOARD_PUBLIC_URL"] == "https://app.example.com"
+    assert env["CF_ACCESS_TEAM"] == "acme.cloudflareaccess.com" and env["CF_ACCESS_AUD"] == "a" * 64
+    assert res["url"] == "https://app.example.com" and res["protected"] is False   # tunnel not running
+    assert res["next"] == "./studio.sh tunnel start"
+    # tunnel auto again keeps the dashboard rule
+    T.auto("cloudflare", hostname="studio.example.com", run=FakeRun(home, exists=True), home=home, env_file=repo / ".env")
+    assert "app.example.com" in (repo / ".tunnel" / "cloudflared.yml").read_text()
+    # --off removes it
+    T.dashboard(off=True, run=run, env_file=repo / ".env")
+    assert "app.example.com" not in (repo / ".tunnel" / "cloudflared.yml").read_text()
+    assert envfile.read(repo / ".env").get("CF_ACCESS_AUD", "") == ""
+
+
+class _Resp:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _redirect(where, code=302):
+    def opener(req, timeout=10):
+        raise urllib.error.HTTPError(req.full_url, code, "Found", {"Location": where}, io.BytesIO())
+    return opener
+
+
+def test_protected_wants_an_access_redirect():
+    ok = T.protected("https://app.example.com", _redirect("https://acme.cloudflareaccess.com/cdn-cgi/access/login/x"))
+    assert ok["protected"] is True
+    bad = T.protected("https://app.example.com", lambda req, timeout=10: _Resp(200))
+    assert bad["protected"] is False and "Zero Trust" in bad["fix"]
+    elsewhere = T.protected("https://app.example.com", _redirect("https://evil.example.com/"))
+    assert elsewhere["protected"] is False
+    down = T.protected("https://app.example.com", _redirect("", 530))
+    assert down["reachable"] is False

@@ -176,6 +176,8 @@ def post_detail(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], p
         try:
             item["caption"] = captions(conn, storage, row)
             item["cover_meta"] = _cover_meta(storage, dict(art))
+            from studio import post_edit
+            item["own"] = post_edit.read(conn, storage, row)
         except Exception:  # noqa: BLE001 - storage trouble: the rest of the peek still shows
             pass
     if row["status"] in scheduler.CHANGEABLE and conf.get("slots"):

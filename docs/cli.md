@@ -100,6 +100,7 @@ never appear in any output.
 | [`post swap`](#post-swap) | Two scheduled posts trade times | stack |
 | [`post shift`](#post-shift) | Move every scheduled post of a day by an amount (all or none) | stack |
 | [`post retry`](#post-retry) | Send a post again to the platforms that refused it | stack |
+| [`post skip`](#post-skip) | Stop trying a platform that refused a post (the others keep it) | stack |
 | [`post duplicate`](#post-duplicate) | Copy a post's video, caption and settings into a new post | stack |
 | [`post delete`](#post-delete) | Delete a post that wasn't handed yet (its video stops; needs --yes) | stack |
 | [`post platforms`](#post-platforms) | Which of the channel's platforms a post goes to | stack |
@@ -126,6 +127,7 @@ never appear in any output.
 | [`tunnel auto`](#tunnel-auto) | Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host) | host |
 | [`tunnel start`](#tunnel-start) | Run the tunnel made by `tunnel auto` in the background and wait until it answers (host) | host |
 | [`tunnel stop`](#tunnel-stop) | Stop that tunnel (host) | host |
+| [`tunnel dashboard`](#tunnel-dashboard) | Open the dashboard on your domain, behind a Cloudflare Access sign-in (host) | host |
 | [`tunnel set`](#tunnel-set) | Save the tunnel's https address (SIGNIN_PUBLIC_URL) | plain |
 | [`tunnel check`](#tunnel-check) | Call the address from here and confirm it reaches the sign-in port | plain |
 | [`tunnel status`](#tunnel-status) | The saved address and the callback addresses to register | plain |
@@ -1365,6 +1367,23 @@ Direct Connect. The platforms that took it keep it. Default time: its own if sti
 |---|---|---|---|---|
 | `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
 | `--to` |  |  |  | when, in the channel's time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", "sat" (its first free posting time) or "next" (the next free one), or "now" |
+| `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
+| `--channel` |  |  |  | look only in this channel |
+| `--dry-run` |  |  |  | show what would change and change nothing |
+| `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
+
+### post skip
+
+Stop trying a platform that refused a post (the others keep it).
+
+```sh
+./studio.sh post skip <post> --platform PLATFORM [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `post` | yes |  |  | which post: its id (12 or #12), story:<id>, or words from its title ("day on venus") |
+| `--platform` | yes |  | youtube, instagram, facebook, tiktok | the platform to give up on |
 | `--channel` |  |  |  | look only in this channel |
 | `--dry-run` |  |  |  | show what would change and change nothing |
 | `--by` |  | `you` | you, claude | who asked (claude when Claude Code runs it); recorded in post changes |
@@ -1759,6 +1778,23 @@ Stop that tunnel (host).
 ```sh
 ./studio.sh tunnel stop
 ```
+
+### tunnel dashboard
+
+Open the dashboard on your domain, behind a Cloudflare Access sign-in (host).
+
+Adds <hostname> to the Cloudflare tunnel made by `tunnel auto`, pointed at the dashboard (port 4020), and saves DASHBOARD_PUBLIC_URL, CF_ACCESS_TEAM and CF_ACCESS_AUD. The dashboard has no login of its own: first add a Self-hosted Access application for <hostname> in Cloudflare Zero Trust, with a policy naming who may sign in; the dashboard then refuses any request on that address without Access's signed token. Keep the tunnel running (`tunnel start`). --off takes it off the domain.
+
+```sh
+./studio.sh tunnel dashboard [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--hostname` |  | `` |  | a subdomain for the dashboard, e.g. app.yourdomain.com |
+| `--team` |  | `` |  | your Zero Trust team domain, e.g. yourteam.cloudflareaccess.com |
+| `--aud` |  | `` |  | the Access application's Audience (AUD) tag |
+| `--off` |  |  |  | take the dashboard off the domain |
 
 ### tunnel set
 

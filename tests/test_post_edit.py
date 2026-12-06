@@ -161,3 +161,21 @@ def test_cli_round_trip(conn, tmp_path, monkeypatch, capsys):
     assert rc == 0 and scheduler.get(conn, a["id"]) is None
     rc, data, _ = run(capsys, "post", "show", f"#{b['id']}", "--json")
     assert rc == 0 and "delete" in data["post"]["can"]
+
+
+def test_retry_one_platform_and_skip(conn):
+    row = booked(conn, "A day on Venus")
+    acc = conn.execute("insert into accounts (platform, remote_id, handle, token_ref) values"
+                       " ('youtube', 'yt2', '@a', 't1'), ('tiktok', 'tt2', '@a', 't2') returning id").fetchall()
+    conn.execute("update posts set status = 'handed', provider = 'direct' where id = %s", (row["id"],))
+    conn.execute("insert into post_targets (post_id, account_id, platform, status, error) values"
+                 " (%s, %s, 'youtube', 'failed', 'quota'), (%s, %s, 'tiktok', 'failed', 'token expired')",
+                 (row["id"], acc[0]["id"], row["id"], acc[1]["id"]))
+    post = scheduler.get(conn, row["id"])
+    with pytest.raises(SchedulerError, match="has not failed on facebook"):
+        scheduler.skip(conn, post, "facebook")
+    assert scheduler.skip(conn, post, "tiktok")["skipped"] == "tiktok"
+    res = scheduler.retry(conn, post, CONF, platform="youtube", now=NOW)
+    assert res["platforms"] == ["youtube"]
+    t = {r["platform"]: r["status"] for r in conn.execute("select platform, status from post_targets")}
+    assert t == {"youtube": "queued", "tiktok": "skipped"}

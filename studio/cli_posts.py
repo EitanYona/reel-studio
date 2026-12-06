@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from studio import config, pipeline, scheduler
 from studio.cli_common import CliError, Out
 
-WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add", "swap", "shift", "retry", "duplicate",
+WRITES = ("move", "book", "unschedule", "fill", "now", "undo", "add", "swap", "shift", "retry", "skip", "duplicate",
           "delete", "platforms", "settings")
 PLATS = ("youtube", "instagram", "facebook", "tiktok")
 MEDIA = ("frames", "cover", "caption", "platforms", "settings", "preview", "duplicate")      # the post's video artifact: cover frames and captions
@@ -161,13 +161,18 @@ def _run(args, out: Out, conn, channels) -> int:
     row = scheduler.resolve(conn, args.post, getattr(args, "channel", None))
     tz = _tz(channels, row)
     if c == "retry":
-        res = scheduler.retry(conn, row, _conf(channels, row), args.to, by=by, dry_run=dry)
+        res = scheduler.retry(conn, row, _conf(channels, row), args.to, by=by, dry_run=dry, platform=args.platform)
         out.set(**res)
         _say_change(out, res, "sending again")
         out.say("  to: " + ", ".join(f"{p} (it said: {res['errors'][p] or 'no reason'})" for p in res["platforms"]))
         return 0
     if c == "delete":
         return _delete(args, out, conn, row, dry)
+    if c == "skip":
+        res = scheduler.skip(conn, row, args.platform, by=by, dry_run=dry)
+        out.set(**res)
+        out.say(f"{'would stop' if dry else 'stopped'} trying {args.platform} for #{row['id']} {row['title']}")
+        return 0
     if c in MEDIA:
         from studio.providers import make_storage
         settings = config.load_settings(args.config)
@@ -533,7 +538,7 @@ def _day_bound(text: str, channels, channel: str | None, end: bool = False) -> d
 def add_parsers(sub, leaf) -> None:
     po = sub.add_parser("post", help="See and change the posting schedule")
     psub = po.add_subparsers(dest="post_cmd", required=True,
-                             metavar="{list,show,preview,move,swap,shift,book,add,unschedule,fill,now,retry,duplicate,delete,platforms,settings,frames,cover,caption,changes,undo}")
+                             metavar="{list,show,preview,move,swap,shift,book,add,unschedule,fill,now,retry,skip,duplicate,delete,platforms,settings,frames,cover,caption,changes,undo}")
     ref_help = 'which post: its id (12 or #12), story:<id>, or words from its title ("day on venus")'
     when_help = ('when, in the channel\'s time zone: "2026-12-12 10:30", "sat 10:30", "tomorrow 14:00", '
                  '"sat" (its first free posting time) or "next" (the next free one)')
@@ -637,6 +642,12 @@ def add_parsers(sub, leaf) -> None:
              "minute from now. A video every platform refused has no post any more: story retry.")
     p.add_argument("post", help=ref_help)
     p.add_argument("--to", help=when_help + ', or "now"')
+    p.add_argument("--platform", choices=list(PLATS), help="only this platform")
+    p.add_argument("--channel", help="look only in this channel")
+    writes(p)
+    p = leaf(psub, "skip", cmd_post, "Stop trying a platform that refused a post (the others keep it)", "")
+    p.add_argument("post", help=ref_help)
+    p.add_argument("--platform", required=True, choices=list(PLATS), help="the platform to give up on")
     p.add_argument("--channel", help="look only in this channel")
     writes(p)
     p = leaf(psub, "duplicate", cmd_post, "Copy a post's video, caption and settings into a new post",

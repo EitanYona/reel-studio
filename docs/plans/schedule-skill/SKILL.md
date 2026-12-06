@@ -35,7 +35,7 @@ dashboard or any website to do this.
 | What each platform will get | `./studio.sh post preview <post> [--platform youtube] --json` |
 | Two posts trade times | `./studio.sh post swap <post> <other> --by claude --json` (undo: swap again) |
 | Move a whole day | `./studio.sh post shift --day thu --amount +2h [--after 12:00] [--channel <slug>] --by claude --json` (all or none) |
-| Send a failed post again | `./studio.sh post retry <post> [--to "<when>"\|now] --by claude --json` |
+| Send a failed post again | `./studio.sh post retry <post> [--platform tiktok] [--to "<when>"\|now] --by claude --json`; give up on one platform: `post skip <post> --platform tiktok` |
 | Copy a post | `./studio.sh post duplicate <post> [--to "<when>"] --by claude --json` |
 | Delete a post (not handed yet) | `./studio.sh post delete <post> --yes --by claude --json` |
 | Which platforms it goes to | `./studio.sh post platforms <post> [--add x] [--remove y] [--only a,b] --json` |

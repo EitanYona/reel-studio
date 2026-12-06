@@ -704,22 +704,38 @@ def shift(conn: psycopg.Connection, rows: list[dict[str, Any]], confs: dict[int,
         raise SchedulerError("a time was just taken", "try again") from None
 
 
-def failed_targets(conn: psycopg.Connection, post_id: int) -> list[dict[str, Any]]:
+def failed_targets(conn: psycopg.Connection, post_id: int, platform: str | None = None) -> list[dict[str, Any]]:
     if conn.execute("select to_regclass('post_targets') as t").fetchone()["t"] is None:
         return []
     return [dict(r) for r in conn.execute("select id, platform, error from post_targets where post_id = %s"
-                                          " and status = 'failed' order by id", (post_id,))]
+                                          " and status = 'failed' and (%s::text is null or platform = %s) order by id",
+                                          (post_id, platform, platform))]
+
+
+def skip(conn: psycopg.Connection, row: dict[str, Any], platform: str, *, by: str = "you",
+         dry_run: bool = False) -> dict[str, Any]:
+    """Stop trying a platform that refused the post; the others are untouched."""
+    _check_by(by)
+    failed = failed_targets(conn, row["id"], platform)
+    if not failed:
+        raise SchedulerError(f"post {row['id']} ({row['title']}) has not failed on {platform}")
+    if not dry_run:
+        conn.execute("update post_targets set status = 'skipped', updated_at = now() where post_id = %s"
+                     " and status = 'failed' and platform = %s", (row["id"], platform))
+    return {"post": row["id"], "title": row["title"], "skipped": platform, **({"dry_run": True} if dry_run else {})}
 
 
 def retry(conn: psycopg.Connection, row: dict[str, Any], conf: dict[str, Any], when: str | None = None, *,
-          by: str = "you", dry_run: bool = False, now: datetime | None = None) -> dict[str, Any]:
+          by: str = "you", dry_run: bool = False, now: datetime | None = None,
+          platform: str | None = None) -> dict[str, Any]:
     """Send a post again to the platforms that refused it (Direct Connect). The others keep what
     they have. Default time: its own if still ahead, else a minute from now."""
     _check_by(by)
     now = now or now_utc()
-    failed = failed_targets(conn, row["id"])
+    failed = failed_targets(conn, row["id"], platform)
     if not failed:
-        raise SchedulerError(f"post {row['id']} ({row['title']}) has no platform that failed",
+        raise SchedulerError(f"post {row['id']} ({row['title']}) has no platform that failed"
+                             + (f" on {platform}" if platform else ""),
                              "a video whose every platform refused has no post any more: ./studio.sh story retry "
                              f"{row['story_id']}" if row["status"] != "handed" else "")
     warnings: list[str] = []
@@ -739,8 +755,8 @@ def retry(conn: psycopg.Connection, row: dict[str, Any], conf: dict[str, Any], w
         return {**res, "dry_run": True}
     with conn.transaction():
         conn.execute("update post_targets set status = 'queued', error = null, retryable = null, attempts = 0,"
-                     " run_after = null, remote_id = null, updated_at = now() where post_id = %s and status = 'failed'",
-                     (row["id"],))
+                     " run_after = null, remote_id = null, updated_at = now() where post_id = %s and status = 'failed'"
+                     " and platform = any(%s)", (row["id"], [f["platform"] for f in failed]))
         conn.execute("update posts set status = 'scheduled', slot_at = %s, updated_at = now() where id = %s", (at, row["id"]))
         res["change"] = log_change(conn, row["id"], by, "retry", _snap(row), after)
         job = conn.execute("select id, status from jobs where story_id = %s and stage = 'publish' order by id desc limit 1",

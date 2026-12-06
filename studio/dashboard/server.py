@@ -29,7 +29,9 @@ Writes (POST, JSON body; refused without the token):
 
 Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must
 name a local Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps
-out DNS rebinding. Writes need the per-run token from /api/hello, which only this page can read
+out DNS rebinding. The one exception is the public address `./studio.sh tunnel dashboard` sets up
+(DASHBOARD_PUBLIC_URL): there every request must carry a valid Cloudflare Access token for this
+application (studio/dashboard/access.py), so only people the Access policy lets in get through. Writes need the per-run token from /api/hello, which only this page can read
 (no CORS), plus a SameSite=Strict cookie with the same token, and a same-origin Origin when sent."""
 from __future__ import annotations
 
@@ -56,7 +58,7 @@ from urllib.parse import parse_qs
 import httpx
 
 from studio import config, db
-from studio.dashboard import status
+from studio.dashboard import access, status
 from studio.dashboard.postiz import PostizStatus
 
 log = logging.getLogger("studio.dashboard")
@@ -86,7 +88,8 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 # ./studio.sh commands the page may run (POST /api/run): first words -> what the page uses them for.
 RUNNABLE = {
     "post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo", "post retry", "post skip",
-    "post frames", "post cover", "post caption", "post show", "post list",
+    "post frames", "post cover", "post caption", "post show", "post list", "post swap", "post shift", "post duplicate",
+    "post delete", "post platforms", "post settings", "post preview",
     "story approve", "story redo", "story stop", "story retry",
     "season approve", "budget set", "channel on", "channel off", "channel slots", "channel posting", "channel show",
     "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
@@ -102,7 +105,8 @@ READS_ONLY = {"channel slots": ("--add", "--remove", "--set"), "channel posting"
               "channel look": ("--look", "--skill", "--skill-style", "--colors", "--no-skill"),
               "channel prompt": ("--set", "--reset"),
               "channel ending": ("--ending", "--ending-line", "--ending-mode", "--ending-url")}
-BY_YOU = {"post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo"}
+BY_YOU = {"post move", "post book", "post add", "post unschedule", "post fill", "post now", "post undo", "post swap",
+          "post shift", "post retry", "post skip", "post duplicate", "post delete", "post settings", "post platforms"}
 
 
 def host_ok(host: str) -> bool:
@@ -111,6 +115,14 @@ def host_ok(host: str) -> bool:
     name = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0]
     extra = {h.strip().lower() for h in (os.environ.get("DASHBOARD_HOSTS") or "").split(",") if h.strip()}
     return bool(name) and (name in LOCAL_HOSTS or name.endswith(".localhost") or name in extra)
+
+
+def public_ok(host: str) -> bool:
+    """Is `host` the dashboard's public address (DASHBOARD_PUBLIC_URL with Cloudflare Access set)?
+    Such a request still needs Access's signed token (Handler._host_ok)."""
+    want = access.public_host()
+    name = (host or "").strip().lower().rsplit(":", 1)[0]
+    return bool(want) and name == want
 
 
 class App:
@@ -313,9 +325,22 @@ def make_handler(app: App):
         def _error(self, code: int, message: str, hint: str = "") -> None:
             self._json({"ok": False, "error": message, **({"hint": hint} if hint else {})}, code)
 
+        def _public(self) -> bool:
+            """Is this request on the public dashboard address (`tunnel dashboard`, behind Access)?"""
+            return public_ok(self.headers.get("Host") or "")
+
         def _host_ok(self) -> bool:
-            if host_ok(self.headers.get("Host") or ""):
+            host = self.headers.get("Host") or ""
+            if host_ok(host):
                 return True
+            if public_ok(host):
+                # the public address: only with Cloudflare Access's signed token for this application
+                v = access.verifier()
+                if v is not None and v.claims(self.headers.get("Cf-Access-Jwt-Assertion") or ""):
+                    return True
+                self._error(403, "sign in through Cloudflare Access first",
+                            "open the dashboard's address again; ./studio.sh tunnel dashboard sets Access up")
+                return False
             self._error(403, "open this page at http://localhost (this machine only)")
             return False
 
@@ -520,7 +545,8 @@ def make_handler(app: App):
                     return self._connect(_connect_web(), "GET", path, query)
                 if path == "/api/hello":
                     return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel"},
-                                      extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"})
+                                      extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"
+                                                           + ("; Secure" if self._public() else "")})
                 if m := MEDIA.match(path):
                     return self._media(int(m.group(1)), m.group(2))
                 if m := VOICE_SAMPLE.match(path):

@@ -24,7 +24,7 @@ AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:look channel:edit channel:prompt channel:posting notify budget:set tunnel"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
-HOST="up down detect skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop connect"
+HOST="up down detect skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop tunnel:dashboard connect"
 
 JSON=0
 for a in "$@"; do [ "$a" = "--json" ] && JSON=1; done
@@ -473,9 +473,12 @@ host_detect() {
   fi
 }
 
-# the dashboard's address on this machine (DASHBOARD_PORT in .env, default 4020)
+# the dashboard's address: its public one when `tunnel dashboard` set it up (behind Cloudflare Access),
+# else this machine's (DASHBOARD_PORT in .env, default 4020)
 dashboard_url() {
-  local port
+  local port pub
+  pub="$(sed -n 's/^DASHBOARD_PUBLIC_URL=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
+  if [ -n "$pub" ] && grep -q '^CF_ACCESS_AUD=[0-9a-f]' .env 2>/dev/null; then printf '%s' "$pub"; return; fi
   port="$(sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
   printf 'http://localhost:%s' "${port:-4020}"
 }
@@ -597,7 +600,7 @@ cmd_notify() { # linking or unlinking Telegram changes .env: the running stack p
 
 host_tunnel() { # tunnel auto/start/stop run on this computer; a new address goes to the running stack
   host_python "$@" || return $?
-  if [ "${2:-}" = auto ] && stack_running; then
+  if { [ "${2:-}" = auto ] || [ "${2:-}" = dashboard ]; } && stack_running; then
     say "applying the new address to the running stack (docker compose up -d)"
     compose_env; if uses_skill || agent_running; then with_agent_compose; fi
     docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"

@@ -1,5 +1,6 @@
-// Publishing calendar: Month / Week / Day, filters and saved views, free posting times, drag to move
-// (with Undo), the Move… dialog, the post card and its menu, Fill free slots, Ready no slot, and a
+// Publishing calendar: Week (default) and Day as time-of-day timelines, Month as a grid, filters and
+// saved views, free posting times, drag to an exact time (with Undo; a drop on a taken time offers a
+// swap), crowded hours as one stack, the Ready tray, the Move… dialog, the post card and its menu, Fill free slots, Ready no slot, and a
 // day list on phones. Every change is a `post` command run with --by you (studio/scheduler.py).
 "use strict";
 (() => {
@@ -8,7 +9,9 @@ const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const STATUS_WORDS = { scheduled: "Scheduled", live: "Live", failed: "Failed", waiting: "Waiting for account", ready: "Ready, no slot" };
 const TYPE_WORDS = { shorts: "Shorts", long: "Long videos", series: "Series" };
-const cal = RS.cal = { view: "month", mode: "calendar", anchor: new Date(), data: null, filters: { channel: [], type: [], platform: [], status: [], when: "", q: "" }, views: [] };
+let savedView = "week";
+try { savedView = localStorage.getItem("rs.cal.view") || "week"; } catch { /* private window: week */ }
+const cal = RS.cal = { view: savedView, mode: "calendar", anchor: new Date(), data: null, filters: { channel: [], type: [], platform: [], status: [], when: "", q: "" }, views: [] };
 
 const mondayOf = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -220,8 +223,152 @@ function dayCell(d, posts, frees, max, outside) {
     const why = canDrop(p, iso); if (why) return toast(why, { err: true }); if (p.day === iso) return; move(p, iso, dayName(d)); });
   return cell;
 }
+// ---------- Week and Day: a time-of-day timeline (owner note 2026-12-06) ----------
+const RH = 44;                                     // pixels per hour
+const toMin = (t) => { const [a, b] = String(t).split(":"); return Number(a) * 60 + Number(b); };
+const hhmm = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+const SHORTP = { youtube: "YT", instagram: "IG", facebook: "FB", tiktok: "TT" };
+const movable = (p) => p.can_move || p.status === "ready";
+function hours(items) {
+  let lo = 7, hi = 23;
+  for (const x of items) if (x.time) { const m = toMin(x.time); lo = Math.min(lo, Math.floor(m / 60)); hi = Math.max(hi, Math.floor(m / 60) + 1); }
+  return [lo, Math.min(hi, 24)];
+}
+function slotCard(p, style) {
+  const lock = p.status === "handed" ? (p.can_move ? "Handed: the platform holds it, so only its time can change" : "Handed to the publisher: it can't move now") : "";
+  const el = h("button", { class: `tp ${p.state}${p.status === "handed" ? " handed" : ""}${movable(p) ? "" : " fixed"} ${RS.chColor(p.channel)}`, style,
+    draggable: movable(p) ? "true" : "false", title: `${p.title}${p.time ? ` · ${p.time}` : ""}${lock ? ` · ${lock}` : ""}`,
+    onclick: (e) => { e.stopPropagation(); closePops(); RS.openPeek({ post: p.id }); },
+    oncontextmenu: (e) => { e.preventDefault(); postMenu(e.clientX, e.clientY, p); } },
+    h("b", {}, p.state === "live" ? "✓ " : p.state === "failed" ? "⚠ " : p.status === "handed" ? "⏵ " : "", p.title),
+    h("span", {}, [p.time, (p.goes_to || []).map((x) => SHORTP[x] || x).join(" ")].filter(Boolean).join(" · ")));
+  el.addEventListener("dragstart", (e) => { cal.dragging = p; el.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(p.id)); });
+  el.addEventListener("dragend", () => { el.classList.remove("dragging"); cal.dragging = null; document.querySelectorAll(".tlcol.drop, .tlcol.nodrop").forEach((x) => x.classList.remove("drop", "nodrop")); document.querySelectorAll(".tlguide").forEach((x) => x.remove()); });
+  el.addEventListener("mousedown", () => { if (!movable(p)) el.title = lock || "It is already out: it can't move."; });
+  return el;
+}
+function canDropAt(p, iso, m, chan) {
+  if (chan && chan !== p.channel) return `Drag it within ${chName(p.channel)}'s column.`;
+  if (!movable(p)) return p.state === "live" ? "It is already out. Duplicate it to post it again." : "It was handed to the platform and can't move now.";
+  const why = canDrop(p, iso);
+  if (why) return why;
+  const now = new Date();
+  if (iso === isoDay(now) && m < now.getHours() * 60 + now.getMinutes() + 15) return "Too soon: pick a time at least 15 minutes ahead.";
+  return null;
+}
+async function dropAt(p, iso, m) {
+  const to = `${iso} ${hhmm(m)}`;
+  if (p.day === iso && p.time === hhmm(m)) return;
+  const other = (cal.data.posts || []).find((x) => x.id !== p.id && x.channel === p.channel && x.day === iso && x.time === hhmm(m));
+  if (other && p.status === "scheduled" && other.status === "scheduled") {
+    if (!(await confirmBox({ title: "Swap the two posts?", text: `"${other.title}" holds ${dayName(parseDay(iso))} ${hhmm(m)}. Swap it with "${p.title}" (${p.time})?`, ok: "Swap" }))) return;
+    const res = await attempt(() => run(["post", "swap", String(p.id), String(other.id)]), "Swapped.");
+    if (res) { draw(); RS.refresh(); }
+    return;
+  }
+  if (p.status === "ready") {
+    const res = await attempt(() => run(["post", "book", String(p.id), "--to", to]));
+    if (res) toast(`Booked for ${res.local || to}`, res.change ? { undo: async () => { await attempt(() => run(["post", "undo", String(res.change)]), "Put back."); draw(); RS.refresh(); } } : {});
+    draw(); RS.refresh();
+    return;
+  }
+  move(p, to, `${dayName(parseDay(iso))} ${hhmm(m)}`);
+}
+function stackCard(anchor, list, iso, t) {
+  popCard(anchor, h("h4", {}, `${dayName(parseDay(iso), { weekday: "long", day: "numeric", month: "short" })} · ${t}`),
+    h("p", { class: "meta" }, `${list.length} videos at this time. Click one to open it, or drag it to another time.`),
+    h("div", { class: "stacklist" }, list.map((p) => slotCard(p))));
+}
+function tlColumn(iso, chan, posts, frees, lo, hi) {
+  const today = iso === isoDay(new Date());
+  const d = parseDay(iso);
+  const off = chan ? !canDropIgnoringPast(chan, d) : false;
+  const col = h("div", { class: `tlcol${today ? " today" : ""}${off ? " off" : ""}`, style: `height:${(hi - lo) * RH}px` });
+  const top = (t) => ((toMin(t) - lo * 60) / 60) * RH + 2;
+  // items whose cards would overlap (within 55 minutes, chained) share lanes; 3+ posts become one stack
+  const items = [...posts.map((p) => ({ t: p.time, p })), ...frees.map((f) => ({ t: f.time, f }))].sort((a, b) => toMin(a.t) - toMin(b.t));
+  const clusters = [];
+  for (const it of items) {
+    const c = clusters[clusters.length - 1];
+    if (c && toMin(it.t) - c.end < 55) { c.items.push(it); c.end = Math.max(c.end, toMin(it.t)); } else clusters.push({ items: [it], end: toMin(it.t) });
+  }
+  for (const c of clusters) {
+    const ps = c.items.filter((x) => x.p).map((x) => x.p);
+    if (ps.length >= 3) {
+      const t0 = c.items[0].t, t1 = c.items[c.items.length - 1].t;
+      col.append(h("button", { class: "tstack", style: `top:${top(t0)}px`, title: ps.map((p) => `${p.time} ${p.title}`).join("\n"),
+        onclick: (e) => { e.stopPropagation(); stackCard(e.currentTarget, ps, iso, t0 === t1 ? t0 : `${t0}–${t1}`); } },
+        h("b", {}, `${ps.length} videos · ${t0}${t0 === t1 ? "" : `–${t1}`}`), h("span", {}, ps.map((p) => h("i", { class: RS.chColor(p.channel) })))));
+      continue;
+    }
+    const shown = ps.length ? c.items.filter((x) => x.p) : c.items;    // a free time beside a post only crowds it
+    const n = shown.length;
+    shown.forEach((x, i) => {
+      const style = `top:${top(x.t)}px;left:calc(2px + ${i} * (100% - 4px) / ${n});width:calc((100% - 4px) / ${n} - 2px)`;
+      col.append(x.p ? slotCard(x.p, style)
+        : h("button", { class: `tfree ${RS.chColor(x.f.channel)}`, style, title: `${chName(x.f.channel)}: free at ${x.t}`, onclick: (e) => { e.stopPropagation(); freeCard(e.currentTarget, [x.f]); } }, `+ ${x.t}`));
+    });
+  }
+  if (today) { const now = new Date(), m = now.getHours() * 60 + now.getMinutes(); if (m >= lo * 60 && m <= hi * 60) col.append(h("div", { class: "tlnow", style: `top:${((m - lo * 60) / 60) * RH}px` })); }
+  const minuteAt = (e) => { const r = col.getBoundingClientRect(); const m = lo * 60 + Math.round((((e.clientY - r.top - 10) / RH) * 60) / 5) * 5; return Math.max(lo * 60, Math.min(hi * 60 - 5, m)); };
+  let guide = null;
+  col.addEventListener("dragover", (e) => {
+    const p = cal.dragging; if (!p) return;
+    const m = minuteAt(e), why = canDropAt(p, iso, m, chan);
+    col.classList.toggle("drop", !why); col.classList.toggle("nodrop", !!why);
+    if (!guide) { guide = h("div", { class: "tlguide" }); col.append(guide); }
+    guide.style.top = `${((m - lo * 60) / 60) * RH}px`;
+    guide.textContent = why || `${dayName(d, { weekday: "short" })} ${hhmm(m)}`;
+    guide.classList.toggle("bad", !!why);
+    if (!why) e.preventDefault();
+  });
+  col.addEventListener("dragleave", (e) => { if (col.contains(e.relatedTarget)) return; col.classList.remove("drop", "nodrop"); guide?.remove(); guide = null; });
+  col.addEventListener("drop", (e) => {
+    e.preventDefault(); const p = cal.dragging; col.classList.remove("drop", "nodrop"); guide?.remove(); guide = null;
+    if (!p) return; const m = minuteAt(e), why = canDropAt(p, iso, m, chan);
+    if (why) return toast(why, { err: true });
+    dropAt(p, iso, m);
+  });
+  return col;
+}
+function canDropIgnoringPast(slug, d) {
+  const ch = cal.data.channels[slug] || {};
+  return !(ch.days && ch.days.length && !ch.days.includes(DAY_KEYS[(d.getDay() + 6) % 7]));
+}
+function timeline(posts, frees, s, e) {
+  const day = cal.view === "day";
+  const [lo, hi] = hours([...posts, ...frees]);
+  const hoursCol = h("div", { class: "tlhours" }, Array.from({ length: hi - lo }, (_, i) => h("div", { style: `height:${RH}px` }, i ? `${pad(lo + i)}:00` : "")));
+  let cols;
+  if (day) {
+    const iso = isoDay(s);
+    const shown = Object.keys(cal.data.channels).filter((c) => !cal.filters.channel.length || cal.filters.channel.includes(c));
+    const busy = shown.filter((c) => posts.some((p) => p.channel === c && p.day === iso) || frees.some((f) => f.channel === c && f.day === iso));
+    cols = (busy.length ? busy : shown).map((c) => ({ key: c, head: h("div", { class: "tlhead" }, h("span", { class: `cdot ${RS.chColor(c)}` }), " ", chName(c)),
+      body: tlColumn(iso, c, posts.filter((p) => p.channel === c && p.day === iso), frees.filter((f) => f.channel === c && f.day === iso), lo, hi) }));
+  } else {
+    cols = [];
+    for (let d = new Date(s); d <= e; d = addDays(d, 1)) {
+      const iso = isoDay(d), today = iso === isoDay(new Date());
+      cols.push({ key: iso, head: h("button", { class: `tlhead${today ? " today" : ""}`, title: "Open this day", onclick: () => { cal.anchor = new Date(d); cal.view = "day"; saveViewPref(); reload(); } },
+        h("span", { class: "dim" }, WD[(d.getDay() + 6) % 7]), " ", h("b", {}, String(d.getDate()))),
+        body: tlColumn(iso, null, posts.filter((p) => p.day === iso), frees.filter((f) => f.day === iso), lo, hi) });
+    }
+  }
+  const tmpl = `52px repeat(${cols.length}, minmax(${day ? 170 : 120}px, 1fr))`;
+  const ready = (cal.data.ready || []).filter((p) => !cal.filters.channel.length || cal.filters.channel.includes(p.channel));
+  return h("div", { class: "tlside" },
+    h("div", { class: "tlwrap" }, h("div", { class: "tl", style: `grid-template-columns:${tmpl}` },
+      h("div", { class: "tlhead corner" }), cols.map((c) => c.head), hoursCol, cols.map((c) => c.body))),
+    h("aside", { class: "tltray" }, h("h4", {}, "Ready, no slot ", h("span", { class: "faint" }, String(ready.length))),
+      h("p", { class: "faint small" }, ready.length ? "Drag one onto a time to book it." : "Every finished video has a time."),
+      ready.map((p) => slotCard(p))));
+}
+function saveViewPref() { try { localStorage.setItem("rs.cal.view", cal.view); } catch { /* ignore */ } }
+
 function grid(posts, frees) {
   const [s, e] = range();
+  if (cal.view === "day" || cal.view === "week") return timeline(posts, frees, s, e);
   const byDay = (list) => list.reduce((m, x) => ((m[x.day] = m[x.day] || []).push(x), m), {});
   const P = byDay(posts), F = byDay(frees);
   if (cal.view === "day") {
@@ -329,11 +476,11 @@ function body() {
       h("button", { class: "btn ghost sm", onclick: saveView }, "Save as view"), h("button", { class: "btn ghost sm", onclick: () => applyView({}) }, "Clear all")) : null,
     cal.mode === "calendar" ? [
       phone() ? null : h("div", { class: "calbar" }, h("span", { class: "month" }, title),
-        h("div", { class: "seg" }, ["month", "week", "day"].map((v) => h("button", { class: cal.view === v ? "on" : "", onclick: () => { cal.view = v; reload(); } }, v[0].toUpperCase() + v.slice(1)))),
+        h("div", { class: "seg" }, ["day", "week", "month"].map((v) => h("button", { class: cal.view === v ? "on" : "", onclick: () => { cal.view = v; saveViewPref(); reload(); } }, v[0].toUpperCase() + v.slice(1)))),
         h("span", { class: "sp" }), h("button", { class: "btn", "aria-label": "Back", onclick: () => step(-1) }, "‹"),
         h("button", { class: "btn", onclick: () => { cal.anchor = new Date(); reload(); } }, "Today"), h("button", { class: "btn", "aria-label": "Forward", onclick: () => step(1) }, "›")),
       phone() ? phoneList(posts, frees) : grid(posts, frees),
-      h("p", { class: "calhint" }, "Click a post to open it. Drag it to another day to move it: it takes the channel's first free posting time that day. \"+ free\" marks posting times with nothing booked.")]
+      h("p", { class: "calhint" }, cal.view === "month" ? "Click a post to open it. Drag it to another day to move it: it takes the channel's first free posting time that day." : "Click a post to edit it. Drag it to any time (snaps to 5 minutes); drop it on a taken time to swap. Drag a Ready video onto a time to book it. Three or more at one time become one stack: click it.")]
       : cal.mode === "status" ? byStatus(posts.concat(ready)) : tableView(posts.concat(ready)));
 }
 RS.calendarPage = async function () {

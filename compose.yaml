@@ -223,6 +223,9 @@ services:
       # the channel helper on this computer (./studio.sh up starts it): only the dashboard gets it
       CHANNEL_HOST_URL: ${CHANNEL_HOST_URL:-}
       CHANNEL_HOST_TOKEN: ${CHANNEL_HOST_TOKEN:-}
+      # the dashboard on your domain (./studio.sh tunnel dashboard): only with Cloudflare Access's token
+      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-4020}:4020"
       # sign-in callbacks only (what a tunnel points at; ./studio.sh tunnel)

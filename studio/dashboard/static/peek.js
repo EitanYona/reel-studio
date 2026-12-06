@@ -101,6 +101,34 @@ function postPanel(p, opts) {
   const stateOf = (k) => (p.targets || []).find((t) => t.platform === k)?.status;
   const tz = p.timezone || "UTC";
   const hist = p.history || [];
+  // the post's own platforms and settings (post platforms / post settings; owner note 2026-12-06)
+  const own = p.own || { platforms: null, settings: {} };
+  let ownPlats = own.platforms || plats;
+  const setPlat = async (k, on) => {
+    const next = on ? [...new Set([...ownPlats, k])] : ownPlats.filter((x) => x !== k);
+    const res = await attempt(() => run(["post", "platforms", String(p.id), "--only", next.join(",")]), (r) => `Goes to ${r.platforms.join(", ")}.`);
+    if (res) ownPlats = res.platforms; else reopen();
+  };
+  const sset = (plat, flag, val) => attempt(() => run(["post", "settings", String(p.id), "--platform", plat, flag, val]), "Saved.");
+  let typing = null;
+  const typed = (plat, flag) => (e) => { clearTimeout(typing); const v = e.target.value; typing = setTimeout(() => sset(plat, flag, v), 900); };
+  const S = (k) => (own.settings || {})[k] || {};
+  const onoff = (b) => (b ? "on" : "off");
+  const pick = (opts, v, on) => h("select", { disabled: !editable, onchange: (e) => on(e.target.value) }, opts.map(([o, w]) => h("option", { value: o, selected: o === v }, w)));
+  const box = (k, flag, label, on) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: on, disabled: !editable, onchange: (e) => sset(k, flag, onoff(e.target.checked)) }), label);
+  const settingsFor = (k) => {
+    if (k === "youtube") return h("div", { class: "setgrid" },
+      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, maxlength: "100", disabled: !editable, oninput: typed(k, "--title") })),
+      h("label", {}, "Privacy", pick([["public", "Public"], ["unlisted", "Unlisted"], ["private", "Private"]], S(k).privacy || "public", (v) => sset(k, "--privacy", v))),
+      h("label", {}, "Tags", h("input", { value: (S(k).tags || []).join(", "), placeholder: "comma separated", disabled: !editable, oninput: typed(k, "--tags") })),
+      box(k, "--made-for-kids", "Made for kids", !!S(k).made_for_kids));
+    if (k === "tiktok") return h("div", { class: "setgrid" },
+      h("label", {}, "Who can watch", pick([["everyone", "Everyone"], ["friends", "Friends"], ["followers", "Followers"], ["only-me", "Only me"]], S(k).privacy || "everyone", (v) => sset(k, "--privacy", v))),
+      box(k, "--comments", "Comments", S(k).comments ?? true), box(k, "--duet", "Duet", !!S(k).duet), box(k, "--stitch", "Stitch", !!S(k).stitch));
+    if (k === "facebook") return h("div", { class: "setgrid" },
+      h("label", {}, "Title", h("input", { value: S(k).title || "", placeholder: p.title, disabled: !editable, oninput: typed(k, "--title") })));
+    return null;
+  };
   const events = [v.made ? `${clock(v.made)} Made` : null, ...hist.slice(-4).map((x) => `${new Date(x.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ${x.by === "auto" ? "Rocco" : x.by === "claude" ? "Claude" : "You"}: ${x.action}${x.undone ? " (undone)" : ""}`)].filter(Boolean);
   return h("div", { class: "peekbody" },
     h("h2", {}, p.title),
@@ -120,13 +148,22 @@ function postPanel(p, opts) {
     sec("Caption", h("p", { class: "faint small", style: "margin:0 0 6px" }, "One text for every platform. Open a platform below to write its own."),
       h("textarea", { "aria-label": "Caption", disabled: !editable, oninput: saveCaption(null) }, p.caption?.text || ""),
       goes.map(([k, name, what]) => h("details", { class: "plat" }, h("summary", {}, `${name} `, h("span", { class: "faint small" }, what)),
-        h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !editable, placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k) }, (p.caption?.platforms || {})[k] || ""))))),
+        h("div", {}, h("textarea", { "aria-label": `${name} caption`, disabled: !editable, placeholder: "Empty: it uses the caption above.", oninput: saveCaption(k) }, (p.caption?.platforms || {})[k] || ""),
+          settingsFor(k))))),
+    goes.length > 1 ? sec("Goes to", h("div", { class: "goes" }, goes.map(([k, name]) => h("label", {}, h("input", { type: "checkbox", checked: ownPlats.includes(k), disabled: !editable,
+      onchange: (e) => setPlat(k, e.target.checked) }), name))), h("p", { class: "faint small" }, editable ? "Untick a platform to skip it for this post only." : "Fixed once it was handed to the publisher.")) : null,
     h("div", { class: "peekfoot" },
       p.can_move ? [h("button", { class: "btn", onclick: () => RS.moveDialog(p.id, p.title).then(reopen) }, "Move to…"),
         h("button", { class: "btn", onclick: () => RS.postNow(p).then(reopen) }, "Post now"),
         editable && p.status !== "ready" ? h("button", { class: "btn", onclick: () => RS.unschedule(p).then(reopen) }, "Unschedule") : null,
         !editable ? h("span", { class: "dim small" }, "Already on the platform, waiting for its time: moving it changes the time there too.") : null]
         : h("span", { class: "dim small" }, "It was handed to the publisher: change it on the platform."),
+      h("button", { class: "btn", title: "A new post with this video, caption and settings", onclick: async () => {
+        const r = await attempt(() => run(["post", "duplicate", String(p.id)]), (x) => `Copied: post #${x.post} at ${x.local}.`);
+        if (r) { RS.refresh(); RS.openPeek({ post: r.post }); } } }, "Duplicate"),
+      editable ? h("button", { class: "btn", onclick: async () => {
+        if (!(await confirmBox({ title: `Delete "${p.title}"?`, text: "Its time is freed and the video stops. This can't be undone.", ok: "Delete" }))) return;
+        if (await attempt(() => run(["post", "delete", String(p.id), "--yes"]), "Deleted.")) { closePeek(); RS.refresh(); } } }, "Delete") : null,
       h("span", { class: "sp" }), editable ? h("span", { class: "faint small" }, "Edits save as you type") : null),
     h("div", { class: "events" }, events.join(" · ")));
 }
