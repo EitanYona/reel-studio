@@ -179,7 +179,8 @@ RS.pickVisual = async function (slug, c) {
   const data = await api("/api/looks").catch(() => ({ looks: [], skills: [] }));
   const cur = c.look || { kind: "builtin", colors: "midnight" };
   const changed = await dialog((box, close) => {
-    const status = h("p", { class: "dim small", role: "status" });
+    box.className = "dialog settings";
+    const status = h("span", { class: "dim small", role: "status" });
     let busy = false;
     const apply = async (args, okText) => {
       if (busy) return;
@@ -188,45 +189,72 @@ RS.pickVisual = async function (slug, c) {
       busy = false; box.classList.remove("busy"); status.textContent = "";
       if (r) close(r);
     };
-    const builtins = h("div", { class: "lookgrid" }, data.looks.map((lk) => {
-      const on = cur.kind === "builtin" && cur.colors === lk.name;
-      return h("button", { class: `lookcard${on ? " on" : ""}`, "aria-pressed": String(on), onclick: () => on ? close(null) : apply(["--look", lk.name], `Visual set to ${lk.name}.`) },
-        swatches(lk), h("b", {}, lk.name), h("small", {}, lk.description));
-    }));
-    const skillRow = (name, desc, src, where) => {
-      const on = cur.kind === "skill" && cur.source === src;
-      return h("div", { class: `acct${on ? " on" : ""}` }, h("span", { class: "av" }, "SK"),
-        h("span", {}, name, desc ? h("div", { class: "dim small clamp" }, desc) : null, h("div", { class: "faint small" }, where || shortSource(src))),
-        h("span"), on ? h("span", { class: "tag green" }, "in use")
-          : h("button", { class: "btn sm", onclick: () => apply(["--skill", src], `Visual set to ${name}.`) }, "Use"));
-    };
-    const used = h("div", { class: "list" }, data.skills.map((s) => skillRow(s.name, s.description, s.source, `used by ${s.channels.join(", ")}`)));
-    const local = h("div", { class: "list" }, h("p", { class: "faint small" }, "Looking for video skills on this computer…"));
-    run(["skills", "list"]).then((r) => {
+    // one settings row: title + description on the left, the control on the right
+    const row = (title, desc, control, extra) => h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title, extra || null), desc ? h("div", { class: "sdesc" }, desc) : null), h("div", { class: "sctl" }, control));
+    const inUse = () => h("span", { class: "tag green" }, "In use");
+    const useBtn = (args, name) => h("button", { class: "btn", onclick: () => apply(args, `Visual set to ${name}.`) }, "Use");
+
+    const pages = {};
+    pages.looks = () => [h("h2", { class: "shead" }, "Built-in looks"),
+      h("p", { class: "sintro" }, "Colour sets drawn by reel-studio itself. Picking one stops using a skill."),
+      ...data.looks.map((lk) => {
+        const on = cur.kind === "builtin" && cur.colors === lk.name;
+        return row(lk.name, lk.description, on ? inUse() : useBtn(["--look", lk.name], lk.name), swatches(lk));
+      })];
+    pages.skills = () => {
       const known = new Set(data.skills.map((s) => s.source));
-      const items = (r.skills || []).filter((s) => !known.has(s.path));
-      local.replaceChildren(...(items.length ? items.map((s) => skillRow(s.name, s.description, s.path)) : [h("p", { class: "faint small" }, "No other video skills in ~/.claude/skills.")]));
-    }).catch((e) => local.replaceChildren(h("p", { class: "faint small" }, e.data?.no_host ? "Start ./studio.sh up to list the skills on this computer." : e.message)));
-    const src = h("input", { placeholder: "https://github.com/owner/repo  or  ~/skills/my-look", "aria-label": "Skill folder or GitHub address", style: "width:100%" });
-    const style = h("input", { placeholder: "style (optional), e.g. neon", "aria-label": "Skill style", style: "width:100%;margin-top:6px" });
-    const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } apply(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
-    src.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
-    const tune = cur.kind === "skill" ? (() => {
-      const st = h("input", { value: cur.style || "", placeholder: "the skill's default", "aria-label": "Style", style: "width:160px" });
+      const local = h("div", {}, h("div", { class: "srow" }, h("div", { class: "sdesc" }, "Looking for video skills on this computer…")));
+      run(["skills", "list"]).then((r) => {
+        const items = (r.skills || []).filter((s) => !known.has(s.path));
+        local.replaceChildren(...(items.length ? items.map((s) => row(s.name, s.description, useBtn(["--skill", s.path], s.name)))
+          : [h("div", { class: "srow" }, h("div", { class: "sdesc" }, "No other video skills in ~/.claude/skills."))]));
+      }).catch((e) => local.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, e.data?.no_host ? "Run ./studio.sh up to list the skills on this computer." : e.message))));
+      const used = data.skills.map((s) => {
+        const on = cur.kind === "skill" && cur.source === s.source;
+        return row(s.name, s.description || `Used by ${s.channels.join(", ")}`, on ? inUse() : useBtn(["--skill", s.source], s.name));
+      });
+      return [h("h2", { class: "shead" }, "Skills"),
+        h("p", { class: "sintro" }, "Claude Code skills that make the whole video. They render on agent workers."),
+        used.length ? h("h3", { class: "ssub" }, "Used by your channels") : null, ...used,
+        h("h3", { class: "ssub" }, "On this computer"), local];
+    };
+    pages.load = () => {
+      const src = h("input", { placeholder: "https://github.com/owner/repo", "aria-label": "Skill folder or GitHub address" });
+      const style = h("input", { placeholder: "optional, e.g. neon", "aria-label": "Skill style" });
+      const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } apply(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
+      src.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
+      return [h("h2", { class: "shead" }, "Load a new visual"),
+        h("p", { class: "sintro" }, "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo of one."),
+        row("Where it is", "A GitHub address, a GitHub Pages page, or a folder on this computer.", src),
+        row("Style", "If the skill has several styles, the one to use.", style),
+        row("", null, h("button", { class: "btn primary", onclick: load }, "Load and use"))];
+    };
+    if (cur.kind === "skill") pages.current = () => {
+      const st = h("input", { value: cur.style || "", placeholder: "the skill's default", "aria-label": "Style" });
       const col = h("select", { "aria-label": "Caption colours" }, data.looks.map((lk) => h("option", { value: lk.name, selected: lk.name === cur.colors }, lk.name)));
-      return h("div", {}, h("h4", {}, "This skill"),
-        h("div", { class: "row" }, h("label", { class: "small" }, "Style ", st), h("label", { class: "small" }, " Caption colours ", col),
-          h("button", { class: "btn sm", onclick: () => apply(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")));
-    })() : null;
-    box.classList.add("wide");
-    box.append(...[h("h3", {}, `Visual for ${c.name}`),
-      h("p", {}, "How this channel's videos look. Videos already rendering finish in the old look; the next ones use the new one."),
-      tune,
-      h("h4", {}, "Built-in looks"), builtins,
-      data.skills.length ? h("h4", {}, "Skills your channels use") : null, data.skills.length ? used : null,
-      h("h4", {}, "Video skills on this computer"), local,
-      h("h4", {}, "Load a new visual"), h("p", { class: "small" }, "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo."), src, style,
-      h("div", { class: "acts" }, status, h("button", { class: "btn", onclick: () => close(null) }, "Close"), h("button", { class: "btn primary", onclick: load }, "Load"))].filter(Boolean));
+      return [h("h2", { class: "shead" }, cur.skill || "This skill"),
+        h("p", { class: "sintro" }, cur.description || shortSource(cur.source)),
+        row("Source", null, h("span", { class: "dim small mono" }, shortSource(cur.source))),
+        row("Style", "The skill's style this channel uses.", st),
+        row("Caption colours", "Captions and covers are drawn by reel-studio in these colours.", col),
+        row("", null, h("button", { class: "btn primary", onclick: () => apply(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")),
+        row("Stop using this skill", "Go back to a built-in look.", h("button", { class: "btn", onclick: () => apply(["--no-skill"], "Back to the built-in look.") }, "Stop"))];
+    };
+    const NAV = [["current", "This skill", "M12 3l9 5-9 5-9-5z|M3 13l9 5 9-5"], ["looks", "Built-in looks", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
+      ["skills", "Skills", "M4 7h16M4 12h16M4 17h10"], ["load", "Load new", "M12 4v12M6 10l6 6 6-6|M4 20h16"]].filter(([k]) => pages[k]);
+    const pane = h("div", { class: "spane" });
+    const nav = h("nav", { class: "snav" });
+    const show = (key) => {
+      nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.k === key));
+      pane.replaceChildren(...pages[key]().filter(Boolean));
+      pane.scrollTop = 0;
+    };
+    NAV.forEach(([k, label, d]) => nav.append(h("button", { "data-k": k, onclick: () => show(k) }, RS.icon ? RS.icon(d) : null, label)));
+    nav.append(h("div", { class: "snote" }, "Now: ", h("b", {}, lookLabel(cur)), h("br"), "Videos already rendering keep their old look."));
+    box.append(h("header", { class: "shdr" }, h("h3", {}, `Visual · ${c.name}`), status,
+      h("button", { class: "x", "aria-label": "Close", onclick: () => close(null) }, "×")),
+      h("div", { class: "sbody" }, nav, pane));
+    show(pages.current ? "current" : "looks");
   });
   if (changed && changed.look?.kind === "skill") await agentCheck();
   if (changed && await confirmBox({ title: "Try the new visual?", text: "Render a short test (up to 10 seconds) in this look. It takes a few minutes and is never posted.", ok: "Render a test" })) await startTest(slug);
@@ -359,14 +387,72 @@ function workersTab() {
 }
 async function notifications() {
   const c = await api("/api/connections").catch(() => ({}));
-  const t = c.telegram;
-  if (!t) return h("p", { class: "dim" }, "Telegram isn't set up. Run ./studio.sh notify telegram link --start in a terminal.");
-  const ev = t.events || {};
+  const t = c.telegram, tg = t?.telegram || {};
+  const ev = t?.events || {};
   const toggle = (k, on) => attempt(() => run(["notify", "events", `--${k}`, on ? "on" : "off"]), "Saved.").then(() => RS.render());
-  return h("div", {}, h("p", {}, `Telegram · ${t.telegram?.linked ? (t.telegram.chat || "linked") : "not linked"}`),
-    h("div", { class: "list", style: "max-width:520px" }, [["made", "🎬 A video is made"], ["posted", "✅ A video went up"], ["problem", "⚠️ Something needs you"]].map(([k, w]) => h("div", { class: "acct" }, h("span"), h("span", {}, w), h("span"),
+  const who = tg.chat?.name || (tg.chat?.username ? `@${tg.chat.username}` : "") || "linked";
+  const head = tg.linked
+    ? h("div", { class: "row" }, h("p", {}, `Telegram · ${who}${tg.bot ? ` · bot @${tg.bot}` : ""}`),
+      h("button", { class: "btn sm", onclick: () => attempt(() => post("/api/telegram", { step: "unlink" }), "Telegram unlinked. The bot stays saved, so linking again is one scan.").then((r) => r && settleTelegram(false)) }, "Unlink"))
+    : telegramSetup(tg, t);
+  return h("div", {}, head,
+    h("div", { class: "list", style: "max-width:520px;margin-top:12px" }, [["made", "🎬 A video is made"], ["posted", "✅ A video went up"], ["problem", "⚠️ Something needs you"]].map(([k, w]) => h("div", { class: "acct" }, h("span"), h("span", {}, w), h("span"),
       h("button", { class: `switch${ev[k] ? " on" : ""}`, role: "switch", "aria-checked": String(!!ev[k]), "aria-label": w, onclick: () => toggle(k, !ev[k]) })))),
-    h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["notify", "test"]), "Sent a test message.") }, "Send a test")));
+    tg.linked ? h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "btn", onclick: () => attempt(() => run(["notify", "test"]), "Sent a test message.") }, "Send a test")) : null);
+}
+// Telegram setup on the page: paste the token from @BotFather, then scan the QR (or open the link) and
+// press Start. The channel helper on this computer writes .env; the stack restarts with it afterwards.
+function telegramSetup(tg, t) {
+  const box = h("div", { class: "card", style: "max-width:520px;padding:16px" });
+  const show = (...kids) => { box.replaceChildren(...kids); };
+  const fail = (e) => h("p", { class: "dim small", style: "color:var(--red,#e66)" }, e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""));
+  const linkStep = (res) => {
+    const qr = h("div", { style: "width:180px;height:180px;background:#fff;padding:8px;border-radius:8px" }); qr.innerHTML = res.qr_svg || "";
+    const state = h("p", { class: "dim small" }, "Waiting for you to press Start in Telegram…");
+    show(h("p", {}, h("b", {}, "Last step: "), `scan this with your phone, or open the link, and press Start in the chat with @${res.bot}.`),
+      h("div", { class: "row", style: "gap:16px;align-items:center;margin:12px 0" }, qr,
+        h("a", { class: "btn", href: res.url, target: "_blank", rel: "noopener" }, "Open in Telegram")), state);
+    waitForStart(state, box);
+  };
+  const start = (step, extra) => post("/api/telegram", { step, ...extra }).then(linkStep).catch((e) => { show(...form(e)); });
+  const form = (err) => {
+    if (tg.token) return [h("p", {}, `Telegram · not linked${tg.error ? ` (${tg.error})` : ""}`),
+      h("p", { class: "dim small" }, `Your bot${tg.bot ? ` @${tg.bot}` : ""} is saved. Link it to your chat:`),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: (e) => { e.target.disabled = true; start("start"); } }, "Link Telegram"),
+        h("button", { class: "btn sm", onclick: () => { tg = { ...tg, token: false }; show(...form()); } }, "Use another bot")), err ? fail(err) : null];
+    const input = h("input", { type: "password", placeholder: "123456789:AA…", "aria-label": "Bot token", autocomplete: "off", style: "flex:1;min-width:0" });
+    const go = (e) => { const v = input.value.trim(); if (!v) return input.focus(); e.target.disabled = true; show(h("p", { class: "dim" }, "Saving the bot…")); start("token", { token: v }); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(e); });
+    return [h("p", {}, h("b", {}, "Set up Telegram"), h("span", { class: "dim" }, " · get a message when a video is made, goes up, or needs you")),
+      h("ol", { class: "small", style: "padding-left:18px;line-height:1.7" },
+        h("li", {}, "Open ", h("a", { href: "https://t.me/BotFather", target: "_blank", rel: "noopener" }, "@BotFather"), " in Telegram and send ", h("code", {}, "/newbot"), "."),
+        h("li", {}, "Pick any name and a username ending in ", h("code", {}, "bot"), "."),
+        h("li", {}, "Copy the token it gives you and paste it here.")),
+      h("div", { class: "row", style: "gap:8px" }, input, h("button", { class: "btn", onclick: go }, "Connect")),
+      h("p", { class: "dim small" }, "The token is saved in .env on this computer and never shown again."), err ? fail(err) : null];
+  };
+  if (!t) show(...form(), h("p", { class: "dim small" }, "Couldn't read the Telegram status; if Connect fails, run ./studio.sh up first."));
+  else show(...form());
+  return box;
+}
+async function waitForStart(state, box) {
+  const until = Date.now() + 15 * 60 * 1000;
+  while (box.isConnected && Date.now() < until) {
+    try {
+      const r = await post("/api/telegram", { step: "wait" });
+      if (r.linked) { state.textContent = "Linked. Applying it to the studio…"; toast(`Telegram linked to ${r.chat?.name || "your chat"}.`); return settleTelegram(true); }
+    } catch (e) { state.textContent = e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""); return; }
+  }
+  if (box.isConnected) state.textContent = "The link expired. Reload this tab for a new one.";
+}
+// After linking or unlinking the stack restarts with the new .env; show the tab once it reports the change.
+async function settleTelegram(linked) {
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const c = await api("/api/connections").catch(() => null);
+    if (c?.telegram && !!c.telegram.telegram?.linked === linked) break;
+  }
+  RS.token = null; RS.render();
 }
 // First "Connect" on a platform with no developer app yet: say why, list the steps, give the command,
 // then "I've done it, connect" tries again. (Self-hosted: each user brings their own app per platform.)
@@ -410,7 +496,7 @@ function appGuide(platform, info) {
   return dialog((box, close) => { box.classList.add("wide"); box.append(...[ 
     h("h3", {}, `Set up ${g.name} first`),
     h("p", {}, `reel-studio runs on your own computer, so it posts through your own app on each platform. It's free and takes ${g.mins}, once.`),
-    h("p", {}, h("b", {}, "Easiest:"), " open Claude Code in the reel-studio folder and type ", h("code", {}, "/connect"), ". Claude makes the address and the app with you; you only sign in and paste the secret into a hidden prompt. Or follow the steps below."),
+    h("p", {}, h("b", {}, "Easiest:"), " open Claude Code in the reel-studio folder and type ", h("code", {}, "/connect"), ". Claude makes the address and the app with you. Or run ", h("code", {}, "./setup.sh --connect"), " for the same steps in the setup chat, or follow them below."),
     ...tunnelPart,
     info.kind === "no_tunnel" ? h("p", { class: "small" }, `If you already made the ${g.name} app, only check that its redirect address matches the one shown after tunnel set.`) : null,
     h("ol", { class: "guide" },
