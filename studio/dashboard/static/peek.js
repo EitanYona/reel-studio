@@ -643,21 +643,20 @@ function testPanel(slug) {
 }
 
 // ---------- channel page ----------
-const CH_TABS = [["overview", "Overview"], ...SETTINGS_NAV.flatMap(([, items]) => items.map(([k, label]) => [k, label]))];
+const SETTING_KEYS = SETTINGS_NAV.flatMap(([, items]) => items.map(([k]) => k));
 RS.channelPage = async function (slug, tab) {
   const c = await api(`/api/channels/${slug}`).catch((e) => ({ error: e.message }));
   if (c.error) return h("div", { class: "page" }, h("div", { class: "alert" }, c.error));
-  if (!CH_TABS.some(([k]) => k === tab)) tab = "overview";
-  const tabs = h("div", { class: "tabs ctabs" }, CH_TABS.map(([k, w]) => h("a", { href: `#/channel/${slug}${k === "overview" ? "" : `/${k}`}`, class: tab === k ? "on" : "" }, w)));
-  const top = (...body) => h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
-    h("div", { class: "page" }, h("h1", { class: "title" }, c.name), c.niche ? h("p", { class: "lede" }, c.niche) : null, tabs, ...body));
-  if (tab !== "overview") {
-    const mount = h("div", {});
-    mount.addEventListener("tab", (e) => tabs.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.getAttribute("href").endsWith(`/${e.detail}`))));
-    RS.channelSettings(slug, c, tab, mount);
-    return top(mount);
+  const reload = () => RS.render();
+  const open = (k) => RS.channelSettings(slug, c, k).then((r) => { if (r) reload(); });   // settings open in the popup
+  if (SETTING_KEYS.includes(tab)) {          // an old #/channel/<slug>/<tab> link opens the popup on that tab
+    history.replaceState(null, "", `#/channel/${slug}`);
+    setTimeout(() => open(tab), 0);
   }
-  const open = (k) => { location.hash = `#/channel/${slug}/${k}`; };
+  const top = (...body) => h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
+    h("div", { class: "page" }, h("div", { class: "titlerow" }, h("h1", { class: "title" }, c.name),
+        h("button", { class: "btn", onclick: () => open("general") }, RS.icon("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"), " Settings")),
+      c.niche ? h("p", { class: "lede" }, c.niche) : null, ...body));
   let accounts = null;
   if (c.can.accounts) {
     const res = await api("/api/accounts").catch(() => null);
@@ -681,7 +680,7 @@ RS.channelPage = async function (slug, tab) {
         ...item("Review", c.review_human ? "A person approves each video" : "Off", "production"),
         ...item("Daily limit", c.budget != null ? money(c.budget) : "none", "production")),
       testPanel(slug),
-      h("p", { class: "foot" }, "Change anything in the tabs above. It saves to ", h("code", {}, c.file), ", so the command line agrees."));
+      h("p", { class: "foot" }, "Change anything in Settings. It saves to ", h("code", {}, c.file), ", so the command line agrees."));
 };
 
 // ---------- Settings ----------
