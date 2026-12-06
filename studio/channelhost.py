@@ -9,6 +9,9 @@ every request needs the token from .channel-host/token.
     GET  /health                    {"ok": true, "agent_workers": bool, "starting": bool}
     POST /v1/run {"argv": [...]}    the command's JSON object ({"ok": false, "error"} when refused)
     POST /v1/up                     start `./studio.sh up` in the background (adds agent workers)
+    POST /v1/telegram {"step": ...} Telegram setup from the dashboard: "token" (+ "token": saves it and
+                                    makes a link), "start" (a new link), "wait" (up to 25 s for Start),
+                                    "unlink". .env changes reach the stack after the answer is sent.
 
     python3 -m studio.channelhost serve --port 4033 --bind 127.0.0.1 --token-file .channel-host/token --repo .
 """
@@ -62,11 +65,12 @@ def last_json(text: str) -> dict[str, Any] | None:
     return None
 
 
-def run_studio(repo: str, argv: list[str], timeout: float = TIMEOUT) -> dict[str, Any]:
+def run_studio(repo: str, argv: list[str], timeout: float = TIMEOUT,
+               extra_env: dict[str, str] | None = None) -> dict[str, Any]:
     args = [os.path.join(repo, "studio.sh"), *argv]
     if "--json" not in args:
         args.append("--json")
-    env = dict(os.environ, INTERACTIVE="0")
+    env = dict(os.environ, INTERACTIVE="0", **(extra_env or {}))
     try:
         proc = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=timeout, env=env,
                               stdin=subprocess.DEVNULL)
@@ -79,6 +83,55 @@ def run_studio(repo: str, argv: list[str], timeout: float = TIMEOUT) -> dict[str
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-3:]
         return {"ok": False, "error": " ".join(tail) or f"./studio.sh exited {proc.returncode}"}
     return data
+
+
+BOT_TOKEN = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
+TOKEN_VAR = "RS_TELEGRAM_BOT_TOKEN"
+WAIT_SECONDS = 25
+
+
+def apply_later(repo: str, delay: float = 1.5) -> None:
+    """`./studio.sh apply` after the answer went out: it recreates the dashboard's container."""
+    def go() -> None:
+        import time
+        time.sleep(delay)
+        subprocess.run([os.path.join(repo, "studio.sh"), "apply"], cwd=repo, capture_output=True,
+                       stdin=subprocess.DEVNULL, env=dict(os.environ, INTERACTIVE="0"), timeout=TIMEOUT)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def telegram(repo: str, req: dict[str, Any], run: Callable[..., dict[str, Any]] = run_studio,
+             later: Callable[[str], None] = apply_later) -> dict[str, Any]:
+    """One step of the dashboard's Telegram setup. The token travels in an environment variable
+    (--from-env), never on a command line, and is never returned."""
+    step = req.get("step")
+    quiet = {"STUDIO_NO_APPLY": "1"}
+    if step == "token":
+        tok = str(req.get("token") or "").strip()
+        if not BOT_TOKEN.fullmatch(tok):
+            return {"ok": False, "error": "that doesn't look like a bot token",
+                    "hint": "copy the whole line @BotFather gave you, like 123456789:AA..."}
+        res = run(repo, ["auth", "telegram", "--from-env", TOKEN_VAR], extra_env={**quiet, TOKEN_VAR: tok})
+        if not res.get("ok"):
+            return res
+        later(repo)                       # the stack gets the token; linking does not need it yet
+        step = "start"
+    if step == "start":
+        return run(repo, ["notify", "telegram", "link", "--start"], timeout=60)
+    if step == "wait":
+        res = run(repo, ["notify", "telegram", "link", "--wait", "--timeout", str(WAIT_SECONDS)],
+                  timeout=WAIT_SECONDS + 60, extra_env=quiet)
+        if res.get("ok") and res.get("linked"):
+            later(repo)
+        elif str(res.get("error") or "").startswith("no Start yet"):
+            return {"ok": True, "linked": False, "waiting": True}
+        return res
+    if step == "unlink":
+        res = run(repo, ["notify", "telegram", "unlink"], timeout=60, extra_env=quiet)
+        if res.get("ok"):
+            later(repo)
+        return res
+    return {"ok": False, "error": "step: token, start, wait or unlink"}
 
 
 def agent_workers() -> bool:
@@ -115,7 +168,8 @@ class Upper:
 
 
 def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run_studio,
-                 agents: Callable[[], bool] = agent_workers, upper: Upper | None = None) -> type:
+                 agents: Callable[[], bool] = agent_workers, upper: Upper | None = None,
+                 later: Callable[[str], None] = apply_later) -> type:
     lock = threading.Lock()                 # one channel change at a time
     upper = upper or Upper(repo)
 
@@ -155,7 +209,7 @@ def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run
                 started = upper.start()
                 self._send(200, {"ok": True, "started": started, "starting": upper.running()})
                 return
-            if self.path != "/v1/run":
+            if self.path not in ("/v1/run", "/v1/telegram"):
                 self._send(404, {"ok": False, "error": "not found"})
                 return
             size = int(self.headers.get("Content-Length") or 0)
@@ -166,6 +220,10 @@ def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run
                 req = json.loads(self.rfile.read(size))
             except ValueError:
                 self._send(400, {"ok": False, "error": "not JSON"})
+                return
+            if self.path == "/v1/telegram":
+                with lock:
+                    self._send(200, telegram(repo, req if isinstance(req, dict) else {}, run, later))
                 return
             argv = req.get("argv") if isinstance(req, dict) else None
             why = refuse(argv)

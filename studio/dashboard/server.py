@@ -12,6 +12,7 @@ Reads (GET):
   /api/calendar?from&to       posts, free posting times and Ready posts (dashboard/calendar.py)
   /api/posts/<id>             one post for the side peek
   /api/channels/<slug>        the channel page
+  /api/telegram {"step"}      Telegram setup through the channel helper (token, start, wait, unlink)
   /api/connections            accounts (WP5 `account list`), Postiz, Telegram (`notify status`)
   /api/views, /api/ui         saved views, what the page remembers (first visit, Getting started)
   /media/<id>/final.mp4|cover.jpg|voice.mp3|frames/<t>.jpg   (Range requests, so players can seek)
@@ -385,6 +386,13 @@ def make_handler(app: App):
                 except CliError as exc:
                     return self._error(409, str(exc), exc.hint)
                 return self._json({"ok": True, **res})
+            if path == "/api/telegram":      # the bot token passes through to the helper; never logged
+                step = body.get("step")
+                if step not in ("token", "start", "wait", "unlink"):
+                    return self._error(400, "step: token, start, wait or unlink")
+                fwd = {"step": step, **({"token": str(body.get("token") or "")} if step == "token" else {})}
+                data = app.host("POST", "/v1/telegram", fwd, timeout=120)
+                return self._json(data, 200 if data.get("ok") else 409)
             if path == "/api/host/up":
                 return self._json(app.host("POST", "/v1/up", {}, timeout=10))
             if path == "/api/run":

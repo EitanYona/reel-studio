@@ -98,8 +98,18 @@ def _providers(env: dict[str, str]) -> list[str]:
     return [n.strip() for n in (env.get("NOTIFY_PROVIDERS") or "").split(",") if n.strip()]
 
 
+_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "NOTIFY_PROVIDERS")
+
+
+def _env(env_path: str | Path) -> dict[str, str]:
+    """.env's values; inside the stack there is no .env file, so the container's environment."""
+    if Path(env_path).is_file():
+        return envfile.read(env_path)
+    return {k: os.environ[k] for k in _KEYS if k in os.environ}
+
+
 def _bot(env_path: str | Path, client: httpx.Client | None = None) -> TelegramNotifier:
-    env = envfile.read(env_path)
+    env = _env(env_path)
     token = (env.get("TELEGRAM_BOT_TOKEN") or "").strip()
     if not token:
         raise LinkError("no Telegram bot yet",
@@ -223,7 +233,7 @@ def unlink(env_path: str | Path) -> dict[str, Any]:
 def status(env_path: str | Path, client: httpx.Client | None = None, live: bool = True) -> dict[str, Any]:
     """{linked, chat, bot, ...}; never the token. `live` asks Telegram (getMe, and a typing action
     to the chat, which fails with 403 when the user blocked the bot)."""
-    env = envfile.read(env_path)
+    env = _env(env_path)
     token_set = envfile.is_set(env, "TELEGRAM_BOT_TOKEN")
     chat_id = (env.get("TELEGRAM_CHAT_ID") or "").strip()
     on = "telegram" in _providers(env)
