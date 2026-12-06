@@ -32,6 +32,7 @@ from studio import envfile
 REPO = Path(__file__).resolve().parents[1]
 STATE = REPO / ".tunnel"            # pid, log and the cloudflared config; gitignored
 PORT = 4021                         # the sign-in port (cli_tunnel.PORT)
+UA = "Mozilla/5.0 (Macintosh) reel-studio-tunnel-check"   # see ping()
 PING = "reel-studio sign-in"        # what <address>/oauth/ping answers (cli_tunnel.PING)
 NAME = "reel-studio"                # the Cloudflare tunnel's name
 GRAPH = "https://graph.facebook.com/v27.0"
@@ -204,7 +205,10 @@ def _pid() -> Optional[int]:
 
 def ping(url: str, opener: Callable = urllib.request.urlopen) -> dict[str, Any]:
     try:
-        with opener(f"{url}/oauth/ping", timeout=10) as r:
+        # a browser-like User-Agent: Cloudflare's bot check answers 403 to Python's default one, while the
+        # platforms' redirects (a real browser) pass, so without it the check fails a working tunnel
+        req = urllib.request.Request(f"{url}/oauth/ping", headers={"User-Agent": UA})
+        with opener(req, timeout=10) as r:
             body = r.read(2000).decode("utf-8", "replace")
             if PING in body:
                 return {"reachable": True, "detail": f"{url} reaches the sign-in port", "fix": ""}

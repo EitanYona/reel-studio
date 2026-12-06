@@ -123,6 +123,9 @@ class Resp(io.BytesIO):
 
 def opener_for(ping_body="reel-studio sign-in", app=None, app_code=200):
     def opener(url, timeout=0):
+        if not isinstance(url, str):          # ping() sends a Request with a browser-like User-Agent
+            assert "Mozilla" in (url.get_header("User-agent") or "")
+            url = url.full_url
         if url.endswith("/oauth/ping"):
             if isinstance(ping_body, int):
                 raise urllib.error.HTTPError(url, ping_body, "x", {}, io.BytesIO(b""))

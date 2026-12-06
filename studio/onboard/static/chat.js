@@ -106,9 +106,16 @@ async function work(where, title, action, params, opts = {}) {
   where.append(w.node);
   try {
     const id = opts.job || await startJob(action, params);
+    let linked = null;
     return await waitJob(id, (v) => {
-      const last = (v.log || []).filter((l) => !/^\s*[{[]/.test(l)).slice(-1)[0];
+      const lines = (v.log || []).filter((l) => !/^\s*[{[]/.test(l));
+      const url = lines.map((l) => (l.match(/https:\/\/[^\s"'<>]+/) || [])[0]).filter(Boolean).pop();
+      const last = lines.filter((l) => !/please visit the URL above|should have opened at the following URL/i.test(l)).slice(-1)[0];
       w.sub.textContent = (last ? last.slice(0, 140) : opts.sub || "") + (v.seconds > 20 ? `  ·  ${v.seconds} s` : "");
+      if (url && url !== linked) {             // the browser may not open by itself: give the page as a button
+        linked = url;
+        w.node.querySelector(".t").append(el("a", { class: "ghost sm", href: url, target: "_blank", rel: "noopener", style: "display:inline-block;margin-top:6px;text-decoration:none" }, "Open the page to authorize"));
+      }
     });
   } finally { w.node.remove(); }
 }
@@ -1249,8 +1256,11 @@ function connectSetup(body, plat, chk, ready, cancel) {
     const make = el("button", { class: "ghost sm", type: "button", onclick: () => {
       const v = inp.value.trim();
       if (!v) { inp.focus(); return; }
+      if (make.disabled) return;
+      make.disabled = true; make.textContent = "Making…";
       run("Making your sign-in address", "tunnel_auto", tool === "ngrok" ? { tool, domain: v } : { tool, hostname: v },
-        tool === "ngrok" ? "Installing ngrok if needed" : "Authorize Cloudflare in the browser window that opens");
+        tool === "ngrok" ? "Installing ngrok if needed" : "Authorize Cloudflare in the browser window that opens")
+        .finally(() => { make.disabled = false; make.textContent = "Make it"; });
     } }, "Make it");
     addr = section(1, false, "A sign-in address for this computer", tabs, hint, row(inp, make),
       note("The platforms don't accept localhost. Only the sign-in goes through this address; your dashboard stays private."));
@@ -1274,8 +1284,13 @@ function connectSetup(body, plat, chk, ready, cancel) {
       el("button", { class: "ghost sm", type: "button", disabled: uri ? null : true,
         onclick: () => run("Waiting for the keys in the Terminal", "key_in_terminal", { which: app }, "Paste them there; the secret stays hidden") }, "Paste the keys in the Terminal")));
 
+  const prompt = `/connect ${PLATFORM[plat][1]}: set up direct posting in this reel-studio folder. Make the sign-in address${hasAddr ? " (already saved: check it reaches the studio)" : " (I'll tell you whether to use ngrok or my Cloudflare domain)"}, then my own ${guide.name} app, then sign in and connect my account to a channel. Do the clicking in the browser; I sign in and paste secrets only into hidden Terminal prompts.`;
+  const copyPrompt = el("button", { class: "ghost sm", type: "button", onclick: () => {
+    navigator.clipboard.writeText(prompt).then(() => { copyPrompt.textContent = "Copied: paste it into Claude Code"; setTimeout(() => { copyPrompt.textContent = "Copy a prompt for Claude Code"; }, 2500); }).catch(() => {});
+  } }, "Copy a prompt for Claude Code");
   body.replaceChildren(
     el("p", { class: "help", style: "margin:0 0 4px" }, `Before ${PLATFORM[plat][1]}: two things, once, about 10 minutes. reel-studio runs on your computer, so it posts through your own app.`),
+    row(note("Rather have Claude do it? Open Claude Code in the reel-studio folder and paste this."), copyPrompt),
     addr, appSec,
     row(el("span", { style: "flex:1" }),
       el("button", { class: "ghost sm", type: "button", onclick: cancel }, "Not now"),

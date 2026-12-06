@@ -71,7 +71,7 @@ def check(url: str, http: Any = None) -> dict[str, Any]:
     own = http is None
     http = http or httpx.Client(timeout=15.0, follow_redirects=False)
     try:
-        r = http.get(f"{url}/oauth/ping")
+        r = http.get(f"{url}/oauth/ping", headers={"User-Agent": "Mozilla/5.0 (Macintosh) reel-studio-tunnel-check"})  # Cloudflare 403s the default one
     except httpx.HTTPError as exc:
         return {"reachable": False, "detail": f"{type(exc).__name__}: {exc}"[:300],
                 "fix": f"start the tunnel to port {PORT}, then run ./studio.sh tunnel check"}
