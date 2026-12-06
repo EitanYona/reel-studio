@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "minimalist-ui": {
+      "commit": "5e08c9383dc4ad7fc0df70e1ac8cfa09ec356305",
+      "computedHash": "4dabefab2ba3c0d776098b072f14aa7870b53a215609cb630f60cd88d220b113",
+      "skillPath": "skills/minimalist-skill/SKILL.md",
+      "source": "Leonxlnx/taste-skill-classics",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

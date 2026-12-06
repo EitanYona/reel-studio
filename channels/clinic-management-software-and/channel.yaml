@@ -1,0 +1,61 @@
+# Made by `studio channel create clinic-management-software-and`. Edit freely; running the command again with
+# other answers needs --update (it rewrites this file). See docs/configuration.md.
+name: Clinic Management Software And
+language: en
+enabled: false
+niche: Clinic management software and easy tips for running a clinic
+audience: Practice managers who want quick, practical ways to make their days smoother
+idea: A faceless short-video channel about clinic management software and easy tips for running a clinic.
+  It's made for practice managers who want quick, practical ways to make their days smoother. The tone
+  is upbeat and punchy, with a dry joke here and there. It never gives medical advice, never pushes hype
+  like "this one trick," and never trashes specific software brands.
+look: midnight
+telling: narrator
+topics_file: topics.txt
+stories_in_flight: 1
+website:
+  url: https://tipulink.co.il/
+  brief: website.md
+  promote: true
+voice:
+  name: af_heart
+  speed: 1.0
+budget:
+  daily_usd: 4
+publish:
+  timezone: Asia/Jerusalem
+  days_ahead: 7
+review:
+  max_rounds: 2
+formats:
+  shorts:
+    per_day: 1
+    publish:
+      slots:
+      - '12:00'
+      platforms:
+      - platform: instagram
+    pipeline:
+    - stage: script
+      role: llm
+      prompt: prompts/shorts/writer.md
+      model: write
+      lines:
+      - 4
+      - 7
+    - stage: review
+      role: llm
+      prompt: prompts/shorts/reviewer.md
+      model: check
+      on_fail: script
+    - stage: voice
+      role: tts
+    - stage: render
+      role: render
+    - stage: publish
+      role: publish
+ending:
+  kind: none
+  line: ''
+  mode: voice+screen
+  url: ''
