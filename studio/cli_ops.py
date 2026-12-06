@@ -134,6 +134,9 @@ def _fix(name: str, settings: dict[str, Any], error: str) -> str:
         return "./studio.sh publish connect, then ./studio.sh auth postiz"
     if name == "notify":
         return "./studio.sh auth telegram --chat-id ID (docs/providers/notifications.md)"
+    if name == "agent login":
+        return ("run `claude setup-token` on this computer, then ./studio.sh auth claude (it asks for the token"
+                " in a hidden prompt); or ./studio.sh auth key for an API key")
     if name == "agent workers":
         return ("./studio.sh up (it adds compose.agent.yaml when a channel uses a skill), or: docker build -f"
                 " Dockerfile.agent -t reel-studio-agent:local . && docker compose -f compose.yaml -f"
@@ -202,6 +205,15 @@ def cmd_doctor(args, out: Out) -> int:
                 raise RuntimeError(f"channel {', '.join(skilled)} uses a skill but no agent worker is running")
             return f"{n} running, for {', '.join(skilled)}"
         check("agent workers", agent_workers)
+
+    def agent_login():
+        """A skill render runs `claude -p` with tools inside the agent worker: the Claude bridge
+        (your own login on this computer, no tools) can't do that, so it needs a token or a key."""
+        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"):
+            return "the agent workers have a Claude login"
+        raise RuntimeError(f"channel {', '.join(skilled)} uses a skill, but the agent workers have no Claude login")
+    if skilled:
+        check("agent login", agent_login)
 
     mods: dict[str, Any] = {}
     if not check("providers import",

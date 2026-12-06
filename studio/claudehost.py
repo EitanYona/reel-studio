@@ -1,7 +1,10 @@
 """Claude Code on this computer, with the user's own `claude` login (stdlib only; runs on the host).
 
 reel-studio never signs in to Claude and never reads or stores a Claude token (owner decision
-2026-12-05). The user logs in to the unmodified Claude Code binary themselves; reel-studio only runs
+2026-12-05), with one exception (owner decision 2026-12-06): channels whose videos a skill makes run
+`claude -p` with tools in the agent workers, which this bridge can't do, so those workers use a
+token the user makes with `claude setup-token` and saves with `./studio.sh auth claude`. With that
+token set, ./studio.sh up runs no bridge and every LLM job uses the token too. The user logs in to the unmodified Claude Code binary themselves; reel-studio only runs
 `claude -p` here:
 
 - `check()` (`./studio.sh auth claude-code`): does the user's own login work? One tiny prompt.

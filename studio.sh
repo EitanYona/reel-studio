@@ -572,7 +572,8 @@ cmd_auth() {
   [ "${STUDIO_NO_APPLY:-0}" = 1 ] && return 0   # the channel helper applies later (dashboard Telegram setup)
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
-    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; if uses_skill || agent_running; then with_agent_compose; fi
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -582,7 +583,8 @@ cmd_notify() { # linking or unlinking Telegram changes .env: the running stack p
   [ "${STUDIO_NO_APPLY:-0}" = 1 ] && return 0   # the channel helper applies later (dashboard Telegram setup)
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
-    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; if uses_skill || agent_running; then with_agent_compose; fi
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -590,7 +592,8 @@ host_tunnel() { # tunnel auto/start/stop run on this computer; a new address goe
   host_python "$@" || return $?
   if [ "${2:-}" = auto ] && stack_running; then
     say "applying the new address to the running stack (docker compose up -d)"
-    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; if uses_skill || agent_running; then with_agent_compose; fi
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -599,7 +602,8 @@ cmd_tunnel() { # a new sign-in address goes into .env: the running stack picks i
   case "${1:-}" in set|clear) ;; *) return 0 ;; esac
   if stack_running; then
     say "applying the new address to the running stack (docker compose up -d)"
-    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; if uses_skill || agent_running; then with_agent_compose; fi
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 

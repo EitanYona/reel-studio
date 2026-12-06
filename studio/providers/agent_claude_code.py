@@ -64,7 +64,8 @@ def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) ->
         msg = (r.get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"
         if any(h in str(msg).lower() for h in _AUTH_HINTS):
-            raise ProviderError(f"claude is not logged in: {msg}", retryable=False)
+            raise ProviderError(f"claude is not logged in: {msg}. Agent workers need a token: run `claude setup-token`"
+                                " on your computer, then ./studio.sh auth claude", retryable=False)
         raise ProviderError(f"agent failed: {msg}", retryable=True)
     usage = r.get("usage") or {}
     used = next(iter(r.get("modelUsage") or {}), None) or model
