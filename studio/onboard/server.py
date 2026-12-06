@@ -274,6 +274,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="setup", description="Set up reel-studio in the browser")
     ap.add_argument("--port", type=int, default=int(os.environ.get("SETUP_PORT") or 4019))
     ap.add_argument("--no-open", action="store_true", help="don't open the browser")
+    ap.add_argument("--open-path", default="/", choices=("/", "/?mode=connect", "/?mode=channel"),
+                    help="the page to open: /?mode=connect is only the step that connects accounts")
     ap.add_argument("--fake", action="store_true", default=os.environ.get("SETUP_FAKE") == "1",
                     help="click through the chat with canned answers; nothing is installed or run")
     args = ap.parse_args(argv)
@@ -293,7 +295,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("Reel Studio sends anonymous usage counts (docs/telemetry.md). "
               "Turn them off: STUDIO_TELEMETRY=0 ./setup.sh", file=sys.stderr)
     if not args.no_open:
-        webbrowser.open(url)
+        webbrowser.open(url + ("" if args.open_path == "/" else args.open_path))
     try:
         while not app.stop.wait(0.5):
             pass
