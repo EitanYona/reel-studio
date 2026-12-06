@@ -175,43 +175,65 @@ async function agentCheck() {   // a skill renders on agent workers: offer to st
   const go = await confirmBox({ title: "Start the agent workers?", text: "Videos made by a skill render on agent workers, and none are running. Starting them takes a few minutes (the first time builds their image).", ok: "Start them" });
   if (go) await attempt(() => post("/api/host/up", {}), "Starting the agent workers. This takes a few minutes.");
 }
-// ---------- channel settings: one window, a tab per area (General ... Production) ----------
+// ---------- channel settings: one window, a tab per area, grouped in the sidebar ----------
+// Every change shows at once and saves in the background, one after another (the channel helper
+// runs the matching ./studio.sh command). A failed save puts the setting back and says why.
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const TELL = { narrator: "One narrator tells it", dialogue: "The characters talk, each in their own voice", both: "A narrator plus the characters' voices" };
 const PLATS = [["youtube", "YouTube"], ["instagram", "Instagram"], ["facebook", "Facebook"], ["tiktok", "TikTok"]];
-RS.pickVisual = (slug, c) => RS.channelSettings(slug, c, c.look?.kind === "skill" ? "current" : "looks");
+const SETTINGS_NAV = [
+  ["Content", [["general", "General", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0"],
+               ["writing", "Writing", "M4 20h4L19 9l-4-4L4 16z"]]],
+  ["Look & sound", [["visual", "Visual", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
+                    ["narrator", "Narrator", "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z|M5 11a7 7 0 0 0 14 0M12 18v3"]]],
+  ["Publishing", [["posting", "Posting", "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4"],
+                  ["ending", "Ending & website", "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"]]],
+  ["Running", [["production", "Production", "M3 20V10l6 4v-4l6 4V5h6v15z"]]]];
+RS.pickVisual = (slug, c) => RS.channelSettings(slug, c, "visual");
 RS.channelSettings = async function (slug, c, start) {
-  const data = await api("/api/looks").catch(() => ({ looks: [], skills: [] }));
+  const [data, acc] = await Promise.all([api("/api/looks").catch(() => ({ looks: [], skills: [] })),
+    c.can?.accounts ? api("/api/accounts").catch(() => null) : null]);
   let S = c.settings || {};
   let cur = c.look || { kind: "builtin", colors: "midnight" };
+  let accounts = (acc?.accounts || []).filter((a) => (a.channels || []).some((x) => x === slug || x.slug === slug || x.channel === slug));
+  let localSkills = null;                                   // ~/.claude/skills, asked once per window
   const fmt = c.format;
   const F = () => (S.formats || {})[fmt] || Object.values(S.formats || {})[0] || {};
   const fmtArgs = Object.keys(S.formats || {}).length > 1 && fmt ? ["--format", fmt] : [];
   let visualChanged = false, anyChange = false;
   const result = await dialog((box, close) => {
     box.className = "dialog settings";
-    const status = h("span", { class: "dim small", role: "status" });
-    let busy = false, current = start;
-    const say = (t) => { status.textContent = t; if (t === "Saved.") setTimeout(() => { if (status.textContent === t) status.textContent = ""; }, 2500); };
-    // run one channel command; refresh what the window shows from its answer
-    const save = async (argv, okText, opts = {}) => {
-      if (busy) return null;
-      busy = true; box.classList.add("busy"); say(opts.wait || "Saving…");
-      const r = await attempt(() => run(argv), okText);
-      busy = false; box.classList.remove("busy");
-      if (!r) { say(""); return null; }
-      anyChange = true; say("Saved.");
-      if (r.settings) S = r.settings;
-      else { const fresh = await api(`/api/channels/${slug}`).catch(() => null); if (fresh) { S = fresh.settings || S; c = fresh; } }
-      if (r.look) { cur = r.look; visualChanged = true; }
-      if (opts.rerender !== false) show(current);
-      return r;
+    const status = h("span", { class: "sstatus", role: "status" });
+    let current = start, queue = Promise.resolve(), pending = 0;
+    const say = (t, cls) => { status.textContent = t; status.className = `sstatus ${cls || ""}`; };
+    const pane = h("div", { class: "spane" });
+    const typing = () => pane.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    const refresh = async () => { const fresh = await api(`/api/channels/${slug}`).catch(() => null); if (fresh) { c = fresh; S = fresh.settings || S; cur = fresh.look || cur; } };
+    // queue one command; the window already shows the new value
+    const save = (argv, opts = {}) => {
+      pending++; say(opts.wait || "Saving…", "busy");
+      if (opts.block) box.classList.add("busy");
+      queue = queue.then(async () => {
+        let r = null;
+        try { r = await run(argv); } catch (e) { toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); }
+        pending--;
+        if (opts.block) box.classList.remove("busy");
+        if (r) {
+          anyChange = true;
+          if (r.settings) S = r.settings; else await refresh();
+          if (r.look) { cur = r.look; visualChanged = true; }
+          if (!pending) say("Saved", "ok");
+        } else { await refresh(); say(pending ? "Saving…" : "Not saved", "err"); }
+        if (!typing()) show(current);
+        if (opts.after) opts.after(r);
+      });
+      return queue;
     };
-    const edit = (args, ok) => save(["channel", "edit", slug, ...args], ok);
-    const applyLook = (args, okText) => save(["channel", "look", slug, ...args], okText, { wait: args.includes("--skill") ? "Loading the skill… (a GitHub repo can take a minute)" : "Saving…" });
+    const edit = (args) => save(["channel", "edit", slug, ...args]);
+    const local = (mutate) => { mutate(); show(current); };          // show it now, save after
 
-    // building blocks: a settings row, text that saves when you leave it, a select, a switch
-    const row = (title, desc, control, extra) => h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title, extra || null), desc ? h("div", { class: "sdesc" }, desc) : null), h("div", { class: "sctl" }, control));
+    // building blocks
+    const row = (title, desc, control, extra) => h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title, extra || null), desc ? h("div", { class: "sdesc" }, desc) : null), control ? h("div", { class: "sctl" }, control) : null);
     const field = (value, onSave, attrs = {}) => {
       const el = attrs.multiline ? h("textarea", { rows: attrs.rows || 3, "aria-label": attrs.label || "" }, value ?? "") : h("input", { value: value ?? "", "aria-label": attrs.label || "", placeholder: attrs.placeholder || "", style: attrs.width ? `width:${attrs.width}` : "" });
       const commit = () => { if (el.value !== String(value ?? "")) { value = el.value; onSave(el.value); } };
@@ -226,26 +248,26 @@ RS.channelSettings = async function (slug, c, start) {
     };
     const toggle = (on, onChange, label) => h("button", { class: `switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(!!on), "aria-label": label || "", onclick: () => onChange(!on) });
     const head = (t, intro) => [h("h2", { class: "shead" }, t), intro ? h("p", { class: "sintro" }, intro) : null];
-    const sub = (t) => h("h3", { class: "ssub" }, t);
-    const inUse = () => h("span", { class: "tag green" }, "In use");
-    const useBtn = (args, name) => h("button", { class: "btn", onclick: () => applyLook(args, `Visual set to ${name}.`) }, "Use");
+    const sub = (t, intro) => [h("h3", { class: "ssub" }, t), intro ? h("p", { class: "sintro" }, intro) : null];
+    const note = (t) => h("div", { class: "srow" }, h("div", { class: "sdesc" }, t));
 
     const pages = {};
     pages.general = () => [...head("General", "What the channel is about. The writers and the topic ideas follow these."),
-      row("Name", "Shown on the dashboard and in Telegram messages.", field(S.name, (v) => edit(["--name", v]), { label: "Name" })),
-      row("Niche", "What the videos are about.", field(S.niche, (v) => edit(["--niche", v]), { label: "Niche" })),
-      row("Audience", "Who they are for.", field(S.audience, (v) => edit(["--audience", v]), { label: "Audience" })),
-      row("Language", "A code such as en, he or pt-BR. Scripts, research and voices follow it.", field(S.language, (v) => edit(["--language", v.trim()]), { label: "Language", width: "90px" })),
+      row("Name", "Shown on the dashboard and in messages.", field(S.name, (v) => { S.name = v; edit(["--name", v]); }, { label: "Name" })),
+      row("Niche", "What the videos are about.", field(S.niche, (v) => { S.niche = v; edit(["--niche", v]); }, { label: "Niche" })),
+      row("Audience", "Who they are for.", field(S.audience, (v) => { S.audience = v; edit(["--audience", v]); }, { label: "Audience" })),
+      row("Language", "A code such as en, he or pt-BR. Scripts, research and voices follow it.", field(S.language, (v) => { S.language = v.trim(); edit(["--language", v.trim()]); }, { label: "Language", width: "90px" })),
       h("div", { class: "srow col" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, "The channel idea"), h("div", { class: "sdesc" }, "In your own words: the tone, what a viewer gets, what to avoid.")),
-        field(S.idea, (v) => edit(["--idea", v]), { multiline: true, rows: 6, label: "Channel idea" }))];
+        field(S.idea, (v) => { S.idea = v; edit(["--idea", v]); }, { multiline: true, rows: 6, label: "Channel idea" }))];
 
     pages.narrator = () => {
-      const list = h("div", {}, h("div", { class: "srow" }, h("div", { class: "sdesc" }, "Loading the voices…")));
-      const search = h("input", { placeholder: "Search voices", "aria-label": "Search voices", style: "width:220px" });
-      let rows = [];
-      let audio = null;
+      const list = h("div", {}, note("Loading the voices…"));
+      const search = h("input", { placeholder: "Search voices", "aria-label": "Search voices" });
+      let rows = [], audio = null;
       const play = (id, btn) => {
-        if (audio) { audio.pause(); document.querySelectorAll(".settings .play.on").forEach((b) => b.classList.remove("on")); if (audio.dataset.id === id) { audio = null; return; } }
+        const again = audio?.dataset.id === id;
+        if (audio) { audio.pause(); pane.querySelectorAll(".play.on").forEach((b) => b.classList.remove("on")); audio = null; }
+        if (again) return;
         audio = new Audio(`/api/voices/${encodeURIComponent(id)}/sample.mp3`); audio.dataset.id = id;
         btn.classList.add("on"); audio.onended = () => btn.classList.remove("on");
         audio.play().catch(() => { btn.classList.remove("on"); toast("Could not play that sample.", { err: true }); });
@@ -253,172 +275,167 @@ RS.channelSettings = async function (slug, c, start) {
       const draw = () => {
         const q = search.value.trim().toLowerCase();
         const shown = rows.filter((v) => !q || `${v.id} ${v.name} ${v.description}`.toLowerCase().includes(q));
-        list.replaceChildren(...shown.map((v) => {
+        list.replaceChildren(...(shown.length ? shown.map((v) => {
           const on = v.id === S.voice?.name;
           const btn = h("button", { class: "btn play", "aria-label": `Play ${v.name}`, onclick: () => play(v.id, btn) }, "▶");
-          return row(v.name || v.id, `${v.description || ""}${v.name !== v.id ? ` · ${v.id}` : ""}`, h("span", { class: "row" }, btn, on ? inUse() : h("button", { class: "btn", onclick: () => edit(["--voice", v.id], `Narrator set to ${v.name || v.id}.`) }, "Use")));
-        }));
-        if (!shown.length) list.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, "No voice matches.")));
+          return row(v.name || v.id, `${v.description || ""}${v.name !== v.id ? ` · ${v.id}` : ""}`, h("span", { class: "row" }, btn,
+            on ? h("span", { class: "tag green" }, "In use") : h("button", { class: "btn", onclick: () => local(() => { S.voice = { ...S.voice, name: v.id }; edit(["--voice", v.id]); }) }, "Use")));
+        }) : [note("No voice matches.")]));
       };
       search.addEventListener("input", draw);
-      api("/api/voices").then((r) => { rows = r.voices || []; draw(); }).catch((e) => list.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, e.message))));
+      api("/api/voices").then((r) => { rows = r.voices || []; draw(); }).catch((e) => list.replaceChildren(note(e.message)));
       const speeds = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.3].map((x) => [x, `${x}×`]);
-      return [...head("Narrator", "Who tells the videos and how. New scripts and voice-overs follow it; finished videos stay."),
-        row("How it's told", TELL[S.telling] || "", select(S.telling, Object.entries({ narrator: "Narrator", dialogue: "Dialogue", both: "Both" }), (v) => save(["channel", "telling", slug, v], "Saved."), "How it's told")),
-        row("Speed", "How fast the narrator speaks.", select(S.voice?.speed ?? 1, speeds, (v) => edit(["--speed", v]), "Speed")),
-        h("div", { class: "ssubrow" }, sub("Voice"), search), list];
+      return [...head("Narrator", "Who tells the videos and how. New voice-overs follow it; finished videos stay."),
+        row("How it's told", TELL[S.telling] || "", select(S.telling, [["narrator", "Narrator"], ["dialogue", "Dialogue"], ["both", "Both"]], (v) => local(() => { S.telling = v; save(["channel", "telling", slug, v]); }), "How it's told")),
+        row("Speed", "How fast the narrator speaks.", select(S.voice?.speed ?? 1, speeds, (v) => { S.voice = { ...S.voice, speed: +v }; edit(["--speed", v]); }, "Speed")),
+        h("div", { class: "ssubrow" }, h("h3", { class: "ssub" }, "Voice"), search), list];
     };
 
     pages.writing = () => {
       const f = F();
       const [lo, hi] = f.lines || [4, 7];
       const nums = (n, to) => Array.from({ length: to - n + 1 }, (_, i) => [n + i, String(n + i)]);
-      const min = select(lo, nums(1, 20), (v) => edit(["--lines", `${v}-${Math.max(+v, +max.value)}`, ...fmtArgs]), "Fewest lines");
-      const max = select(hi, nums(1, 30), (v) => edit(["--lines", `${Math.min(+min.value, +v)}-${v}`, ...fmtArgs]), "Most lines");
+      const setLines = (a, b) => { f.lines = [Math.min(a, b), Math.max(a, b)]; edit(["--lines", `${f.lines[0]}-${f.lines[1]}`, ...fmtArgs]); };
+      const min = select(lo, nums(1, 20), (v) => setLines(+v, +max.value), "Fewest lines");
+      const max = select(hi, nums(1, 30), (v) => setLines(+min.value, +v), "Most lines");
       const prompt = (role, title, desc) => {
         const ta = h("textarea", { rows: 14, class: "mono", "aria-label": title }, "Loading…");
         let orig = "";
         run(["channel", "prompt", slug, role, ...fmtArgs]).then((r) => { orig = r.text; ta.value = r.text; }).catch((e) => { ta.value = e.message; });
         return h("div", { class: "srow col" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, title), h("div", { class: "sdesc" }, desc)), ta,
           h("div", { class: "row end" },
-            h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: `Reset the ${role} prompt?`, text: "It goes back to the template's text. Your changes are lost.", ok: "Reset", danger: true })) save(["channel", "prompt", slug, role, "--reset", ...fmtArgs], "Prompt reset."); } }, "Reset to template"),
-            h("button", { class: "btn primary", onclick: () => { if (ta.value === orig) { say("No change."); return; } save(["channel", "prompt", slug, role, "--set", ta.value, ...fmtArgs], "Prompt saved."); } }, "Save prompt")));
+            h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: `Reset the ${role} prompt?`, text: "It goes back to the template's text. Your changes are lost.", ok: "Reset", danger: true })) save(["channel", "prompt", slug, role, "--reset", ...fmtArgs]); } }, "Reset to template"),
+            h("button", { class: "btn primary", onclick: () => { if (ta.value === orig) { say("No change"); return; } orig = ta.value; save(["channel", "prompt", slug, role, "--set", ta.value, ...fmtArgs]); } }, "Save prompt")));
       };
       return [...head("Writing", "How scripts are written and checked. New scripts follow it."),
         row("Script length", "Lines of narration in each video.", h("span", { class: "row" }, min, h("span", { class: "dim small" }, "to"), max, h("span", { class: "dim small" }, "lines"))),
-        row("Review rounds", "How many times the reviewer may send a script back for a rewrite.", select(S.review?.max_rounds ?? 2, [0, 1, 2, 3, 4, 5].map((n) => [n, String(n)]), (v) => edit(["--review-rounds", v]), "Review rounds")),
+        row("Review rounds", "How many times the reviewer may send a script back for a rewrite.", select(S.review?.max_rounds ?? 2, [0, 1, 2, 3, 4, 5].map((n) => [n, String(n)]), (v) => { S.review = { ...S.review, max_rounds: +v }; edit(["--review-rounds", v]); }, "Review rounds")),
         prompt("writer", "Writer prompt", "What the writer is told for every script (Markdown)."),
         prompt("reviewer", "Reviewer prompt", "What the reviewer checks before a script is voiced.")];
     };
 
+    // Visual: one page. What it uses now (and a test), then every choice in two plain groups.
+    pages.visual = () => {
+      const isSkill = cur.kind === "skill";
+      const swatch = data.looks.find((l) => l.name === cur.colors) || {};
+      const choose = (args, label) => save(["channel", "look", slug, ...args], { block: args.includes("--skill"), wait: args.includes("--skill") ? `Loading ${label}… (a GitHub repo can take a minute)` : "Saving…" });
+      const nowCard = h("div", { class: "vnow" },
+        h("div", { class: "vprev", style: `background:${isSkill ? "linear-gradient(135deg,#2b2b40,#3b2a2a)" : (swatch.palette || ["#222"])[0]}` },
+          isSkill ? h("span", {}, "▶") : h("span", { style: `color:${swatch.text};border-bottom:3px solid ${swatch.accent}` }, "Aa")),
+        h("div", { class: "stext" }, h("div", { class: "sdesc up" }, "Now using"),
+          h("div", { class: "vname" }, isSkill ? (cur.skill || "a skill") : cur.colors, h("span", { class: `tag ${isSkill ? "blue" : "gray"}` }, isSkill ? "Animated" : "Simple")),
+          h("div", { class: "sdesc" }, isSkill ? (cur.description || shortSource(cur.source)) : (swatch.description || ""))),
+        h("button", { class: "btn", onclick: () => { close(true); startTest(slug); } }, "Render a test"));
+      const out = [...head("Visual", "How the videos are drawn. Pick one; the next videos use it. A test shows it in about ten seconds of video, never posted."), nowCard];
+      if (isSkill) {
+        out.push(row("Style", "If the skill has several styles, the one this channel uses.", field(cur.style || "", (v) => choose(["--skill-style", v.trim()], "the style"), { label: "Style", placeholder: "the skill's default" })),
+          row("Caption colours", "Captions and the cover are drawn in these colours.", select(cur.colors, data.looks.map((l) => [l.name, l.name]), (v) => choose(["--colors", v], v), "Caption colours")));
+      }
+      out.push(...sub("Simple", "Text cards and captions in a colour set, drawn by reel-studio. Fast and cheap."));
+      out.push(...data.looks.map((lk) => {
+        const on = !isSkill && cur.colors === lk.name;
+        return row(lk.name, lk.description, on ? h("span", { class: "tag green" }, "In use")
+          : h("button", { class: "btn", onclick: () => local(() => { cur = { kind: "builtin", colors: lk.name }; choose(["--look", lk.name], lk.name); }) }, "Use"), swatches(lk));
+      }));
+      out.push(...sub("Animated", "A Claude Code skill draws the whole video: characters, sets, motion. Slower and costs more."));
+      const skillList = h("div", {});
+      const drawSkills = () => {
+        const seen = new Set(), items = [];
+        for (const x of data.skills) { seen.add(x.source); items.push({ name: x.name, description: x.description || `Used by ${x.channels.join(", ")}`, source: x.source }); }
+        for (const x of localSkills || []) if (!seen.has(x.path)) items.push({ name: x.name, description: x.description, source: x.path });
+        skillList.replaceChildren(...items.map((x) => row(x.name, x.description, (isSkill && cur.source === x.source) ? h("span", { class: "tag green" }, "In use")
+          : h("button", { class: "btn", onclick: () => choose(["--skill", x.source], x.name) }, "Use"))), localSkills ? null : note("Looking for more on this computer…"));
+      };
+      drawSkills();
+      if (!localSkills) run(["skills", "list"]).then((r) => { localSkills = r.skills || []; drawSkills(); }).catch(() => { localSkills = []; drawSkills(); });
+      out.push(skillList);
+      const src = h("input", { placeholder: "GitHub address or folder", "aria-label": "Add a skill" });
+      const add = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } choose(["--skill", v], "the skill"); };
+      src.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+      out.push(row("Add a skill", "A Claude Code skill from GitHub or a folder on this computer.", h("span", { class: "row" }, src, h("button", { class: "btn", onclick: add }, "Add"))));
+      return out;
+    };
+
     pages.posting = () => {
       const f = F();
-      const days = f.days || DAYS;
-      const times = h("span", { class: "row wrap" }, (f.slots || []).map((t) => h("span", { class: "time" }, t, h("button", { "aria-label": `Remove ${t}`, onclick: () => save(["channel", "slots", slug, "--remove", t, ...fmtArgs], `Removed ${t}.`) }, "×"))),
-        h("button", { class: "btn", onclick: async () => { const t = await promptBox({ title: "Add a posting time", text: `HH:MM, in ${f.timezone}.`, value: "12:00" }); if (t) save(["channel", "slots", slug, "--add", t, ...fmtArgs], `Added ${t}.`); } }, "+ Add time"));
-      const dayBtns = h("span", { class: "days" }, DAYS.map((d) => h("button", { class: `dayb${days.includes(d) ? " on" : ""}`, "aria-pressed": String(days.includes(d)), onclick: () => {
-        const next = days.includes(d) ? days.filter((x) => x !== d) : DAYS.filter((x) => days.includes(x) || x === d);
-        if (!next.length) { say("A channel needs at least one day."); return; }
-        save(["channel", "posting", slug, "--days", next.join(",")], "Saved.");
+      f.days = f.days || [...DAYS];
+      f.platforms = f.platforms || [];
+      const times = h("span", { class: "row wrap" }, (f.slots || []).map((t) => h("span", { class: "time" }, t, h("button", { "aria-label": `Remove ${t}`, onclick: () => {
+          if (f.slots.length < 2) { say("Keep at least one time", "err"); return; }
+          local(() => { f.slots = f.slots.filter((x) => x !== t); save(["channel", "slots", slug, "--remove", t, ...fmtArgs]); });
+        } }, "×"))),
+        h("button", { class: "btn", onclick: async () => { const t = await promptBox({ title: "Add a posting time", text: `HH:MM, in ${f.timezone}.`, value: "12:00" }); if (t) local(() => { f.slots = [...f.slots, t].sort(); save(["channel", "slots", slug, "--add", t, ...fmtArgs]); }); } }, "+ Add time"));
+      const dayBtns = h("span", { class: "days" }, DAYS.map((d) => h("button", { class: `dayb${f.days.includes(d) ? " on" : ""}`, "aria-pressed": String(f.days.includes(d)), onclick: () => {
+        const next = f.days.includes(d) ? f.days.filter((x) => x !== d) : DAYS.filter((x) => f.days.includes(x) || x === d);
+        if (!next.length) { say("Keep at least one day", "err"); return; }
+        local(() => { f.days = next; save(["channel", "posting", slug, "--days", next.join(",")]); });
       } }, d.slice(0, 2))));
-      const plats = f.platforms || [];
       return [...head("Posting", "When and where finished videos go. They show as free slots on the calendar."),
         row("Posting times", `In ${f.timezone || "the channel's time zone"}. A finished video takes the next free one.`, times),
         row("Days", "The days this channel posts.", dayBtns),
         row("When a video is finished", f.auto === false ? "It waits under \"Ready, no slot\" until you place it." : "It takes the next free time. You can still move it.",
-          select(f.auto === false ? "hold" : "auto", [["auto", "Schedule automatically"], ["hold", "Hold for me"]], (v) => save(["channel", "posting", slug, v === "auto" ? "--auto" : "--hold"], "Saved."), "When a video is finished")),
-        row("Plans ahead", "How many days of posting times the calendar holds.", select(f.days_ahead ?? 7, [1, 2, 3, 5, 7, 10, 14, 21, 30].map((n) => [n, `${n} day${n > 1 ? "s" : ""}`]), (v) => edit(["--days-ahead", v]), "Plans ahead")),
-        sub("Platforms"),
-        ...PLATS.map(([id, name]) => row(name, plats.includes(id) ? "Videos go here." : "Not posting here.", toggle(plats.includes(id), (on) => {
-          const next = on ? [...plats, id] : plats.filter((x) => x !== id);
-          if (!next.length) { say("Keep at least one platform."); return; }
-          edit(["--platforms", next.join(","), ...fmtArgs]);
+          select(f.auto === false ? "hold" : "auto", [["auto", "Schedule automatically"], ["hold", "Hold for me"]], (v) => local(() => { f.auto = v === "auto"; save(["channel", "posting", slug, v === "auto" ? "--auto" : "--hold"]); }), "When a video is finished")),
+        row("Plans ahead", "How many days of posting times the calendar holds.", select(f.days_ahead ?? 7, [1, 2, 3, 5, 7, 10, 14, 21, 30].map((n) => [n, `${n} day${n > 1 ? "s" : ""}`]), (v) => { f.days_ahead = +v; edit(["--days-ahead", v]); }, "Plans ahead")),
+        ...sub("Platforms", "Where this channel's videos are posted."),
+        ...PLATS.map(([id, name]) => row(name, f.platforms.includes(id) ? "Videos go here." : "Not posting here.", toggle(f.platforms.includes(id), (on) => {
+          const next = on ? [...f.platforms, id] : f.platforms.filter((x) => x !== id);
+          if (!next.length) { say("Keep at least one platform", "err"); return; }
+          local(() => { f.platforms = next; edit(["--platforms", next.join(","), ...fmtArgs]); });
         }, `Post to ${name}`))),
-        h("p", { class: "sintro" }, "Accounts are connected under Settings → Connections.")];
+        ...sub("Accounts", "The connected accounts this channel posts with. Turn one off to stop posting there without disconnecting it."),
+        ...(accounts.length ? accounts.map((a) => row(a.handle, `${a.platform}${a.status === "expired" ? " · signed out, reconnect it" : ""}`, toggle(a.status !== "paused", (on) => local(() => {
+            a.status = on ? "active" : "paused";
+            post(`/api/accounts/${a.id}/${on ? "resume" : "pause"}`, {}).then(() => { anyChange = true; say("Saved", "ok"); }).catch((e) => { a.status = on ? "paused" : "active"; toast(e.message, { err: true }); show(current); });
+          }), `Post to ${a.handle}`)))
+          : [row("No account yet", "Connect one under Connections.", h("a", { class: "btn", href: "#/settings/connections", onclick: () => close(true) }, "Connect"))])];
     };
 
     pages.ending = () => {
       const e = S.ending || { kind: "none" };
-      const end = (k, v) => save(["channel", "ending", slug, `--ending${k ? `-${k}` : ""}`, v], "Saved.");
+      const end = (k, v) => save(["channel", "ending", slug, `--ending${k ? `-${k}` : ""}`, v]);
       const site = S.website;
       const url = h("input", { value: site?.url || "", placeholder: "https://your-site.com", "aria-label": "Website" });
+      const on = e.kind && e.kind !== "none";
       return [...head("Ending & website", "How every video ends, and the site the scripts may point to."),
         row("Ending", { follow: "Ask viewers to follow.", link: "Send viewers to a link.", product: "Point to a product.", none: "No special ending." }[e.kind || "none"],
-          select(e.kind || "none", [["none", "None"], ["follow", "Follow"], ["link", "Link"], ["product", "Product"]], (v) => end("", v), "Ending")),
-        (e.kind && e.kind !== "none") ? row("Last line", "What the narrator says (or the card shows) last.", field(e.line, (v) => end("line", v), { label: "Last line" })) : null,
-        (e.kind && e.kind !== "none") ? row("Shown as", null, select(e.mode || "voice+screen", [["voice+screen", "Voice and end card"], ["screen", "End card only"]], (v) => end("mode", v), "Shown as")) : null,
-        (e.kind === "link" || e.kind === "product") ? row("Link", "Where viewers go. It goes in the caption and on the end card.", field(e.url, (v) => end("url", v.trim()), { label: "Link", placeholder: "https://" })) : null,
-        sub("Website"),
+          select(e.kind || "none", [["none", "None"], ["follow", "Follow"], ["link", "Link"], ["product", "Product"]], (v) => local(() => { S.ending = { ...e, kind: v }; end("", v); }), "Ending")),
+        on ? row("Last line", "What the narrator says (or the card shows) last.", field(e.line, (v) => { e.line = v; end("line", v); }, { label: "Last line" })) : null,
+        on ? row("Shown as", null, select(e.mode || "voice+screen", [["voice+screen", "Voice and end card"], ["screen", "End card only"]], (v) => { e.mode = v; end("mode", v); }, "Shown as")) : null,
+        (e.kind === "link" || e.kind === "product") ? row("Link", "Where viewers go. It goes in the caption and on the end card.", field(e.url, (v) => { e.url = v.trim(); end("url", v.trim()); }, { label: "Link", placeholder: "https://" })) : null,
+        ...sub("Website"),
         row("Website", site?.brief ? `Read. The writers use ${site.brief}${site.promote === false ? " but don't promote it" : ""}.` : site?.url ? "Noted, not read yet." : "Claude reads a few pages and writes a brief for the writers.",
-          h("span", { class: "row" }, url, h("button", { class: "btn", onclick: () => { const v = url.value.trim(); if (!v) { url.focus(); return; } save(["channel", "website", slug, v], "Website read.", { wait: "Reading the site… (about a minute)" }); } }, site?.brief ? "Read again" : "Read it")))];
+          h("span", { class: "row" }, url, h("button", { class: "btn", onclick: () => { const v = url.value.trim(); if (!v) { url.focus(); return; } save(["channel", "website", slug, v], { block: true, wait: "Reading the site… (about a minute)" }); } }, site?.brief ? "Read again" : "Read it")))];
     };
 
     pages.production = () => {
       const f = F();
       const per = fmt === "long" ? "per_week" : "per_day";
-      const budget = h("input", { value: S.budget ?? "", "aria-label": "Daily limit", style: "width:90px", placeholder: "none" });
-      budget.addEventListener("change", () => { const v = budget.value.trim(); if (!(+v > 0)) { say("A number of dollars, e.g. 4."); return; } save(["budget", "set", "--daily", v, "--channel", slug], "Saved."); });
-      return [...head("Production", "How much the channel makes and spends."),
-        row("Making videos", c.enabled ? "On: it writes and makes videos at its pace." : "Off: nothing new is started. Previews still work.", toggle(c.enabled, async (on) => {
-          await RS.lineOn(slug, on); const fresh = await api(`/api/channels/${slug}`).catch(() => null); if (fresh) c = fresh; anyChange = true; show("production");
-        }, "Making videos")),
-        row(fmt === "long" ? "Videos a week" : "Videos a day", "A hard limit: it never starts more.", select(f[per] ?? 1, Array.from({ length: 10 }, (_, i) => [i + 1, String(i + 1)]), (v) => edit([`--${per.replace("_", "-")}`, v, ...fmtArgs]), "Pace")),
+      const budget = field(S.budget ?? "", (v) => { if (!(+v > 0)) { say("A number of dollars, e.g. 4", "err"); show(current); return; } S.budget = +v; save(["budget", "set", "--daily", v.trim(), "--channel", slug]); }, { label: "Daily limit", width: "90px" });
+      return [...head("Production", "Whether the channel makes videos, how many, and what it may spend."),
+        row("Making videos", c.enabled ? "On: it writes and makes videos at its pace." : "Off: nothing new is started. Tests still work.", toggle(c.enabled, (on) => local(() => {
+          c.enabled = on; say("Saving…", "busy");
+          run(["channel", on ? "on" : "off", slug]).then(() => { anyChange = true; say("Saved", "ok"); }).catch((e) => { c.enabled = !on; toast(e.message, { err: true }); show(current); });
+        }), "Making videos")),
+        row(fmt === "long" ? "Videos a week" : "Videos a day", "A hard limit: it never starts more.", select(f[per] ?? 1, Array.from({ length: 10 }, (_, i) => [i + 1, String(i + 1)]), (v) => { f[per] = +v; edit([`--${per.replace("_", "-")}`, v, ...fmtArgs]); }, "Pace")),
         row("Daily limit", "US dollars a day. Scripts wait until midnight once it is reached.", h("span", { class: "row" }, h("span", { class: "dim" }, "$"), budget)),
-        row("A person approves each video", "Every finished video waits in Needs you until you approve it.", toggle(S.review?.human, (on) => edit([on ? "--human-review" : "--no-human-review"]), "Human review"))];
+        row("A person approves each video", "Every finished video waits in Needs you until you approve it.", toggle(S.review?.human, (on) => local(() => { S.review = { ...S.review, human: on }; edit([on ? "--human-review" : "--no-human-review"]); }), "Human review"))];
     };
 
-    // the visual tabs
-    pages.looks = () => [...head("Built-in looks", "Colour sets drawn by reel-studio itself. Picking one stops using a skill."),
-      ...data.looks.map((lk) => { const on = cur.kind === "builtin" && cur.colors === lk.name; return row(lk.name, lk.description, on ? inUse() : useBtn(["--look", lk.name], lk.name), swatches(lk)); }),
-      h("div", { class: "srow" }, h("div", { class: "stext" }, h("div", { class: "stitle" }, "Try it"), h("div", { class: "sdesc" }, "Render a short test (up to 10 seconds) in the saved look. Never posted.")), h("div", { class: "sctl" }, h("button", { class: "btn", onclick: () => { close(true); startTest(slug); } }, "Render a test")))];
-    pages.skills = () => {
-      const known = new Set(data.skills.map((x) => x.source));
-      const local = h("div", {}, h("div", { class: "srow" }, h("div", { class: "sdesc" }, "Looking for video skills on this computer…")));
-      run(["skills", "list"]).then((r) => {
-        const items = (r.skills || []).filter((x) => !known.has(x.path));
-        local.replaceChildren(...(items.length ? items.map((x) => row(x.name, x.description, (cur.kind === "skill" && cur.source === x.path) ? inUse() : useBtn(["--skill", x.path], x.name)))
-          : [h("div", { class: "srow" }, h("div", { class: "sdesc" }, "No other video skills in ~/.claude/skills."))]));
-      }).catch((e) => local.replaceChildren(h("div", { class: "srow" }, h("div", { class: "sdesc" }, e.data?.no_host ? "Run ./studio.sh up to list the skills on this computer." : e.message))));
-      const used = data.skills.map((x) => row(x.name, x.description || `Used by ${x.channels.join(", ")}`, (cur.kind === "skill" && cur.source === x.source) ? inUse() : useBtn(["--skill", x.source], x.name)));
-      return [...head("Skills", "Claude Code skills that make the whole video. They render on agent workers."),
-        used.length ? sub("Used by your channels") : null, ...used, sub("On this computer"), local];
-    };
-    pages.load = () => {
-      const src = h("input", { placeholder: "https://github.com/owner/repo", "aria-label": "Skill folder or GitHub address" });
-      const style = h("input", { placeholder: "optional, e.g. neon", "aria-label": "Skill style" });
-      const load = () => { const v = src.value.trim(); if (!v) { src.focus(); return; } applyLook(["--skill", v, ...(style.value.trim() ? ["--skill-style", style.value.trim()] : [])], "New visual loaded."); };
-      src.addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
-      return [...head("Load a new visual", "A Claude Code skill: a folder with a SKILL.md, or a GitHub repo of one."),
-        row("Where it is", "A GitHub address, a GitHub Pages page, or a folder on this computer.", src),
-        row("Style", "If the skill has several styles, the one to use.", style),
-        row("", null, h("button", { class: "btn primary", onclick: load }, "Load and use"))];
-    };
-    pages.current = () => {
-      if (cur.kind !== "skill") return pages.looks();
-      const st = h("input", { value: cur.style || "", placeholder: "the skill's default", "aria-label": "Style" });
-      const col = h("select", { "aria-label": "Caption colours" }, data.looks.map((lk) => h("option", { value: lk.name, selected: lk.name === cur.colors }, lk.name)));
-      return [...head(cur.skill || "This skill", cur.description || shortSource(cur.source)),
-        row("Source", null, h("span", { class: "dim small mono" }, shortSource(cur.source))),
-        row("Style", "The skill's style this channel uses.", st),
-        row("Caption colours", "Captions and covers are drawn by reel-studio in these colours.", col),
-        row("", null, h("button", { class: "btn primary", onclick: () => applyLook(["--skill-style", st.value.trim(), "--colors", col.value], "Saved.") }, "Save")),
-        row("Stop using this skill", "Go back to a built-in look.", h("button", { class: "btn", onclick: () => applyLook(["--no-skill"], "Back to the built-in look.") }, "Stop"))];
-    };
-
-    const NAV = [
-      ["general", "General", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21a8 8 0 0 1 16 0"],
-      ["narrator", "Narrator", "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z|M5 11a7 7 0 0 0 14 0M12 18v3"],
-      ["writing", "Writing", "M4 20h4L19 9l-4-4L4 16z"], "-",
-      ["current", "This skill", "M12 3l9 5-9 5-9-5z|M3 13l9 5 9-5", () => cur.kind === "skill"],
-      ["looks", "Built-in looks", "M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2 0-2 2-2 3-2h1a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"],
-      ["skills", "Skills", "M4 7h16M4 12h16M4 17h10"],
-      ["load", "Load new visual", "M12 4v12M6 10l6 6 6-6|M4 20h16"], "-",
-      ["posting", "Posting", "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z|M3 10h18M8 3v4M16 3v4"],
-      ["ending", "Ending & website", "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"],
-      ["production", "Production", "M3 20V10l6 4v-4l6 4V5h6v15z"]];
-    const pane = h("div", { class: "spane" });
     const nav = h("nav", { class: "snav" });
-    const note = h("div", { class: "snote" });
-    const drawNav = () => {
-      nav.replaceChildren(...NAV.filter((n) => n === "-" || !n[3] || n[3]()).map((n) => n === "-" ? h("div", { class: "ssep" })
-        : h("button", { "data-k": n[0], class: n[0] === current ? "on" : "", onclick: () => show(n[0]) }, RS.icon(n[2]), n[1])), note);
-      note.replaceChildren("Look: ", h("b", {}, lookLabel(cur)), h("br"), "Voice: ", h("b", {}, S.voice?.name || "default"), h("br"), "Changes save as you make them.");
-    };
+    const drawNav = () => nav.replaceChildren(...SETTINGS_NAV.flatMap(([group, items]) => [h("div", { class: "sgroup" }, group),
+      ...items.map(([k, label, d]) => h("button", { "data-k": k, class: k === current ? "on" : "", onclick: () => { if (k !== current) { pane.scrollTop = 0; show(k); } } }, RS.icon(d), label))]));
     function show(key) {
-      if (key === "current" && cur.kind !== "skill") key = "looks";
       current = key; drawNav();
       const top = pane.scrollTop;
       pane.replaceChildren(...pages[key]().filter(Boolean));
       pane.scrollTop = top;
     }
-    box.append(h("header", { class: "shdr" }, h("h3", {}, `${c.name} · Settings`), status,
+    box.append(h("header", { class: "shdr" }, h("h3", {}, c.name, h("span", { class: "dim" }, " · Settings")), status,
       h("button", { class: "x", "aria-label": "Close", onclick: () => close(true) }, "×")),
       h("div", { class: "sbody" }, nav, pane));
-    nav.addEventListener("click", () => { pane.scrollTop = 0; }, true);
     show(start || "general");
   });
   if (visualChanged && cur.kind === "skill") await agentCheck();
-  if (visualChanged && await confirmBox({ title: "Try the new visual?", text: "Render a short test (up to 10 seconds) in this look. It takes a few minutes and is never posted.", ok: "Render a test" })) await startTest(slug);
   return anyChange || visualChanged || result;
 };
 
@@ -465,54 +482,34 @@ RS.channelPage = async function (slug) {
   const c = await api(`/api/channels/${slug}`).catch((e) => ({ error: e.message }));
   if (c.error) return h("div", { class: "page" }, h("div", { class: "alert" }, c.error));
   const reload = () => RS.render();
-  const slotCmd = async (args, ok) => { const r = await attempt(() => run(["channel", "slots", slug, ...args]), ok); if (r) reload(); };
-  const addTime = async () => { const t = await promptBox({ title: "Add a posting time", text: `HH:MM, in ${c.timezone}.`, value: "12:00" }); if (t) slotCmd(["--add", t], `Added ${t}.`); };
-  const setPosting = async (auto) => { const r = await attempt(() => run(["channel", "posting", slug, auto ? "--auto" : "--hold"]), auto ? "Finished videos are booked by themselves." : "Finished videos wait for you."); if (r) reload(); };
-  const noCmd = (what) => h("p", { class: "faint small" }, `Changing ${what} here needs a newer reel-studio (the ${what === "posting times" ? "channel slots" : "channel posting"} command). For now: edit ${c.file}.`);
+  const open = (tab) => RS.channelSettings(slug, c, tab).then((r) => { if (r) reload(); });
   let accounts = null;
   if (c.can.accounts) {
     const res = await api("/api/accounts").catch(() => null);
-    accounts = (res?.accounts || []).filter((a) => (a.channels || []).includes(slug) || (a.channels || []).some((x) => x.slug === slug || x.channel === slug));
+    accounts = (res?.accounts || []).filter((a) => (a.channels || []).some((x) => x === slug || x.slug === slug || x.channel === slug));
   }
+  const S = c.settings || {};
+  const f = (S.formats || {})[c.format] || {};
+  const days = f.days && f.days.length < 7 ? f.days.map((d) => d[0].toUpperCase() + d.slice(1, 3)).join(" ") : "every day";
   const fm = c.per_day ? `${c.per_day} a day` : "";
+  const item = (label, value, tab) => [h("span", {}, label), h("span", {}, value, " ", h("button", { class: "linkish", onclick: () => open(tab) }, "Edit"))];
+  const look = c.look?.kind === "skill" ? `${lookLabel(c.look)} · animated` : `${c.look?.colors || "midnight"} · simple`;
   return h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
     h("div", { class: "page" }, h("div", { class: "titlerow" }, h("h1", { class: "title" }, c.name),
-        h("button", { class: "btn", onclick: () => RS.channelSettings(slug, c, "general").then((r) => { if (r) reload(); }) }, RS.icon("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"), " Settings")),
+        h("button", { class: "btn", onclick: () => open("general") }, RS.icon("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"), " Settings")),
       c.niche ? h("p", { class: "lede" }, c.niche) : null,
       h("div", { class: "props", style: "max-width:720px" },
-        h("span", {}, "Line"), h("span", {}, c.enabled ? "Running" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : "", " ",
-          h("button", { class: "btn sm", onclick: () => RS.lineOn(slug, !c.enabled).then(reload) }, c.enabled ? "Turn off" : "Turn on")),
-        h("span", {}, "Posts to"), h("span", {}, accounts ? (accounts.map((a) => `${a.platform} · ${a.handle}${a.status === "expired" ? " · signed out" : ""}`).join(" · ") || "no account yet")
-          : c.accounts.map((a) => RS.PLAT_NAME[{ youtube: "YT", instagram: "IG", facebook: "FB", tiktok: "TT" }[a.platform]] || a.platform).join(" · ") || "nothing", " ",
-          h("a", { href: "#/settings/connections", class: "small" }, "+ Add")),
-        h("span", {}, "Posting times"), h("span", {}, `${c.slots.join(" · ") || "none"} ${c.timezone}`),
-        h("span", {}, "Plans ahead"), h("span", {}, `${c.days_ahead} days`),
-        h("span", {}, "Finished videos"), h("span", {}, c.auto ? "Schedule automatically" : "Hold for me"),
-        h("span", {}, "Visual"), h("span", {}, c.look?.kind === "skill" ? h("span", {}, lookLabel(c.look), h("span", { class: "dim small" }, ` skill · ${shortSource(c.look.source)}`)) : lookLabel(c.look), " ",
-          h("button", { class: "btn sm", disabled: c.can.look === false, onclick: () => RS.pickVisual(slug, c).then((r) => { if (r) reload(); }) }, "Change"), " ",
-          h("button", { class: "btn sm", title: "Render a short test (up to 10 seconds) in this look. Never posted.", onclick: () => startTest(slug) }, "Test")),
-        h("span", {}, "Review"), h("span", {}, c.review_human ? "A person approves each video before it posts" : "Off"),
-        h("span", {}, "Daily limit"), h("span", {}, c.budget != null ? money(c.budget) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget(slug).then(reload) }, "Change"))),
+        ...item("Status", [c.enabled ? "Making videos" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : ""].join(""), "production"),
+        ...item("Visual", look, "visual"),
+        ...item("Narrator", `${S.voice?.name || "default"}${S.voice?.speed && S.voice.speed !== 1 ? ` · ${S.voice.speed}×` : ""} · ${S.telling || "narrator"}`, "narrator"),
+        ...item("Posting times", `${c.slots.join(" · ") || "none"} ${c.timezone} · ${days}`, "posting"),
+        ...item("Posts to", accounts ? (accounts.map((a) => `${a.platform} · ${a.handle}${a.status === "paused" ? " (off)" : ""}${a.status === "expired" ? " · signed out" : ""}`).join(" · ") || "no account yet")
+          : (f.platforms || []).join(" · ") || "nothing", "posting"),
+        ...item("Finished videos", c.auto ? "Scheduled automatically" : "Held for you", "posting"),
+        ...item("Review", c.review_human ? "A person approves each video" : "Off", "production"),
+        ...item("Daily limit", c.budget != null ? money(c.budget) : "none", "production")),
       testPanel(slug),
-      h("h2", { class: "sub" }, "Where it posts"), h("p", { class: "dim small" }, "Turn an account off to stop posting there without disconnecting it."),
-      h("div", { class: "list", style: "max-width:720px" }, accounts ? (accounts.length ? accounts.map((a) => h("div", { class: "acct" }, h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()),
-          h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform}`)), a.status === "expired" ? h("span", { class: "tag red" }, "reconnect") : h("span"),
-          h("button", { class: `switch${a.status !== "paused" ? " on" : ""}`, role: "switch", "aria-checked": String(a.status !== "paused"), "aria-label": `Post to ${a.handle}`,
-            onclick: async () => { await attempt(() => post(`/api/accounts/${a.id}/${a.status === "paused" ? "resume" : "pause"}`, {})); reload(); } })))
-        : h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "No account posts for this channel yet."), h("span"), h("a", { class: "btn sm", href: "#/settings/connections" }, "Connect")))
-        : c.accounts.map((a) => h("div", { class: "acct" }, h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase()), h("span", {}, a.name || a.platform, h("span", { class: "dim small" }, ` ${a.platform} (Postiz)`)), h("span"), h("span")))),
-      h("h2", { class: "sub" }, "Posting times"), h("p", { class: "dim small" }, "They show as free slots on the calendar. A finished video takes the next one."),
-      h("div", { class: "times" }, c.slots.map((t) => h("span", { class: "time" }, t, h("button", { "aria-label": `Remove ${t}`, disabled: !c.can.slots, onclick: () => slotCmd(["--remove", t], `Removed ${t}.`) }, "×"))),
-        h("button", { class: "btn sm", disabled: !c.can.slots, onclick: addTime }, "+ Add time")),
-      c.can.slots ? null : noCmd("posting times"),
-      h("h2", { class: "sub" }, "When a video is finished"),
-      h("div", { class: "radios" },
-        h("label", { class: c.auto ? "on" : "" }, h("input", { type: "radio", name: "posting", checked: c.auto, disabled: !c.can.posting, onchange: () => setPosting(true) }), h("b", {}, "Schedule automatically"),
-          h("small", {}, "It takes the next free time. You can still move it.")),
-        h("label", { class: c.auto ? "" : "on" }, h("input", { type: "radio", name: "posting", checked: !c.auto, disabled: !c.can.posting, onchange: () => setPosting(false) }), h("b", {}, "Hold for me"),
-          h("small", {}, "It waits under \"Ready, no slot\" until you place it."))),
-      c.can.posting ? null : noCmd("when it posts"),
-      h("p", { class: "foot" }, `Saved to ${c.file} as you edit, so the command line agrees.`)));
+      h("p", { class: "foot" }, "Change anything in Settings. It saves to ", h("code", {}, c.file), ", so the command line agrees.")));
 };
 
 // ---------- Settings ----------
