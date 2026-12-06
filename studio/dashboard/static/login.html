@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#191919">
+<title>Sign in · reel-studio</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="/static/login.css">
+<script src="/static/login.js" defer></script>
+</head>
+<body>
+<main class="card">
+  <img class="rocco" src="/static/rocco-wave.png" alt="">
+  <h1 id="title">Sign in to reel-studio</h1>
+  <p id="lead" class="lead">Use the email and password of your studio account.</p>
+  <form id="form" novalidate>
+    <label>Email<input id="email" name="email" type="email" autocomplete="username" required autofocus></label>
+    <label>Password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+    <label id="again-row" hidden>Password again<input id="again" type="password" autocomplete="new-password"></label>
+    <p id="msg" class="msg" role="alert" hidden></p>
+    <button id="go" type="submit">Sign in</button>
+  </form>
+  <p id="foot" class="foot">Forgot the password? On the studio computer run <code>./studio.sh users password &lt;email&gt;</code>.</p>
+</main>
+</body>
+</html>

@@ -127,12 +127,16 @@ never appear in any output.
 | [`tunnel auto`](#tunnel-auto) | Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host) | host |
 | [`tunnel start`](#tunnel-start) | Run the tunnel made by `tunnel auto` in the background and wait until it answers (host) | host |
 | [`tunnel stop`](#tunnel-stop) | Stop that tunnel (host) | host |
-| [`tunnel dashboard`](#tunnel-dashboard) | Open the dashboard on your domain, behind a Cloudflare Access sign-in (host) | host |
+| [`tunnel dashboard`](#tunnel-dashboard) | Open the dashboard on the tunnel's address, with an email-and-password login (host) | host |
 | [`tunnel set`](#tunnel-set) | Save the tunnel's https address (SIGNIN_PUBLIC_URL) | plain |
 | [`tunnel check`](#tunnel-check) | Call the address from here and confirm it reaches the sign-in port | plain |
 | [`tunnel status`](#tunnel-status) | The saved address and the callback addresses to register | plain |
 | [`tunnel clear`](#tunnel-clear) | Forget the tunnel address | plain |
 | [`connect check`](#connect-check) | Check the tunnel and the developer app before signing in, with a fix per failed check (host) | host |
+| [`users list`](#users-list) | The dashboard's accounts and their last sign-in | stack |
+| [`users add`](#users-add) | Let one more person sign in (asks for the password, hidden) | stack |
+| [`users password`](#users-password) | Set a new password (hidden prompt); signs that person out everywhere | stack |
+| [`users remove`](#users-remove) | Remove an account and sign it out | stack |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -1750,7 +1754,7 @@ Without --yes it only reports how many booked posts would stop going there.
 
 Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host).
 
-Installs cloudflared or ngrok with Homebrew if missing, does the one-time login (Cloudflare opens the browser; ngrok asks for its authtoken in a hidden prompt), points the address at port 4021 and saves it like `tunnel set`.
+Installs cloudflared or ngrok with Homebrew if missing, does the one-time login (Cloudflare opens the browser; ngrok asks for its authtoken in a hidden prompt), points the address at port 4021 and saves it like `tunnel set`. With Cloudflare the same address also opens the dashboard, which asks for its email-and-password login there (`--no-dashboard` to leave it out): one address for the dashboard and the platforms' callbacks.
 
 ```sh
 ./studio.sh tunnel auto --tool TOOL [options]
@@ -1762,6 +1766,7 @@ Installs cloudflared or ngrok with Homebrew if missing, does the one-time login 
 | `--hostname` |  | `` |  | Cloudflare: a subdomain on your domain, e.g. studio.yourdomain.com |
 | `--domain` |  | `` |  | ngrok: your free static domain, e.g. x.ngrok-free.app |
 | `--no-install` |  |  |  | don't install the tool with Homebrew |
+| `--no-dashboard` |  |  |  | Cloudflare: only the sign-in callbacks on the address, not the dashboard |
 
 ### tunnel start
 
@@ -1781,9 +1786,9 @@ Stop that tunnel (host).
 
 ### tunnel dashboard
 
-Open the dashboard on your domain, behind a Cloudflare Access sign-in (host).
+Open the dashboard on the tunnel's address, with an email-and-password login (host).
 
-Adds <hostname> to the Cloudflare tunnel made by `tunnel auto`, pointed at the dashboard (port 4020), and saves DASHBOARD_PUBLIC_URL, CF_ACCESS_TEAM and CF_ACCESS_AUD. The dashboard has no login of its own: first add a Self-hosted Access application for <hostname> in Cloudflare Zero Trust, with a policy naming who may sign in; the dashboard then refuses any request on that address without Access's signed token. Keep the tunnel running (`tunnel start`). --off takes it off the domain.
+The Cloudflare tunnel made by `tunnel auto` then sends /oauth/... to the sign-in port and every other page to the dashboard, which asks for a login there (localhost stays open). Make the first account at http://localhost:4020/login or with `users add`. Keep the tunnel running (`tunnel start`). --off: back to this computer only.
 
 ```sh
 ./studio.sh tunnel dashboard [options]
@@ -1791,10 +1796,7 @@ Adds <hostname> to the Cloudflare tunnel made by `tunnel auto`, pointed at the d
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
-| `--hostname` |  | `` |  | a subdomain for the dashboard, e.g. app.yourdomain.com |
-| `--team` |  | `` |  | your Zero Trust team domain, e.g. yourteam.cloudflareaccess.com |
-| `--aud` |  | `` |  | the Access application's Audience (AUD) tag |
-| `--off` |  |  |  | take the dashboard off the domain |
+| `--off` |  |  |  | take the dashboard off the address |
 
 ### tunnel set
 
@@ -1862,6 +1864,55 @@ Tunnel address saved, tunnel running, the address reaches this studio, the app's
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `app` | yes |  | meta, youtube, tiktok |  |
+
+### users list
+
+The dashboard's accounts and their last sign-in.
+
+--json: {users: [{email, created_at, last_login_at}]}
+
+```sh
+./studio.sh users list
+```
+
+### users add
+
+Let one more person sign in (asks for the password, hidden).
+
+The password is typed twice in a hidden prompt (at least 10 characters). The first account can also be made in the browser on this computer: http://localhost:4020/login.
+
+```sh
+./studio.sh users add <email>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `email` | yes |  |  |  |
+
+### users password
+
+Set a new password (hidden prompt); signs that person out everywhere.
+
+```sh
+./studio.sh users password <email>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `email` | yes |  |  |  |
+
+### users remove
+
+Remove an account and sign it out.
+
+```sh
+./studio.sh users remove <email> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `email` | yes |  |  |  |
+| `--yes` |  |  |  | really remove it |
 
 ### migrate
 

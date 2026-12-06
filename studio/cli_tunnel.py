@@ -155,29 +155,30 @@ def add_parsers(sub, leaf) -> None:
     t = sub.add_parser("tunnel", help="The public https address for signing in to YouTube, Meta and TikTok",
                        description=__doc__.split("\n\n")[1] if __doc__ else None)
     tsub = t.add_subparsers(dest="tunnel_cmd", required=True, metavar="{auto,start,stop,dashboard,set,check,status,clear}")
-    a = leaf(tsub, "auto", _host(lambda T, a: T.auto(a.tool, a.hostname, a.domain, install=not a.no_install)),
+    a = leaf(tsub, "auto", _host(lambda T, a: T.auto(a.tool, a.hostname, a.domain, install=not a.no_install,
+                                                           dashboard=not a.no_dashboard)),
              "Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host)",
              "Installs cloudflared or ngrok with Homebrew if missing, does the one-time login (Cloudflare opens "
              "the browser; ngrok asks for its authtoken in a hidden prompt), points the address at port 4021 "
-             "and saves it like `tunnel set`.")
+             "and saves it like `tunnel set`. With Cloudflare the same address also opens the dashboard, which "
+             "asks for its email-and-password login there (`--no-dashboard` to leave it out): one address for "
+             "the dashboard and the platforms' callbacks.")
     a.add_argument("--tool", required=True, choices=("cloudflare", "ngrok"))
     a.add_argument("--hostname", default="", help="Cloudflare: a subdomain on your domain, e.g. studio.yourdomain.com")
     a.add_argument("--domain", default="", help="ngrok: your free static domain, e.g. x.ngrok-free.app")
     a.add_argument("--no-install", action="store_true", help="don't install the tool with Homebrew")
+    a.add_argument("--no-dashboard", action="store_true",
+                   help="Cloudflare: only the sign-in callbacks on the address, not the dashboard")
     leaf(tsub, "start", _host(lambda T, a: T.start()),
          "Run the tunnel made by `tunnel auto` in the background and wait until it answers (host)", "")
     leaf(tsub, "stop", _host(lambda T, a: T.stop()), "Stop that tunnel (host)", "")
-    a = leaf(tsub, "dashboard", _host(lambda T, a: T.dashboard(a.hostname, a.team, a.aud, off=a.off)),
-             "Open the dashboard on your domain, behind a Cloudflare Access sign-in (host)",
-             "Adds <hostname> to the Cloudflare tunnel made by `tunnel auto`, pointed at the dashboard (port 4020), "
-             "and saves DASHBOARD_PUBLIC_URL, CF_ACCESS_TEAM and CF_ACCESS_AUD. The dashboard has no login of its "
-             "own: first add a Self-hosted Access application for <hostname> in Cloudflare Zero Trust, with a policy "
-             "naming who may sign in; the dashboard then refuses any request on that address without Access's "
-             "signed token. Keep the tunnel running (`tunnel start`). --off takes it off the domain.")
-    a.add_argument("--hostname", default="", help="a subdomain for the dashboard, e.g. app.yourdomain.com")
-    a.add_argument("--team", default="", help="your Zero Trust team domain, e.g. yourteam.cloudflareaccess.com")
-    a.add_argument("--aud", default="", help="the Access application's Audience (AUD) tag")
-    a.add_argument("--off", action="store_true", help="take the dashboard off the domain")
+    a = leaf(tsub, "dashboard", _host(lambda T, a: T.dashboard(off=a.off)),
+             "Open the dashboard on the tunnel's address, with an email-and-password login (host)",
+             "The Cloudflare tunnel made by `tunnel auto` then sends /oauth/... to the sign-in port and every other "
+             "page to the dashboard, which asks for a login there (localhost stays open). Make the first account "
+             "at http://localhost:4020/login or with `users add`. Keep the tunnel running (`tunnel start`). "
+             "--off: back to this computer only.")
+    a.add_argument("--off", action="store_true", help="take the dashboard off the address")
     a = leaf(tsub, "set", cmd_set, "Save the tunnel's https address (SIGNIN_PUBLIC_URL)",
              "The platforms refuse localhost: point a subdomain (or a fixed ngrok domain) at port 4021 with a "
              "tunnel and save its address here. Refuses trycloudflare.com: it changes every start.")

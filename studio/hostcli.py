@@ -74,14 +74,12 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--hostname", default="", help="Cloudflare: a subdomain on your domain")
     a.add_argument("--domain", default="", help="ngrok: your free static domain")
     a.add_argument("--no-install", action="store_true", help="don't install the tool with Homebrew")
+    a.add_argument("--no-dashboard", action="store_true", help="Cloudflare: sign-in callbacks only, no dashboard")
     a.add_argument("--json", action="store_true")
     for name in ("start", "stop"):
         tu.add_parser(name).add_argument("--json", action="store_true")
     a = tu.add_parser("dashboard")
-    a.add_argument("--hostname", default="", help="a subdomain for the dashboard, e.g. app.yourdomain.com")
-    a.add_argument("--team", default="", help="your Cloudflare Zero Trust team domain")
-    a.add_argument("--aud", default="", help="the Access application's Audience (AUD) tag")
-    a.add_argument("--off", action="store_true", help="take the dashboard off the domain")
+    a.add_argument("--off", action="store_true", help="take the dashboard off the address")
     a.add_argument("--json", action="store_true")
     co = sub.add_parser("connect").add_subparsers(dest="cmd", required=True)
     a = co.add_parser("check")
@@ -119,9 +117,9 @@ def _tunnel(args) -> int:
         if args.group == "connect":
             data = T.connect_check(args.app)
         elif args.cmd == "auto":
-            data = T.auto(args.tool, args.hostname, args.domain, install=not args.no_install)
+            data = T.auto(args.tool, args.hostname, args.domain, install=not args.no_install, dashboard=not args.no_dashboard)
         elif args.cmd == "dashboard":
-            data = T.dashboard(args.hostname, args.team, args.aud, off=args.off)
+            data = T.dashboard(off=args.off)
         else:
             data = T.start() if args.cmd == "start" else T.stop()
     except ValueError as e:

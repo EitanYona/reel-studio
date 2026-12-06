@@ -28,27 +28,32 @@ There is no login, so the page protects its writes itself:
   `studio/dashboard/server.py`) in the page's own process; anything else is refused.
 - PUT and DELETE are refused. The Content-Security-Policy allows scripts and forms from the page only.
 
-## On your own domain (Cloudflare Access)
+## On your own domain (login with email and password)
 
-To open the dashboard from anywhere on a subdomain you choose (say `https://reels.yourdomain.com`), put it
-behind a Cloudflare Access sign-in. In Claude Code, `/dashboard-domain` walks you through all of it. It goes through the same Cloudflare tunnel as the sign-in address (`tunnel auto`), on its own
-subdomain:
+To open the dashboard from anywhere, put it on the address of your Cloudflare tunnel (the one sign-ins
+already use, say `https://studio.yourdomain.com`). There it asks for an email and password, like Postiz;
+on this computer `http://localhost:4020` stays open without a login. In Claude Code, `/dashboard-domain`
+walks you through all of it.
 
-1. Make the tunnel if you haven't: `./studio.sh tunnel auto --tool cloudflare --hostname studio.yourdomain.com`.
-2. In Cloudflare Zero Trust (one.dash.cloudflare.com): **Access → Applications → Add an application →
-   Self-hosted**. Application domain: your subdomain. Add a policy: Action **Allow**, Include **Emails**:
-   the people who may use the studio. Save, then copy the **Audience (AUD) tag** from the application's
-   Overview and your **team domain** (`yourteam.cloudflareaccess.com`).
-3. `./studio.sh tunnel dashboard --hostname <your subdomain> --team yourteam --aud <AUD tag>`
-4. Keep the tunnel running: `./studio.sh tunnel start`.
+1. Make your account: open `http://localhost:4020/login` on this computer (it offers **Create your account**
+   while there is none), or run `./studio.sh users add you@example.com` (the password is typed in a hidden prompt).
+2. Connect your address: `./studio.sh tunnel auto --tool cloudflare --hostname studio.yourdomain.com`. The
+   tunnel sends `/oauth/...` (the platforms' sign-in callbacks) to port 4021 and every other page to the
+   dashboard: one address for both (`--no-dashboard` leaves the dashboard out). A tunnel made before this
+   feature: `./studio.sh tunnel dashboard`.
+3. Keep the tunnel running: `./studio.sh tunnel start`. Open `https://studio.yourdomain.com` and sign in.
+   Register `https://studio.yourdomain.com/oauth/<app>/callback` in each platform's developer app
+   (`./studio.sh connect check <app>` prints it).
 
-The command points your subdomain at the dashboard (port 4020), saves `DASHBOARD_PUBLIC_URL`,
-`CF_ACCESS_TEAM` and `CF_ACCESS_AUD`, restarts the tunnel and the stack, and checks that a visit without a
-sign-in is sent to Cloudflare's login page. Cloudflare signs each visitor in (a code sent to their email,
-or Google), and the dashboard itself checks Access's signed token (`Cf-Access-Jwt-Assertion`: RS256,
-this application's AUD, not expired) on every request to that address. Without a valid token it answers
-403, even if the Access application is missing or misconfigured. `localhost` keeps working as before.
-`./studio.sh tunnel dashboard --off` takes it off the domain.
+More people: `./studio.sh users add <email>`; `users list`, `users password <email>` (signs them out
+everywhere), `users remove <email> --yes`. `./studio.sh tunnel dashboard --off` takes the dashboard off
+the address again.
+
+How it is kept safe: passwords are stored as scrypt hashes; the session is a random token in an
+`HttpOnly`, `Secure` cookie for 30 days (only its sha256 is stored); after 5 wrong tries in 15 minutes from
+one address or for one email, logins wait 15 minutes; the first account can only be made on this
+computer. Without a session, pages go to `/login` and the API answers 401. Tables:
+`studio/migrations/011_dashboard_users.sql`, code: `studio/dashboard/auth.py`.
 
 ## The screens
 
@@ -145,8 +150,7 @@ platform on its own: queued, published (with the link when Postiz has it) or fai
 | `DASHBOARD_BIND` | `127.0.0.1` | Host address the port is published on. `0.0.0.0` opens it to your network: only behind your own login. |
 | `DASHBOARD_PORT` | `4020` | Port on the host. |
 | `DASHBOARD_HOSTS` | (none) | More Host names the page answers to, comma-separated (your own tunnel or proxy). |
-| `DASHBOARD_PUBLIC_URL` | (none) | The dashboard's public address (`tunnel dashboard`). Answered only with a valid Cloudflare Access token. |
-| `CF_ACCESS_TEAM`, `CF_ACCESS_AUD` | (none) | The Access team domain and application AUD tag that token must match (`tunnel dashboard`). |
+| `DASHBOARD_PUBLIC_URL` | (none) | The dashboard's public address (`tunnel dashboard`). Every page there asks for the login. |
 | `DASHBOARD_POSTIZ_REFRESH` | `300` | Seconds between Postiz checks (at least 60). |
 
 Run `docker compose up -d dashboard` after a change. Outside Docker: `studio dashboard [--host 0.0.0.0] [--port 4020]`.

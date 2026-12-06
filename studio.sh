@@ -473,12 +473,12 @@ host_detect() {
   fi
 }
 
-# the dashboard's address: its public one when `tunnel dashboard` set it up (behind Cloudflare Access),
+# the dashboard's address: its public one when `tunnel dashboard` set it up (with its own login),
 # else this machine's (DASHBOARD_PORT in .env, default 4020)
 dashboard_url() {
   local port pub
   pub="$(sed -n 's/^DASHBOARD_PUBLIC_URL=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
-  if [ -n "$pub" ] && grep -q '^CF_ACCESS_AUD=[0-9a-f]' .env 2>/dev/null; then printf '%s' "$pub"; return; fi
+  case "$pub" in https://*) printf '%s' "$pub"; return ;; esac
   port="$(sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
   printf 'http://localhost:%s' "${port:-4020}"
 }

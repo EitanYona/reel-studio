@@ -28,7 +28,7 @@ TRANSPORTS = {
     "channel website": "stack-write", "channel parse": "stack-write", "idea": "stack-write",
     "skills": "host", "channel skill-check": "host", "auth claude-code": "host",
     "budget set": "plain", "tunnel": "plain",
-    "tunnel auto": "host", "tunnel start": "host", "tunnel stop": "host", "tunnel dashboard": "host", "connect": "host",
+    "tunnel auto": "host", "tunnel start": "host", "tunnel stop": "host", "tunnel dashboard": "host", "users": "stack", "connect": "host",
 }
 
 

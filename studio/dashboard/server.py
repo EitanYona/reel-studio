@@ -30,8 +30,8 @@ Writes (POST, JSON body; refused without the token):
 Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must
 name a local Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps
 out DNS rebinding. The one exception is the public address `./studio.sh tunnel dashboard` sets up
-(DASHBOARD_PUBLIC_URL): there every request must carry a valid Cloudflare Access token for this
-application (studio/dashboard/access.py), so only people the Access policy lets in get through.
+(DASHBOARD_PUBLIC_URL): there every request needs a signed-in session (email and password,
+studio/dashboard/auth.py); without one, pages go to /login and the API answers 401.
 Writes need the per-run token from /api/hello, which only this page can read
 (no CORS), plus a SameSite=Strict cookie with the same token, and a same-origin Origin when sent."""
 from __future__ import annotations
@@ -54,18 +54,20 @@ from http import HTTPStatus  # noqa: F401 - kept for callers
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import httpx
 
 from studio import config, db
-from studio.dashboard import access, status
+from studio.dashboard import auth, status
 from studio.dashboard.postiz import PostizStatus
 
 log = logging.getLogger("studio.dashboard")
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
+                "login.html": "text/html; charset=utf-8", "login.css": "text/css; charset=utf-8",
+                "login.js": "text/javascript; charset=utf-8",
                 "app.js": "text/javascript; charset=utf-8", "calendar.js": "text/javascript; charset=utf-8",
                 "peek.js": "text/javascript; charset=utf-8", "favicon.svg": "image/svg+xml",
                 **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read")}}
@@ -119,9 +121,9 @@ def host_ok(host: str) -> bool:
 
 
 def public_ok(host: str) -> bool:
-    """Is `host` the dashboard's public address (DASHBOARD_PUBLIC_URL with Cloudflare Access set)?
-    Such a request still needs Access's signed token (Handler._host_ok)."""
-    want = access.public_host()
+    """Is `host` the dashboard's public address (DASHBOARD_PUBLIC_URL, `./studio.sh tunnel dashboard`)?
+    Such a request needs a signed-in session (studio/dashboard/auth.py, Handler._host_ok)."""
+    want = auth.public_host()
     name = (host or "").strip().lower().rsplit(":", 1)[0]
     return bool(want) and name == want
 
@@ -294,7 +296,44 @@ def _look(ch: dict[str, Any]) -> dict[str, Any]:
     return look_of(ch)
 
 
+# what the public address answers without a session: the login page and what it needs
+OPEN_PATHS = {"/login", "/auth/state", "/auth/login", "/auth/logout", "/static/login.css", "/static/login.js",
+              "/static/favicon.svg", "/static/rocco-wave.png"}
+SESSION_CACHE = 60.0   # seconds a checked session is trusted before the database is asked again
+
+
 def make_handler(app: App):
+    limiter = auth.Limiter()
+    sessions: dict[str, tuple[str, float]] = {}
+    sessions_lock = threading.Lock()
+
+    def session_email(token: str) -> str | None:
+        if not token:
+            return None
+        now = time.monotonic()
+        with sessions_lock:
+            hit = sessions.get(token)
+        if hit and hit[1] > now:
+            return hit[0]
+        try:
+            with app.conn() as c:
+                email = auth.session_email(c, token)
+        except Exception:  # noqa: BLE001 - no database answer means no entry
+            log.exception("session check failed")
+            return None
+        with sessions_lock:
+            if len(sessions) > 5000:
+                sessions.clear()
+            if email:
+                sessions[token] = (email, now + SESSION_CACHE)
+            else:
+                sessions.pop(token, None)
+        return email
+
+    def forget_sessions() -> None:
+        with sessions_lock:
+            sessions.clear()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "reel-studio-dashboard"
         sys_version = ""
@@ -327,23 +366,94 @@ def make_handler(app: App):
             self._json({"ok": False, "error": message, **({"hint": hint} if hint else {})}, code)
 
         def _public(self) -> bool:
-            """Is this request on the public dashboard address (`tunnel dashboard`, behind Access)?"""
+            """Is this request on the public dashboard address (`tunnel dashboard`)?"""
             return public_ok(self.headers.get("Host") or "")
 
+        def _local(self) -> bool:
+            return host_ok(self.headers.get("Host") or "")
+
+        def _who(self) -> str | None:
+            """The signed-in email on the public address, else None."""
+            return session_email(auth.token_from(self.headers.get("Cookie") or ""))
+
         def _host_ok(self) -> bool:
-            host = self.headers.get("Host") or ""
-            if host_ok(host):
+            """localhost: open. The public address: the login page, else a signed-in session. Else 403."""
+            if self._local():
                 return True
-            if public_ok(host):
-                # the public address: only with Cloudflare Access's signed token for this application
-                v = access.verifier()
-                if v is not None and v.claims(self.headers.get("Cf-Access-Jwt-Assertion") or ""):
+            if self._public():
+                path = self.path.partition("?")[0]
+                if path in OPEN_PATHS or self._who():
                     return True
-                self._error(403, "sign in through Cloudflare Access first",
-                            "open the dashboard's address again; ./studio.sh tunnel dashboard sets Access up")
+                if self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/")):
+                    where = "/login" + ("" if path == "/" else "?next=" + quote(self.path, safe=""))
+                    self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
+                else:
+                    self._error(401, "sign in first", "open the dashboard's address and sign in")
                 return False
             self._error(403, "open this page at http://localhost (this machine only)")
             return False
+
+        def _client(self) -> str:
+            """The visitor's address: Cloudflare's header through the tunnel, else the socket's."""
+            return (self.headers.get("CF-Connecting-IP") or self.client_address[0] or "").strip()[:64]
+
+        def _auth_state(self) -> None:
+            try:
+                with app.conn() as c:
+                    users = auth.count(c)
+            except Exception:  # noqa: BLE001
+                log.exception("auth state")
+                return self._error(503, "the studio's database isn't ready", "./studio.sh up")
+            url = os.environ.get("DASHBOARD_PUBLIC_URL") or ""
+            self._json({"ok": True, "users": users, "local": self._local(),
+                        "signed_in": bool(self._public() and self._who()), "public_url": url or None})
+
+        def _auth_post(self, path: str) -> None:
+            """POST /auth/login, /auth/setup (first account, this computer only), /auth/logout."""
+            origin, host = self.headers.get("Origin"), self.headers.get("Host") or ""
+            if origin is not None and origin not in (f"http://{host}", f"https://{host}"):
+                return self._error(403, "not allowed from another site")
+            if path == "/auth/logout":
+                token = auth.token_from(self.headers.get("Cookie") or "")
+                try:
+                    with app.write_conn() as c:
+                        auth.sign_out(c, token)
+                except Exception:  # noqa: BLE001
+                    log.exception("sign out")
+                forget_sessions()
+                return self._json({"ok": True}, extra={"Set-Cookie": auth.cookie("", max_age=0)})
+            try:
+                body = self._body(8 * 1024)
+                email, password = str(body.get("email") or ""), str(body.get("password") or "")
+            except (ValueError, AttributeError):
+                return self._error(400, "send email and password")
+            if path == "/auth/setup":
+                if not self._local():
+                    return self._error(403, "make the first account on the studio computer",
+                                       "open http://localhost:4020/login there")
+                try:
+                    with app.write_conn() as c:
+                        made = auth.first_user(c, email, password)
+                except auth.AuthError as e:
+                    return self._error(400, str(e), e.hint)
+                except Exception:  # noqa: BLE001
+                    log.exception("first account")
+                    return self._error(503, "the studio's database isn't ready", "./studio.sh up")
+                return self._json({"ok": True, "email": made})
+            keys = ("ip:" + self._client(), "email:" + email.strip().lower())
+            if limiter.blocked(*keys):
+                return self._error(429, "too many tries: wait 15 minutes and try again")
+            try:
+                with app.write_conn() as c:
+                    token = auth.sign_in(c, email, password)
+            except Exception:  # noqa: BLE001
+                log.exception("sign in")
+                return self._error(503, "the studio's database isn't ready", "try again in a minute")
+            if not token:
+                limiter.fail(*keys)
+                return self._error(401, "wrong email or password")
+            limiter.clear(*keys)
+            return self._json({"ok": True}, extra={"Set-Cookie": auth.cookie(token)})
 
         def _token_ok(self) -> bool:
             """The per-run token in the header and in the SameSite cookie, and no other site's Origin."""
@@ -376,6 +486,8 @@ def make_handler(app: App):
             path, _, query = self.path.partition("?")
             if not self._host_ok():
                 return None
+            if path in ("/auth/login", "/auth/setup", "/auth/logout"):
+                return self._auth_post(path)
             web = _connect_web()
             if path.startswith("/oauth/") or path.startswith("/api/accounts"):
                 return self._connect(web, "POST", path, query)
@@ -538,6 +650,10 @@ def make_handler(app: App):
             if not self._host_ok():
                 return None
             try:
+                if path == "/login":
+                    return self._static("login.html")
+                if path == "/auth/state":
+                    return self._auth_state()
                 if path in ("/", "/index.html"):
                     return self._static("index.html")
                 if path.startswith("/static/"):

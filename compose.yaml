@@ -28,6 +28,7 @@ x-studio: &studio
     META_APP_SECRET: ${META_APP_SECRET:-}
     TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
     TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+    # the dashboard on the tunnel's address (./studio.sh tunnel dashboard): asks for its own login there
     DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
     # the tunnel's https address for sign-ins (./studio.sh tunnel set); it must reach port 4021 only
     SIGNIN_PUBLIC_URL: ${SIGNIN_PUBLIC_URL:-}
@@ -223,9 +224,6 @@ services:
       # the channel helper on this computer (./studio.sh up starts it): only the dashboard gets it
       CHANNEL_HOST_URL: ${CHANNEL_HOST_URL:-}
       CHANNEL_HOST_TOKEN: ${CHANNEL_HOST_TOKEN:-}
-      # the dashboard on your domain (./studio.sh tunnel dashboard): only with Cloudflare Access's token
-      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
-      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-4020}:4020"
       # sign-in callbacks only (what a tunnel points at; ./studio.sh tunnel)
