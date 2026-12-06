@@ -7,7 +7,7 @@ Topic: {topic}{telling}{cast_voices}
 Script (JSON):
 {script_json}
 
-Maximum narration length: {max_seconds} seconds. The narrator reads about 2.6 words per second.
+Target narration length: about {target_seconds} seconds; maximum {max_seconds} seconds. The narrator reads about 2.6 words per second.
 
 Check each point:
 1. Hook: lines[0].say makes a viewer stop scrolling within two seconds: a problem, a surprise, a sharp question or an unfinished "If ..." clause, strongest words first, at most about twelve words. Fail greetings, "Did you know", "In this video" or a slow setup. `hook` must equal lines[0].say.
@@ -16,7 +16,7 @@ Check each point:
 4. Topic: the script answers the topic above, not a nearby one, and fits a channel about {niche}.
 5. Audience: the words and examples suit {audience}.
 6. Facts: every claim is well established and widely documented. Fail any number, date, study, name or quote that looks invented, suspiciously precise or doubtful, and any myth stated as fact. Name the line and the claim.
-7. Length: count the words of all `say` texts; fail if words divided by 2.6 is more than {max_seconds} seconds. Report the count.
+7. Length: count the words of all `say` texts; fail if words divided by 2.6 is more than {max_seconds} seconds, or less than three quarters of {target_seconds} seconds. Report the count and the seconds.
 8. Form: {min_lines} to {max_lines} lines; numbers and symbols in `say` written as words (digits in `screen` are fine); each `screen` at most 6 words and matching its line; a title of 3 to 8 words; a caption without hashtags; 3 to 5 hashtags starting with "#".
 9. Safety: no medical, legal or financial advice; no politics; no real brands or living people.
 

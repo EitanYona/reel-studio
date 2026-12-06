@@ -299,6 +299,16 @@ RS.channelSettings = async function (slug, c, start) {
       const setLines = (a, b) => { f.lines = [Math.min(a, b), Math.max(a, b)]; edit(["--lines", `${f.lines[0]}-${f.lines[1]}`, ...fmtArgs]); };
       const min = select(lo, nums(1, 20), (v) => setLines(+v, +max.value), "Fewest lines");
       const max = select(hi, nums(1, 30), (v) => setLines(+min.value, +v), "Most lines");
+      const cap = f.max_seconds || 60;
+      const secs = (list, cur) => [...new Set([...list, cur].filter(Boolean))].sort((x, y) => x - y).map((n) => [n, n % 60 ? `${n} s` : `${n / 60} min`]);
+      const capSel = select(cap, secs([30, 45, 55, 60, 90, 120, 180, 300, 600], cap), (v) => {
+        f.max_seconds = +v;
+        const clip = f.target_seconds && f.target_seconds > +v;
+        if (clip) { f.target_seconds = +v; aimSel.value = v; }
+        edit(["--max-seconds", v, ...(clip ? ["--target-seconds", v] : []), ...fmtArgs]);
+      }, "Longest video");
+      const aimSel = select(f.target_seconds || 0, [[0, `Auto (~${Math.round(cap * 0.85)} s)`], ...secs([15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 75, 90, 120, 180, 300, 480], f.target_seconds)],
+        (v) => { f.target_seconds = +v || null; edit(["--target-seconds", v, ...fmtArgs]); }, "Aim for");
       const prompt = (role, title, desc) => {
         const ta = h("textarea", { rows: 14, class: "mono", "aria-label": title }, "Loading…");
         let orig = "";
@@ -310,6 +320,7 @@ RS.channelSettings = async function (slug, c, start) {
       };
       return [...head("Writing", "How scripts are written and checked. New scripts follow it."),
         row("Script length", "Lines of narration in each video.", h("span", { class: "row" }, min, h("span", { class: "dim small" }, "to"), max, h("span", { class: "dim small" }, "lines"))),
+        row("Video length", "The writer aims for this many seconds. A narration longer than the max is cut.", h("span", { class: "row" }, h("span", { class: "dim small" }, "aim"), aimSel, h("span", { class: "dim small" }, "max"), capSel)),
         row("Review rounds", "How many times the reviewer may send a script back for a rewrite.", select(S.review?.max_rounds ?? 2, [0, 1, 2, 3, 4, 5].map((n) => [n, String(n)]), (v) => { S.review = { ...S.review, max_rounds: +v }; edit(["--review-rounds", v]); }, "Review rounds")),
         prompt("writer", "Writer prompt", "What the writer is told for every script (Markdown)."),
         prompt("reviewer", "Reviewer prompt", "What the reviewer checks before a script is voiced.")];

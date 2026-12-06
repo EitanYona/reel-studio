@@ -186,6 +186,24 @@ def test_edit_changes_only_what_is_given(repo, capsys):
         assert rc == 1 and err in data["error"], (bad, data)
 
 
+def test_edit_video_length(repo, capsys):
+    from studio import stages
+    run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
+    rc, data = run(capsys, "channel", "edit", "c", "--max-seconds", "60", "--target-seconds", "40", "--json")
+    assert rc == 0, data
+    f = data["settings"]["formats"]["shorts"]
+    assert f["max_seconds"] == 60 and f["target_seconds"] == 40
+    v = stages.length_values({"max_seconds": 60, "target_seconds": 40})
+    assert v == {"max_seconds": 60, "target_seconds": 40, "target_set": True}
+    assert "about 40 seconds" in stages.append_length("no placeholder", "P", v)
+    assert stages.append_length("x {target_seconds}", "P", v) == "P"
+    assert stages.length_values({"max_seconds": 60})["target_seconds"] == 51
+    rc, data = run(capsys, "channel", "edit", "c", "--target-seconds", "0", "--json")
+    assert rc == 0 and data["settings"]["formats"]["shorts"]["target_seconds"] is None
+    rc, data = run(capsys, "channel", "edit", "c", "--max-seconds", "5", "--json")
+    assert rc == 1 and "10 to 900" in data["error"]
+
+
 def test_prompt_show_set_reset(repo, capsys):
     run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
     rc, data = run(capsys, "channel", "prompt", "c", "writer", "--json")

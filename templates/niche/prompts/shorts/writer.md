@@ -10,10 +10,10 @@ Reviewer notes on the previous draft (fix every one; empty means this is the fir
 Previous draft (empty on the first draft; keep what works, change what the notes ask for):
 {script_json}
 
-Write one script with at most {max_seconds} seconds of narration, aimed at a little under that.
+Write one script with at most {max_seconds} seconds of narration, aimed at about {target_seconds} seconds.
 
 Rules
-- Length: the narrator reads about 2.6 words per second, so keep the spoken words under {max_seconds} times 2.6, and aim for about 85 percent of that.
+- Length: the narrator reads about 2.6 words per second, so aim for about {target_seconds} times 2.6 spoken words, and never more than {max_seconds} times 2.6.
 - Lines: {min_lines} to {max_lines} lines. Each line is one or two short sentences, heard while one on-screen headline shows.
 - Shape: one beat per line, in this order. With fewer lines than beats, two beats may share a line; never skip one. Pick the shape that fits the topic:
   A. A true story (a person, an event, a case), seven beats:

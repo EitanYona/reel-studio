@@ -470,14 +470,14 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
         prompt = stages.fill(raw, values)
         if "lines" in (schema.get("properties") or {}):      # the script: how it ends, the website
             prompt = ending.append_blocks(raw, prompt, values)
+            prompt = stages.append_length(raw, prompt, values)
         prompt += extra
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
                                  effort=e.get("effort") or (conf.get("effort") or {}).get(key, "medium")).data
 
-    max_seconds = (view.get("video") or {}).get("max_seconds", 60)
     lo, hi = entry.get("lines") or [4, 8]
-    values = {"topic": clean(topic), "max_seconds": max_seconds, "notes": "", "script_json": "",
+    values = {"topic": clean(topic), **stages.length_values(view.get("video")), "notes": "", "script_json": "",
               "min_lines": lo, "max_lines": hi, "niche": channel.get("niche") or "",
               "audience": channel.get("audience") or "", "idea": channel.get("idea") or "not given",
               "format": view.get("format") or ""}

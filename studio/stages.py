@@ -175,6 +175,26 @@ def fill(template: str, values: dict[str, Any]) -> str:
     return template
 
 
+def length_values(video: dict[str, Any] | None, default_max: int = 60) -> dict[str, Any]:
+    """{max_seconds}: the hard cap. {target_seconds}: the length to aim for (video.target_seconds,
+    else about 85 percent of the cap). target_set: the channel chose a target itself."""
+    video = video or {}
+    mx = int(video.get("max_seconds") or default_max)
+    set_ = video.get("target_seconds")
+    tg = min(int(set_), mx) if set_ else round(mx * 0.85)
+    return {"max_seconds": mx, "target_seconds": tg, "target_set": bool(set_)}
+
+
+def append_length(raw: str, prompt: str, values: dict[str, Any]) -> str:
+    """A prompt without {target_seconds} gets the chosen target appended (only when the channel set one)."""
+    if not values.get("target_set") or "{target_seconds}" in raw:
+        return prompt
+    t, mx = int(values["target_seconds"]), int(values["max_seconds"])
+    return (prompt.rstrip("\n") + f"\n\nLength target: aim for about {t} seconds of narration "
+            f"(about {round(t * WORDS_PER_SECOND)} spoken words at {WORDS_PER_SECOND} words per second, "
+            f"in English); never more than {mx} seconds.\n")
+
+
 def kind_of(entry: dict[str, Any]) -> str:
     return artifact_kind(entry)
 
@@ -193,6 +213,7 @@ def _llm_call(ctx: StageContext, values: dict[str, Any], schema: dict[str, Any])
         prompt = prompt.rstrip("\n") + tail + cv + "\n"
     if scripted:        # how every video ends, the channel's website (WP2): appended when not placed
         prompt = ending.append_blocks(raw, prompt, values)
+        prompt = append_length(raw, prompt, values)
     llm_cfg = ctx.settings.get("llm", {})
     model_key = entry.get("model", "write")
     system = SYSTEM.replace("{name}", ctx.channel["name"]).replace(
@@ -230,7 +251,7 @@ def _script_kind(ctx: StageContext) -> str:
 
 def _base_values(ctx: StageContext) -> dict[str, Any]:
     lo, hi = _lines_range(ctx)
-    values = {"topic": ctx.story["topic"], "max_seconds": ctx.channel["video"].get("max_seconds", 60),
+    values = {"topic": ctx.story["topic"], **length_values(ctx.channel["video"]),
               "notes": "", "script_json": "", "min_lines": lo, "max_lines": hi,
               "niche": ctx.channel.get("niche") or "", "audience": ctx.channel.get("audience") or "",
               "idea": ctx.channel.get("idea") or "not given",

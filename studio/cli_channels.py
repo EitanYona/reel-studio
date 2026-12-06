@@ -681,6 +681,8 @@ def settings_of(ch: dict[str, Any]) -> dict[str, Any]:
                    "auto": pub.get("auto", True), "days": pub.get("days"),
                    "platforms": [p.get("platform") for p in pub.get("platforms") or [] if isinstance(p, dict)],
                    "lines": script.get("lines"),
+                   "max_seconds": (view.get("video") or {}).get("max_seconds", 60),
+                   "target_seconds": (view.get("video") or {}).get("target_seconds"),
                    "prompts": {r: e.get("prompt") for r, st in PROMPT_ROLES.items()
                                for e in view.get("pipeline") or [] if e.get("stage") == st and e.get("prompt")}}
     voice = ch.get("voice") if isinstance(ch.get("voice"), dict) else {}
@@ -712,6 +714,10 @@ def cmd_channel_edit(args, out: Out) -> int:
     if args.review_rounds is not None and not 0 <= args.review_rounds <= 5:
         raise CliError("--review-rounds must be 0 to 5")
     _per(args.per_day, "--per-day"), _per(args.per_week, "--per-week")
+    if args.max_seconds is not None and not 10 <= args.max_seconds <= 900:
+        raise CliError("--max-seconds must be 10 to 900")
+    if args.target_seconds is not None and not (args.target_seconds == 0 or 5 <= args.target_seconds <= 900):
+        raise CliError("--target-seconds must be 5 to 900, or 0 for the default")
     lines = None
     if args.lines is not None:
         m = re.fullmatch(r"\s*(\d{1,2})\s*-\s*(\d{1,2})\s*", args.lines)
@@ -764,6 +770,14 @@ def cmd_channel_edit(args, out: Out) -> int:
                 pub = block.setdefault("publish", {})
                 old = {p.get("platform"): p for p in pub.get("platforms") or [] if isinstance(p, dict)}
                 pub["platforms"] = [old.get(p) or {"platform": p} for p in plats]
+            if args.max_seconds is not None or args.target_seconds is not None:
+                video = block.setdefault("video", {})
+                if args.max_seconds is not None:
+                    video["max_seconds"] = args.max_seconds
+                if args.target_seconds == 0:
+                    video.pop("target_seconds", None)
+                elif args.target_seconds is not None:
+                    video["target_seconds"] = args.target_seconds
             if lines is not None:
                 for e in block.get("pipeline") or []:
                     if isinstance(e, dict) and e.get("stage") == "script":
@@ -1469,6 +1483,8 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--platforms", help="comma list: youtube,tiktok,instagram,facebook")
     p.add_argument("--lines", metavar="MIN-MAX", help="script length in lines, e.g. 4-7")
     p.add_argument("--review-rounds", type=int, help="times the reviewer may send a script back, 0 to 5")
+    p.add_argument("--max-seconds", type=int, help="longest video in seconds, 10 to 900 (a longer narration is cut)")
+    p.add_argument("--target-seconds", type=int, help="length the writer aims for in seconds (0 = about 85%% of the max)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--human-review", dest="human_review", action="store_true", default=None,
                    help="a person approves each video before it posts")

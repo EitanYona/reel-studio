@@ -152,6 +152,7 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `video.height` | `1920` | Output height in pixels (9:16). |
 | `video.fps` | `30` | Frames per second. |
 | `video.max_seconds` | `45` (`60` when absent) | Target maximum length. The writer is asked to fit it, and a longer narration is cut. |
+| `video.target_seconds` | absent (about 85% of `max_seconds`) | The length the writer aims for. Prompts get it as `{target_seconds}`; a prompt without that placeholder gets a one-line length target appended when it is set. |
 | `video.palette` | `["#0F172A", "#1E3A8A", "#7C3AED", "#0E7490", "#B45309"]` | Background colours for the scenes. |
 | `video.accent` | `#FACC15` | Accent colour (hook scene and headline bar). |
 | `video.text` | `#FFFFFF` | Text colour. |
@@ -212,7 +213,7 @@ pipeline:
 
 A stage is done when its artifact exists and is newer than the previous stage's artifact.
 
-**Prompt placeholders** (`{name}` is replaced; other braces are left alone): `{topic}`, `{max_seconds}`, `{notes}`, `{script_json}` (the previous draft on a rewrite, or the script for a review), `{min_lines}`, `{max_lines}`, `{niche}`, `{audience}` (empty when not set) and `{format}` (`shorts`, `long`, or empty for a channel without formats). Serial channels also get `{series_title}`, `{premise}`, `{episode}`, `{episodes}`, `{episode_title}`, `{episode_summary}`, `{previously}` (earlier episodes' titles and summaries).
+**Prompt placeholders** (`{name}` is replaced; other braces are left alone): `{topic}`, `{max_seconds}`, `{target_seconds}`, `{notes}`, `{script_json}` (the previous draft on a rewrite, or the script for a review), `{min_lines}`, `{max_lines}`, `{niche}`, `{audience}` (empty when not set) and `{format}` (`shorts`, `long`, or empty for a channel without formats). Serial channels also get `{series_title}`, `{premise}`, `{episode}`, `{episodes}`, `{episode_title}`, `{episode_summary}`, `{previously}` (earlier episodes' titles and summaries).
 
 ### Formats
 

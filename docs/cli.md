@@ -647,6 +647,8 @@ Name, niche, audience, idea, language, narrator voice and speed, pace (--per-day
 | `--platforms` |  |  |  | comma list: youtube,tiktok,instagram,facebook |
 | `--lines` |  |  |  | script length in lines, e.g. 4-7 |
 | `--review-rounds` |  |  |  | times the reviewer may send a script back, 0 to 5 |
+| `--max-seconds` |  |  |  | longest video in seconds, 10 to 900 (a longer narration is cut) |
+| `--target-seconds` |  |  |  | length the writer aims for in seconds (0 = about 85%% of the max) |
 | `--human-review` |  |  |  | a person approves each video before it posts |
 | `--no-human-review` |  | `True` |  |  |
 | `--format` |  |  | shorts, long | change only this format's pace, platforms and lines |
