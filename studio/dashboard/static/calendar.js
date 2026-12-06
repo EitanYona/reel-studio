@@ -100,10 +100,15 @@ async function deleteView() {
 
 // ---------- moving and the post card ----------
 async function move(p, to, label) {
+  // the card lands at once; the move is saved behind it and put back if it fails (owner 2026-12-06)
+  const was = { day: p.day, time: p.time };
+  const [nd, nt] = String(to).split(" ");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(nd)) { p.day = nd; if (nt) p.time = nt; p.saving = true; draw(); }
   const res = await attempt(() => run(["post", "move", String(p.id), "--to", to]));
-  if (!res) return draw();
-  toast(res.unchanged ? "It is already there." : `Moved to ${res.local || label || to}`, res.change ? { undo: async () => { await attempt(() => run(["post", "undo", String(res.change)]), "Put back."); draw(); RS.refresh(); } } : {});
-  draw(); RS.refresh();
+  p.saving = false;
+  if (!res) { Object.assign(p, was); return draw(); }
+  toast(res.unchanged ? "It is already there." : `Moved to ${res.local || label || to}`, res.change ? { undo: async () => { await attempt(() => run(["post", "undo", String(res.change)]), "Put back."); reload(); RS.refresh(); } } : {});
+  load().then(draw).catch(() => draw()); RS.refresh();
 }
 RS.moveDialog = async function (postId, title) {
   const p = await api(`/api/posts/${postId}`).catch(() => null);
@@ -248,14 +253,14 @@ function hours(items) {
 }
 function slotCard(p, style) {
   const lock = p.status === "handed" ? (p.can_move ? "Handed: the platform holds it, so only its time can change" : "Handed to the publisher: it can't move now") : "";
-  const el = h("button", { class: `tp ${p.state}${p.status === "handed" ? " handed" : ""}${movable(p) ? "" : " fixed"} ${RS.chColor(p.channel)}`, style,
+  const el = h("button", { class: `tp ${p.state}${p.saving ? " saving" : ""}${p.status === "handed" ? " handed" : ""}${movable(p) ? "" : " fixed"} ${RS.chColor(p.channel)}`, style,
     draggable: movable(p) ? "true" : "false", title: `${p.title}${p.time ? ` · ${p.time}` : ""}${lock ? ` · ${lock}` : ""}`,
     onclick: (e) => { e.stopPropagation(); closePops(); RS.openPeek({ post: p.id }); },
     oncontextmenu: (e) => { e.preventDefault(); postMenu(e.clientX, e.clientY, p); } },
     h("b", {}, p.state === "live" ? "✓ " : p.state === "failed" ? "⚠ " : p.status === "handed" ? "⏵ " : "", p.title),
     h("span", {}, [movable(p) ? "" : "🔒", p.time, (p.goes_to || []).map((x) => SHORTP[x] || x).join(" ")].filter(Boolean).join(" · ")));
   el.addEventListener("dragstart", (e) => { cal.dragging = p; el.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(p.id)); });
-  el.addEventListener("dragend", () => { el.classList.remove("dragging"); cal.dragging = null; document.querySelectorAll(".tlcol.drop, .tlcol.nodrop, .tcell.drop, .tcell.nodrop").forEach((x) => x.classList.remove("drop", "nodrop")); document.querySelectorAll(".tlguide").forEach((x) => x.remove()); });
+  el.addEventListener("dragend", () => { el.classList.remove("dragging"); cal.dragging = null; document.querySelectorAll(".tlcol.drop, .tlcol.nodrop, .tcell.drop, .tcell.nodrop").forEach((x) => x.classList.remove("drop", "nodrop")); document.querySelectorAll(".tlguide, .tghost").forEach((x) => x.remove()); });
   el.addEventListener("mousedown", () => { if (!movable(p)) el.title = lock || "It is already out: it can't move."; });
   return el;
 }
@@ -338,13 +343,14 @@ function tlColumn(iso, chan, posts, rows) {
     } else if (add) cell.append(add);
     // drag a video that is not out yet onto this hour
     let label = null;
-    const clear = () => { cell.classList.remove("drop", "nodrop"); label?.remove(); label = null; };
+    const clear = () => { cell.classList.remove("drop", "nodrop"); label?.remove(); label = null; cell.querySelectorAll(".tghost").forEach((x) => x.remove()); };
     cell.addEventListener("dragover", (e) => {
       const p = cal.dragging; if (!p) return;
       const m = dropMinute(p, hr), why = past ? "That time has passed." : canDropAt(p, iso, m, chan);
       cell.classList.toggle("drop", !why); cell.classList.toggle("nodrop", !!why);
       if (!label) { label = h("div", { class: "tlguide" }); cell.append(label); }
       label.textContent = why || `Move to ${dayName(d, { weekday: "short", day: "numeric" })}, ${hhmm(m)}`;
+      if (!why && !cell.querySelector(".tghost")) cell.append(h("div", { class: "tp tghost" }, h("b", {}, p.title), h("span", {}, hhmm(m))));
       label.classList.toggle("bad", !!why);
       if (!why) e.preventDefault();
     });
@@ -389,7 +395,7 @@ function timeline(posts, frees, s, e) {
   const rows = rowsFor(cols, lo, hi);
   cols.forEach((c) => { c.body = tlColumn(c.iso, c.chan, c.posts, rows); });
   const hoursCol = h("div", { class: "tlhours" }, rows.hgt.map((ht, i) => h("div", { style: `height:${ht}px` }, i ? `${pad(lo + i)}:00` : "")));
-  const tmpl = `52px repeat(${cols.length}, minmax(${day ? 170 : 120}px, 1fr))`;
+  const tmpl = `52px repeat(${cols.length}, minmax(${day ? 170 : 0}px, 1fr))`;   // a week always fits: all 7 days, no sideways scroll
   const ready = (cal.data.ready || []).filter((p) => !cal.filters.channel.length || cal.filters.channel.includes(p.channel));
   return h("div", { class: "tlside" },
     h("div", { class: "tlwrap" }, h("div", { class: "tl", style: `grid-template-columns:${tmpl}` },
