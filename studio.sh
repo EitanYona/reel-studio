@@ -491,7 +491,11 @@ ensure_install_id() {
 # onboarded. Done = a .setup-done marker, or a channel other than the shipped demo already exists.
 onboarded_before() {
   [ -f .setup-done ] && return 0
-  ls channels/*/channel.yaml 2>/dev/null | grep -qv '^channels/demo/'
+  local f
+  for f in channels/*/channel.yaml; do
+    [ -f "$f" ] && [ "$f" != channels/demo/channel.yaml ] && return 0
+  done
+  return 1
 }
 
 host_up() {

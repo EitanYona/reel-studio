@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "moto[s3]>=5.0"]
+dev = ["pytest>=8.0", "moto[s3]>=5.0", "segno>=1.6"]   # segno: checks the Telegram link QR code
 whisper = ["faster-whisper>=1.1.0"]   # local word alignment for TTS_PROVIDER=openai
 
 [project.scripts]

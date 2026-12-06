@@ -52,17 +52,26 @@ docker compose run --rm --no-deps orchestrator doctor || fail "doctor"
 pass "doctor"
 
 step "run-once demo"
-out="$(docker compose run --rm --no-deps orchestrator run-once demo "Smoke test topic" 2>&1)" || {
-  printf '%s\n' "$out"; fail "run-once exited non-zero"; }
+# The scheduler books a finished video into the channel's next free slot and hands it to the
+# publisher shortly before that time, so the story may end "active" with its post booked:
+# that is a pass too (the video is made; posting waits for its time on purpose).
+rc=0
+out="$(docker compose run --rm --no-deps orchestrator run-once demo "Smoke test topic" 2>&1)" || rc=$?
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -Eq '^story [0-9]+: done' || fail "run-once did not report 'done'"
-pass "run-once: story done"
+if printf '%s\n' "$out" | grep -Eq '^story [0-9]+: done'; then
+  done_now=1; pass "run-once: story done"
+elif printf '%s\n' "$out" | grep -Eq '\(publish story [0-9]+\) waits until .*: booked for '; then
+  done_now=0; pass "run-once: video made, post booked for its slot"
+else
+  fail "run-once neither finished nor booked the post (exit $rc)"
+fi
 
 step "artifacts in the studio-data volume"
-docker compose run --rm --no-deps --entrypoint sh orchestrator -c \
-  'ls -l /data/stories/*/video/*/final.mp4 /data/stories/*/publish/*/publish.json' \
-  || fail "final.mp4 / publish.json missing"
-pass "final.mp4 and publish.json exist"
+want='/data/stories/*/video/*/final.mp4'
+[ "$done_now" = 1 ] && want="$want /data/stories/*/publish/*/publish.json"
+docker compose run --rm --no-deps --entrypoint sh orchestrator -c "ls -l $want" \
+  || fail "artifacts missing ($want)"
+pass "artifacts exist"
 
 step "ffprobe final.mp4"
 size="$(docker compose run --rm --no-deps -T --entrypoint sh orchestrator -c \
