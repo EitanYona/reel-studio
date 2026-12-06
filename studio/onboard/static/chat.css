@@ -7,7 +7,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
-body { font-family: -apple-system, BlinkMacSystemFont, "system-ui", Inter, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.6; }
+body { font-family: Geist, -apple-system, BlinkMacSystemFont, "system-ui", Inter, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.6; }
 button { font: inherit; cursor: pointer; color: inherit; }
 button:disabled { cursor: default; }
 a { color: inherit; }
