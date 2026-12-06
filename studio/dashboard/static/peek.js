@@ -504,16 +504,16 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
                 onCh(a) ? h("span", { class: "tag blue" }, "this channel") : null,
                 a.status === "expired" ? h("span", { class: "tag red" }, "signed out") : null,
                 used.length ? h("span", { class: "tag gray" }, `on ${used.map(name).slice(0, 2).join(", ")}${used.length > 2 ? ` +${used.length - 2}` : ""}`) : null); }),
-            h("button", { class: "opt link", onclick: () => signIn() }, `+ Sign in with ${list.length ? "another" : "a"} ${PLAT_VIA[plat]} account`),
+            h("button", { class: "opt link", onclick: () => signIn(false) }, `+ Sign in with ${list.length ? "another" : "a"} ${PLAT_VIA[plat]} account`),
             signing ? h("p", { class: "small yellow" }, `Sign in in the new window. Every account it can post to joins this list, and every other channel's list too.`) : null));
         goBtn.disabled = !pick; goBtn.textContent = pick ? `Connect ${pick.handle}` : "Pick an account";
       };
-      const signIn = async () => {
+      const signIn = async (again) => {
         let r = null;
         try { r = await post("/api/accounts/connect", { platform: plat, channel: slug }); }
         catch (e) {
           // first time on this platform: your own developer app is missing, so show the setup guide (as Settings › Connections does)
-          if (e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") { if (await appGuide(plat, e.data)) return signIn(); return; }
+          if ((e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") && !again) { if (await appGuide(plat, e.data)) return signIn(true); return; }
           toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
         }
         if (r?.url) window.open(r.url, "_blank", "noopener");
@@ -833,17 +833,18 @@ function appGuide(platform, info) {
       h("li", {}, "In a Terminal, in the reel-studio folder, run this and paste the two values when it asks (they stay hidden):", codeLine(cmd))),
     h("p", { class: "small dim" }, "The same steps in more detail: docs/providers/direct.md in the reel-studio folder."),
     h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(false) }, "Later"),
+      h("a", { class: "btn", href: `${location.protocol}//${location.hostname}:4019/?mode=connect`, target: "_blank", rel: "noopener", onclick: () => close(false) }, "Set it up with Claude"),
       h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "I've done it, connect"))].filter(Boolean)); });
 }
 async function connections() {
   const c = await api("/api/connections").catch((e) => ({ error: e.message }));
   if (c.error) return h("div", { class: "alert" }, c.error);
   const accts = c.accounts;
-  const connect = async (platform) => {
+  const connect = async (platform, again) => {
     let r = null;
     try { r = await post("/api/accounts/connect", { platform }); }
     catch (e) {
-      if (e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") { if (await appGuide(platform, e.data)) return connect(platform); return; }
+      if ((e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") && !again) { if (await appGuide(platform, e.data)) return connect(platform, true); return; }
       toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
     }
     if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window. reel-studio never sees your password."); }
