@@ -534,4 +534,4 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refresh();
   RS.timers.refresh = setInterval(refresh, REFRESH_MS);
 });
-Object.assign(RS, { h, topbarFor: topbar, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, refresh, render, money, when, clock, len, tag, chName, chColor, isoDay, parseDay, dayName, pad, doAction, actionButton, stopVideo, setBudget, lineOn, PLAT_NAME, STAGE_WORDS, showCommand });
+Object.assign(RS, { h, icon, topbarFor: topbar, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, refresh, render, money, when, clock, len, tag, chName, chColor, isoDay, parseDay, dayName, pad, doAction, actionButton, stopVideo, setBudget, lineOn, PLAT_NAME, STAGE_WORDS, showCommand });
