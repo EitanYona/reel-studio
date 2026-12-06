@@ -3,12 +3,18 @@
 Steps (channel.yaml `stages.<stage>.steps`, or a fan-out part's `steps`):
 - {run: agent, prompt: <file in the workspace>, brief: "...", model, effort, tools: [files, web],
    strict: true, session: name | resume: name, reply_json: <path>, reply_text: <path>, timeout_minutes}
+- {run: llm, system: <file>, cached: [paths], prompt: <file>, context: [paths], brief: "...", schema: {...},
+   model, effort, write: {field: <path>}, reply_json: <path>, edits: <path>}
+   one call with no tools: code puts the files in the prompt (`cached` ones in the system prompt, the
+   part repeat calls share), the answer's fields are written to files; `edits` makes the answer
+   search-and-replace edits on that file instead of a new copy of it
 - {run: script, cmd: "...", stdout: <path>, expect: <regex>, allow_fail: true,
-   fix: {resume: <session>, brief: "... {output} ..."}}
+   fix: {resume: <session>, brief: "... {output} ..."} | {run: llm, ..., tries: N}}
 - {run: voice}                      the units whose voice is missing or older than their script
 - any step may have `when: "exists:<path>" | "json:<path>:<key>"` (prefix ! to negate)
 A stage may have `on_error: [steps]` (run instead of failing, e.g. skip the hook tournament).
-The `episode` stage has `produce`, `qa`, `review` and `finish` instead of steps (run_episode).
+The `episode` stage has `produce`, `qa`, `review` and `finish` instead of steps (run_episode); each of
+`produce`, `review`, `fix` and `finish` is one agent step or `{steps: [...]}`.
 Templates use {slug} {folder} {root} {unit} {n} {prev_unit} {prev_script} {units} {detail} {round}
 and every rule as {rule_<name>}.
 """
@@ -190,6 +196,111 @@ def agent_step(rt: Runtime, st: dict[str, Any], extra: dict[str, Any] | None = N
     return res
 
 
+MAX_PROMPT_CHARS = 1_500_000     # about 400k tokens: a context list that grew by mistake fails, not bills
+
+
+def _ranges(text: str, spec: str) -> str:
+    """Lines of `text` by "1-26,2254-2256" (1-based, inclusive)."""
+    lines, out = text.splitlines(), []
+    for part in str(spec).split(","):
+        a, _, b = part.strip().partition("-")
+        out += lines[int(a) - 1:int(b or a)]
+    return "\n".join(out)
+
+
+def _inline(rt: Runtime, items: list[Any], values: dict[str, Any]) -> str:
+    """The files of `items`, each under its path in a fenced block. An item is a path (globs allowed)
+    or {path, lines: "1-26,40-50", title}."""
+    parts = []
+    for it in items or []:
+        it = it if isinstance(it, dict) else {"path": it}
+        rel = fill(str(it["path"]), values)
+        paths = sorted(rt.ws.glob(rel)) if any(c in rel for c in "*?[") else [rt.ws / rel]
+        if not paths or not all(p.is_file() for p in paths):
+            raise StepFailed(f"llm step: {rel} is missing")
+        for path in paths:
+            text = path.read_text()
+            if it.get("lines"):
+                text = _ranges(text, it["lines"])
+            title = fill(it["title"], values) if it.get("title") else path.relative_to(rt.ws).as_posix()
+            parts.append(f"# {title}\n```\n{text}\n```")
+    return "\n\n".join(parts)
+
+
+EDITS = {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["old", "new"],
+                                    "properties": {"old": {"type": "string"}, "new": {"type": "string"}}}}
+EDIT_RULE = ("Answer with `edits`: exact search-and-replace pairs on the current {target} shown above. Copy each"
+             " `old` exactly from it, a few whole lines with enough context to occur exactly once; `new` is what"
+             " replaces it. Change only what is asked.")
+
+
+def _apply_edits(text: str, edits: list[dict[str, str]]) -> tuple[str, list[str]]:
+    bad = []
+    for i, ed in enumerate(edits):
+        n = text.count(ed["old"])
+        if n != 1:
+            bad.append(f"edit {i + 1}: `old` occurs {n} times, not once: {ed['old'][:300]!r}")
+        else:
+            text = text.replace(ed["old"], ed["new"])
+    return text, bad
+
+
+def llm_step(rt: Runtime, st: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One structured call with no tools, its context read by code (docs/stories.md)."""
+    llm = rt.ctx.llm
+    if llm is None:
+        raise ProviderError("this job needs an LLM provider", retryable=False)
+    values = {**rt.values, **(extra or {})}
+    system = (rt.ws / fill(st["system"], values)).read_text() if st.get("system") else ""
+    cached = _inline(rt, st.get("cached", []), values)
+    system = "\n\n".join(x for x in (system.strip(), cached) if x)
+    parts = [(rt.ws / fill(st["prompt"], values)).read_text()] if st.get("prompt") else []
+    parts.append(_inline(rt, st.get("context", []), values))
+    target = fill(st["edits"], values) if st.get("edits") else None
+    schema = dict(st.get("schema") or {"type": "object", "properties": {}})
+    if target:
+        parts.append(f"# The current {target}\n```\n{(rt.ws / target).read_text()}\n```")
+        schema = {**schema, "properties": {**(schema.get("properties") or {}), "edits": EDITS},
+                  "required": list(dict.fromkeys([*(schema.get("required") or []), "edits"]))}
+    parts.append(fill(st.get("brief", ""), values).strip())
+    if target:
+        parts.append(EDIT_RULE.format(target=target))
+    prompt = "\n\n".join(x for x in parts if x)
+    if len(system) + len(prompt) > MAX_PROMPT_CHARS:
+        raise StepFailed(f"llm step: the prompt is {len(system) + len(prompt)} characters, over {MAX_PROMPT_CHARS}")
+    model, effort = _model(rt, st.get("model", "sonnet")), st.get("effort", "medium")
+    name = st.get("name") or st.get("prompt") or st.get("reply_json") or "llm"
+    rt.say(f"llm {name} ({model}, {effort}): {len(system)} + {len(prompt)} characters")
+
+    def call(p: str) -> dict[str, Any]:
+        res = llm.complete_json(system=system or "Reply only with JSON matching the schema.", prompt=p,
+                                schema=schema, model=model, effort=effort, workdir=rt.ws.parent)
+        if rt.ctx.add_cost:
+            rt.ctx.add_cost(res)
+        return res.data
+
+    data = call(prompt)
+    if target:
+        new, bad = _apply_edits((rt.ws / target).read_text(), data.get("edits") or [])
+        if bad:                                   # once more; nothing was applied yet
+            rt.say(f"llm {name}: {len(bad)} edits did not match; asking once more")
+            data = call(prompt + "\n\nYour edits could not be applied (the file is unchanged):\n" + "\n".join(bad)
+                        + "\nSend the whole set of edits again, each `old` copied exactly.")
+            new, bad = _apply_edits((rt.ws / target).read_text(), data.get("edits") or [])
+            if bad:
+                raise StepFailed(f"llm {name}: edits still do not match {target}: {bad[0]}")
+        _write(rt, target, new)
+        rt.say(f"llm {name}: {len(data.get('edits') or [])} edits to {target}")
+    for field, rel in (st.get("write") or {}).items():
+        val = data.get(field)
+        if val in (None, ""):                     # an empty field leaves the file as it is
+            continue
+        _write(rt, fill(rel, values), val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, indent=1))
+    if st.get("reply_json"):
+        _write(rt, fill(st["reply_json"], values), json.dumps(data, ensure_ascii=False, indent=1))
+    return data
+
+
 def _write(rt: Runtime, rel: str, text: str) -> None:
     p = rt.ws / rel
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +331,13 @@ def script_step(rt: Runtime, st: dict[str, Any]) -> str:
 
     ok, text = attempt()
     fix = st.get("fix")
-    if not ok and fix and rt.sessions.get(fix["resume"]):
+    if fix and fix.get("run") == "llm":           # a prepared call fixes it, up to `tries` times
+        for _ in range(int(fix.get("tries", 1))):
+            if ok:
+                break
+            llm_step(rt, fix, {"output": text[-4000:]})
+            ok, text = attempt()
+    elif not ok and fix and rt.sessions.get(fix["resume"]):
         agent_step(rt, {"resume": fix["resume"], "brief": fix["brief"], "model": fix.get("model", "opus"),
                         "tools": fix.get("tools", ["files"]), "effort": fix.get("effort", "")},
                    {"output": text[-4000:]})
@@ -237,6 +354,8 @@ def run_steps(rt: Runtime, steps: list[dict[str, Any]]) -> None:
         kind = st.get("run")
         if kind == "agent":
             agent_step(rt, st)
+        elif kind == "llm":
+            llm_step(rt, st)
         elif kind == "script":
             script_step(rt, st)
         elif kind == "voice":
@@ -347,6 +466,20 @@ def voice_units(rt: Runtime, st: dict[str, Any]) -> None:
 
 # ---------- the episode: one unit end to end ----------
 
+def _phase(rt: Runtime, c: dict[str, Any], session: str, extra: dict[str, Any] | None = None) -> None:
+    """One episode phase: a list of steps (`{steps: [...]}`) or one agent step."""
+    if "steps" not in c:
+        agent_step(rt, {**c, "session": session}, extra)
+        return
+    saved = dict(rt.values)
+    rt.values.update(extra or {})
+    try:
+        run_steps(rt, c["steps"])
+    finally:
+        rt.values.clear()
+        rt.values.update(saved)
+
+
 def run_episode(rt: Runtime, conf: dict[str, Any]) -> None:
     ud = rt.values["unit_dir"]
 
@@ -360,8 +493,8 @@ def run_episode(rt: Runtime, conf: dict[str, Any]) -> None:
     step = serial.episode_step(view(), rt.channel, ud)
     rt.say(f"episode {rt.values['unit']} from {step or 'done'}")
     if step == "produce":
-        agent_step(rt, {**conf["produce"], "session": "animator"})
-        if not produced() and conf["produce"].get("resend", 1):
+        _phase(rt, conf["produce"], "animator")
+        if not produced() and "steps" not in conf["produce"] and conf["produce"].get("resend", 1):
             agent_step(rt, {"resume": "animator", "brief": conf["produce"].get(
                 "resend_brief", "`out/final.mp4` with `qa.json` block 0 is still missing. Finish the job.")})
         rt.checkpoint("produce")
@@ -374,13 +507,15 @@ def run_episode(rt: Runtime, conf: dict[str, Any]) -> None:
         rt.values["round"] = r
         if conf.get("qa"):
             script_step(rt, {"cmd": conf["qa"]["cmd"], "allow_fail": True})
-        agent_step(rt, {**conf["review"], "session": f"director-qa-{r}"})
+        _phase(rt, conf["review"], f"director-qa-{r}")
         rt.checkpoint(f"review round {r}")
         review = json.loads((rt.ws / ud / "review.json").read_text()) if (rt.ws / ud / "review.json").exists() else {}
         if review.get("verdict") != "CLEAN" and r < rounds:
             left = json.dumps(review.get("left", []), ensure_ascii=False)
             fix = conf.get("fix") or {}
-            if rt.sessions.get("animator"):
+            if "steps" in fix:
+                _phase(rt, fix, "fix", {"left": left})
+            elif rt.sessions.get("animator"):
                 agent_step(rt, {"resume": "animator", "brief": fix.get("brief", "Fix these: {left}")}, {"left": left})
             else:
                 agent_step(rt, {**conf["produce"], "brief": conf["produce"].get("brief", "") + "\n\n"
@@ -395,7 +530,7 @@ def run_episode(rt: Runtime, conf: dict[str, Any]) -> None:
         if step == f"review round {r}":      # the agent did not write review.json
             raise ProviderError(f"{rt.values['unit']}: director QA wrote no review.json for round {r}")
     if step == "finish":
-        agent_step(rt, {**conf["finish"], "session": "finisher"})
+        _phase(rt, conf["finish"], "finisher")
         rt.checkpoint("finish")
         missing = [f for f in serial.rules(rt.channel)["finished"] if not (rt.ws / ud / f).exists()]
         if missing:
