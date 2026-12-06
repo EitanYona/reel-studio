@@ -44,6 +44,15 @@ there are none in the page); run `./setup.sh` again and press **Pick up where yo
 screen that changes the channel runs `channel create --update` again, so going back and changing an
 answer updates the channel.
 
+## Connecting accounts later
+
+`./setup.sh --connect` (or `http://localhost:4019/?mode=connect`, with `&channel=<slug>` to tick the
+accounts for that channel) opens only the Go live step. Before a platform's sign-in it checks the
+sign-in address and your own developer app (`connect check`); when one is missing it shows a short
+panel: make the address with ngrok or your Cloudflare domain (`tunnel auto`), start it (`tunnel start`),
+copy the redirect address, open the developer site, and paste the app's keys into a hidden Terminal
+prompt (`auth meta-app` and the like). The tunnel stops when you leave the step.
+
 ## Adding another channel
 
 `http://localhost:4019/?mode=channel` is the same setup for a second channel: no machine check, no

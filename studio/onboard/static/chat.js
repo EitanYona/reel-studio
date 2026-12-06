@@ -5,7 +5,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const MODE = new URLSearchParams(location.search).get("mode") === "channel" ? "channel" : "setup";
+const MODE = { channel: "channel", connect: "connect" }[new URLSearchParams(location.search).get("mode")] || "setup";
 const SAVE_KEY = "reel-studio-setup-v2";
 const S = {
   token: "", dashboard: "http://localhost:4020", fake: false, screen: "", history: [],
@@ -15,12 +15,12 @@ const S = {
   sample: null, bible: null, upJob: null, upStale: false, initDone: "", claudeCode: false, secrets: {},
   postiz: "none", accounts: null, assign: {}, detect: null, gen: 0,
 };
-const STAGES = MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
+const STAGES = MODE === "connect" ? ["Go live"] : MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
   : ["Claude", "Channel", "Video", "Voice", "Story", "Go live"];
 const SCREEN_STAGE = { hello: -1, claude: "Claude", apikey: "Claude", channel: "Channel", plan: "Channel",
   ending: "Channel", skill: "Video", skillok: "Video", voice: "Voice", kokoro: "Voice", elevenkey: "Voice",
   narrator: "Voice", story: "Story", sample: "Story", golive: "Go live", telegram: "Go live", finish: "Go live",
-  congrats: 99, later: -1 };
+  congrats: 99, later: -1, connected: 99 };
 const PLATFORM = { youtube: ["YT", "YouTube"], instagram: ["IG", "Instagram"], facebook: ["FB", "Facebook"], tiktok: ["TT", "TikTok"] };
 const ROLE = { hook: "Hook", picture: "The picture", who: "Who and how much", rehook: "Rehook", how: "How it worked",
   turn: "The turn", cliffhanger: "Cliffhanger", payoff: "Payoff", loop: "Loop" };
@@ -139,7 +139,7 @@ function rail(name) {
     "aria-current": i === at ? "step" : null }, el("i"), el("span", {}, s))));
   const later = $("later");
   later.hidden = stage === -1 || stage === 99;
-  later.textContent = MODE === "channel" ? "Cancel" : "Finish later";
+  later.textContent = MODE === "setup" ? "Finish later" : "Cancel";
 }
 function go(name, push = true) {
   if (push && S.screen && S.screen !== name && !["finish", "later"].includes(S.screen)) S.history.push(S.screen);
@@ -1111,12 +1111,13 @@ SCREENS.golive = () => {
     primary: { label: "Continue", disabled: true, fn: () => next(false) } });
   const next = async (skip) => {
     setPrimary("Saving…", null, true);
+    quick("tunnel_stop", {}).catch(() => {});      // the sign-in address is only needed on this screen
     try {
-      if (!skip && S.accounts) for (const acc of S.accounts) {
+      if (!skip && S.accounts && S.slug) for (const acc of S.accounts) {
         if (S.assign[acc.id] && !(acc.channels || []).includes(S.slug))
           await work(holder, `Posting to ${acc.handle || acc.platform} from this channel`, "account_assign", { id: acc.id, slugs: [S.slug] });
       }
-      go(MODE === "channel" ? "finish" : "telegram");
+      go(MODE === "connect" ? "connected" : MODE === "channel" ? "finish" : "telegram");
     } catch (e) { errBox(holder, e); setPrimary("Continue", () => next(false)); }
   };
   const draw = () => {
@@ -1125,7 +1126,7 @@ SCREENS.golive = () => {
     body.replaceChildren(...Object.entries(PLATFORM).map(([plat, [ic, name]]) => {
       const accs = (byPlat[plat] || []).filter((x) => x.status !== "disconnected");
       if (!accs.length) {
-        const row = el("div", { class: "acct" }, el("span", { class: "ic" }, ic), el("div", { class: "tx" }, el("b", { style: "font-weight:500" }, name)));
+        const row = el("div", { class: "acct", "data-plat": plat }, el("span", { class: "ic" }, ic), el("div", { class: "tx" }, el("b", { style: "font-weight:500" }, name)));
         row.append(el("div", { class: "end" }, el("button", { class: "ghost sm", type: "button", onclick: () => connect(plat, row) }, "Connect")));
         return row;
       }
@@ -1133,7 +1134,7 @@ SCREENS.golive = () => {
         if (S.assign[acc.id] === undefined) S.assign[acc.id] = true;
         return el("div", { class: "acct" }, el("span", { class: "ic" }, ic), el("div", { class: "tx" }, el("b", { style: "font-weight:500" }, name), el("span", {}, ` · ${acc.handle || ""}`)),
           el("div", { class: "end" }, acc.status && acc.status !== "ok" ? el("span", { class: "badt" }, cap(acc.status)) : el("span", { class: "okt" }, "✓ Connected"),
-            el("label", {}, el("input", { type: "checkbox", checked: S.assign[acc.id] || null, onchange: (e) => { S.assign[acc.id] = e.target.checked; } }), "Use for this channel")));
+            S.slug && el("label", {}, el("input", { type: "checkbox", checked: S.assign[acc.id] || null, onchange: (e) => { S.assign[acc.id] = e.target.checked; } }), "Use for this channel")));
       }));
     }));
     body.append(el("p", { class: "note", style: "margin:6px 0 0" }, "Skip and videos wait in Ready. Connect any time from Settings."));
@@ -1141,9 +1142,21 @@ SCREENS.golive = () => {
   };
   const connect = async (plat, row) => {
     const end = row.querySelector(".end");
+    end.replaceChildren(el("span", { class: "spin" }), el("span", { class: "note" }, "Checking the sign-in address"));
+    const chk = await connectCheck(plat);
+    if (!live(gen)) return;
+    if (chk.error && !chk.checks) { errBox(holder, chk); draw(); return; }
+    if (!chk.ready) {
+      connectSetup(body, plat, chk, () => {
+        draw();
+        const again = [...body.querySelectorAll(".acct")].find((x) => x.dataset.plat === plat);
+        if (again) connect(plat, again);
+      }, draw);
+      return;
+    }
     end.replaceChildren(el("span", { class: "spin" }), el("span", { class: "note" }, "Waiting for you in the browser"));
     try {
-      let r = await quick("account_connect", { platform: plat, slug: S.slug });
+      let r = await quick("account_connect", { platform: plat, slug: S.slug || undefined });
       if (r.candidates && r.candidates.length) {
         end.replaceChildren(el("span", { class: "note" }, "Which one?"), ...r.candidates.map((c) => el("button", { class: "ghost sm", type: "button", onclick: async () => {
           end.replaceChildren(el("span", { class: "spin" }));
@@ -1164,6 +1177,111 @@ SCREENS.golive = () => {
     } catch (_) { if (live(gen)) postizPanel(body); }
   })();
 };
+// ---- before a sign-in: the sign-in address (tunnel) and the user's own developer app ----
+// `connect check` fails while something is missing; its checks still come back in the error's result.
+async function connectCheck(plat) {
+  try { return await quick("connect_check", { platform: plat }); }
+  catch (e) { return e.result && e.result.checks ? e.result : e; }
+}
+const APP_GUIDE = {
+  meta: { name: "Facebook and Instagram", url: "https://developers.facebook.com/apps", steps: [
+    "Create app → Other → Business.",
+    "Add the Facebook Login product.",
+    "Facebook Login → Settings → Valid OAuth Redirect URIs: paste the address above, then Save changes.",
+    "App settings → Basic: keep the App ID and App Secret open for the next button."],
+    note: "Instagram must be a Professional account (Business or Creator) linked to your Facebook Page." },
+  youtube: { name: "YouTube", url: "https://console.cloud.google.com", steps: [
+    "Create a project and enable YouTube Data API v3.",
+    "OAuth consent screen: External, add yourself as a test user, then Publish app.",
+    "Credentials → Create OAuth client ID → Web application. Authorized redirect URIs: paste the address above.",
+    "Keep the client id and secret open for the next button."] },
+  tiktok: { name: "TikTok", url: "https://developers.tiktok.com", steps: [
+    "Create an app. Add Login Kit (Web) and Content Posting API with Direct Post on.",
+    "Login Kit → Web → Redirect URI: paste the address above.",
+    "Keep the Client key and Client secret open for the next button."],
+    note: "Until TikTok audits your app, posts are private." },
+};
+function connectSetup(body, plat, chk, ready, cancel) {
+  const holder = $("main").querySelector(".content");
+  const app = { facebook: "meta", instagram: "meta" }[plat] || plat;
+  const guide = APP_GUIDE[app];
+  const ok = (name) => (chk.checks || []).some((c) => c.name === name && c.ok && !c.warning);
+  const hasAddr = ok("tunnel address"), reaches = ok("tunnel reaches this studio");
+  const hasApp = ok(`${app} app keys saved`) && (app !== "meta" || ok("meta app keys valid"));
+  const recheck = async () => {
+    const r = await work(holder, "Checking again", "connect_check", { platform: plat }).catch((e) => e.result || e);
+    if (r && r.ready) return ready();
+    if (r && r.checks) return connectSetup(body, plat, r, ready, cancel);
+    errBox(holder, r || {});
+  };
+  const run = async (title, action, params, sub) => {
+    try { await work(holder, title, action, params, { sub, img: "read" }); await recheck(); }
+    catch (e) { errBox(holder, e); }
+  };
+  const row = (...kids) => el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, ...kids);
+  const note = (...kids) => el("p", { class: "note", style: "margin:0" }, ...kids);
+  const section = (n, done, title, ...kids) => el("div", { class: "acct", style: "display:block" },
+    el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px" },
+      el("b", { style: "font-weight:500" }, `${n}. ${title}`),
+      el("span", { class: done ? "okt" : "badt" }, done ? "✓ Done" : "To do")),
+    done ? null : el("div", { style: "margin-top:10px;display:grid;gap:8px" }, ...kids));
+
+  // 1. the address
+  let addr;
+  if (!hasAddr) {
+    let tool = "ngrok";
+    const inp = el("input", { class: "inp", style: "flex:1;min-width:220px", "aria-label": "Your address" });
+    const hint = note();
+    const tabs = row(
+      el("button", { class: "ghost sm", type: "button", "data-t": "ngrok", onclick: () => pick("ngrok") }, "ngrok (no domain needed)"),
+      el("button", { class: "ghost sm", type: "button", "data-t": "cloudflare", onclick: () => pick("cloudflare") }, "My domain on Cloudflare"));
+    const pick = (t) => {
+      tool = t;
+      inp.placeholder = t === "ngrok" ? "your-name.ngrok-free.app" : "studio.yourdomain.com";
+      hint.replaceChildren(...(t === "ngrok"
+        ? ["Free. Sign up, then copy your free static domain from ",
+           el("a", { href: "https://dashboard.ngrok.com/domains", target: "_blank", rel: "noopener" }, "dashboard.ngrok.com/domains"),
+           ". The first time, the Terminal asks for your ngrok authtoken (it stays hidden)."]
+        : ["Pick a subdomain of your domain. The first time, a browser window asks you to authorize Cloudflare."]));
+      tabs.querySelectorAll("button").forEach((b) => { b.style.borderColor = b.dataset.t === t ? "currentColor" : ""; });
+    };
+    pick("ngrok");
+    const make = el("button", { class: "ghost sm", type: "button", onclick: () => {
+      const v = inp.value.trim();
+      if (!v) { inp.focus(); return; }
+      run("Making your sign-in address", "tunnel_auto", tool === "ngrok" ? { tool, domain: v } : { tool, hostname: v },
+        tool === "ngrok" ? "Installing ngrok if needed" : "Authorize Cloudflare in the browser window that opens");
+    } }, "Make it");
+    addr = section(1, false, "A sign-in address for this computer", tabs, hint, row(inp, make),
+      note("The platforms don't accept localhost. Only the sign-in goes through this address; your dashboard stays private."));
+  } else if (!reaches) {
+    const c = (chk.checks || []).find((x) => x.name === "tunnel reaches this studio") || {};
+    addr = section(1, false, "Start the sign-in address", note(cap(c.detail || "The address doesn't answer yet.")),
+      row(el("button", { class: "ghost sm", type: "button",
+        onclick: () => run("Starting the sign-in address", "tunnel_start", {}, "Waiting until it answers") }, "Start it")));
+  } else addr = section(1, true, "A sign-in address for this computer");
+
+  // 2. the app
+  const uri = chk.redirect_uri;
+  const copy = el("button", { class: "ghost sm", type: "button", onclick: () => {
+    navigator.clipboard.writeText(uri).then(() => { copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); }).catch(() => {});
+  } }, "Copy");
+  const appSec = hasApp ? section(2, true, `Your own ${guide.name} app`) : section(2, false, `Your own ${guide.name} app`,
+    uri ? row(el("code", { style: "overflow-wrap:anywhere;flex:1" }, uri), copy) : note("The redirect address shows here after step 1."),
+    el("ol", { style: "margin:0;padding-left:20px;display:grid;gap:4px" }, guide.steps.map((t) => el("li", {}, t))),
+    guide.note ? note(guide.note) : null,
+    row(el("a", { class: "ghost sm", href: guide.url, target: "_blank", rel: "noopener", style: "text-decoration:none" }, `Open ${guide.url.replace("https://", "")}`),
+      el("button", { class: "ghost sm", type: "button", disabled: uri ? null : true,
+        onclick: () => run("Waiting for the keys in the Terminal", "key_in_terminal", { which: app }, "Paste them there; the secret stays hidden") }, "Paste the keys in the Terminal")));
+
+  body.replaceChildren(
+    el("p", { class: "help", style: "margin:0 0 4px" }, `Before ${PLATFORM[plat][1]}: two things, once, about 10 minutes. reel-studio runs on your computer, so it posts through your own app.`),
+    addr, appSec,
+    row(el("span", { style: "flex:1" }),
+      el("button", { class: "ghost sm", type: "button", onclick: cancel }, "Not now"),
+      el("button", { class: "ghost sm", type: "button", onclick: () => recheck() }, "Check again")));
+}
+
 // Today's path while publishing is not direct: the built-in Postiz, your own, or nothing for now.
 function postizPanel(body) {
   const holder = $("main").querySelector(".content");
@@ -1337,6 +1455,13 @@ function finishLater() {
     el("button", { class: "go", type: "button", id: "primary", onclick: () => { S.screen = ""; go(at, false); } }, "Keep going now", el("kbd", {}, "↵"))));
 }
 
+// The end of /?mode=connect: accounts connected from the setup chat after setup.
+SCREENS.connected = () => {
+  screen({ q: "Connected.", help: "Your videos post to these accounts on your schedule. Meta asks you to sign in again in about 60 days: open this page again then.",
+    body: [], backTo: false, side: "golive",
+    primary: { label: "Open the dashboard", fn: () => { location.href = S.dashboard; } } });
+};
+
 // ---- start --------------------------------------------------------------------------------
 (async () => {
   $("later").addEventListener("click", finishLater);
@@ -1354,7 +1479,12 @@ function finishLater() {
     $("main").replaceChildren(el("div", { class: "err" }, el("b", {}, "I can't reach the setup server."), el("div", { class: "hint" }, "Is ./setup.sh still running?")));
     return;
   }
-  if (MODE === "channel") {
+  if (MODE === "connect") {
+    const ch = new URLSearchParams(location.search).get("channel") || "";
+    if (/^[a-z0-9][a-z0-9-]{0,29}$/.test(ch)) S.slug = ch;     // which channel posts to what is connected
+    S.history = [];
+    go("golive", false);
+  } else if (MODE === "channel") {
     S.ans.claude = "Connected";
     S.history = [];
     track("onboarding_started", { mode: MODE });

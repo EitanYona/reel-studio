@@ -8,6 +8,7 @@
 #   ./setup.sh --llm fake --yes            no questions, no key (try it out)
 #   STUDIO_LLM_TOKEN=... ./setup.sh --llm claude-code --yes   (CI / scripts; STUDIO_TTS_KEY for --tts openai|elevenlabs)
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
+#   ./setup.sh --connect       connect Facebook, Instagram, YouTube, TikTok in the browser (after setup)
 #
 # Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake|postiz
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
@@ -27,7 +28,7 @@ dashboard_url() {
 }
 
 CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
-UI_MODE=""; SCRIPTED=0
+UI_MODE=""; SCRIPTED=0; OPEN_AT=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) SCRIPTED=1; LLM="${2:?--llm needs a value}"; shift 2 ;;
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
     --force) SCRIPTED=1; FORCE=1; shift ;;
     --terminal) UI_MODE=terminal; shift ;;
     --gui) UI_MODE=gui; shift ;;
+    --connect) UI_MODE=gui; OPEN_AT=(--open-path "/?mode=connect"); shift ;;   # only the Go live step: connect accounts
     -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
@@ -56,8 +58,8 @@ if [ "$UI_MODE" != terminal ] && { [ "$UI_MODE" = gui ] || [ "$SCRIPTED" = 0 ]; 
   elif ! python3 -c 'import sys; sys.exit(sys.version_info < (3,9))' 2>/dev/null; then why="python3 is older than 3.9"
   fi
   if [ -z "$why" ]; then
-    if [ -n "${SETUP_PORT:-}" ]; then exec python3 -m studio.onboard --port "$SETUP_PORT"; fi
-    exec python3 -m studio.onboard
+    if [ -n "${SETUP_PORT:-}" ]; then exec python3 -m studio.onboard --port "$SETUP_PORT" ${OPEN_AT[@]+"${OPEN_AT[@]}"}; fi
+    exec python3 -m studio.onboard ${OPEN_AT[@]+"${OPEN_AT[@]}"}
   fi
   if [ "$UI_MODE" = gui ]; then echo "setup: can't open the browser chat ($why); using the terminal"; fi
 fi

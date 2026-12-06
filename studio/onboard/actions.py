@@ -202,6 +202,9 @@ TERMINAL_AUTH = {
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
     "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),
     "telegram": (["auth", "telegram"], "TELEGRAM_BOT_TOKEN", "Telegram bot token"),
+    "meta": (["auth", "meta-app"], "META_APP_SECRET", "Meta App ID and App Secret"),
+    "youtube": (["auth", "youtube-app"], "YOUTUBE_CLIENT_SECRET", "Google client id and secret"),
+    "tiktok": (["auth", "tiktok-app"], "TIKTOK_CLIENT_SECRET", "TikTok client key and secret"),
 }
 TERMINAL_WAIT = 15 * 60        # seconds the chat waits for a key typed in a new Terminal window
 _terminal_lock = threading.Lock()
@@ -264,6 +267,69 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
             if env_file.is_file() and env_file.stat().st_mtime > before and _secret_set(root, var):
                 return {"ok": True, "where": "a new Terminal window"}
         return {"ok": False, "error": f"no {words} arrived in 15 minutes"}
+    return run
+
+
+# ---- the sign-in address (tunnel) for direct posting: ./studio.sh tunnel auto|start|stop -----------
+
+HOSTNAME = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+CONNECT_APPS = {"facebook": "meta", "instagram": "meta", "youtube": "youtube", "tiktok": "tiktok"}
+
+
+def hostname(params: Dict[str, Any], key: str) -> str:
+    v = re.sub(r"^https?://", "", str(params.get(key) or "").strip().lower()).rstrip("/")
+    if not HOSTNAME.match(v):
+        raise ValueError("that is not an address like studio.yourdomain.com")
+    return v
+
+
+def tunnel_ngrok(root: Path, domain: str) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """`tunnel auto --tool ngrok`. The first time, ngrok's authtoken is needed: then the same command
+    runs in the terminal (its hidden prompt), like keys do, and the chat waits for the address in .env."""
+    argv = ["./studio.sh", "tunnel", "auto", "--tool", "ngrok", "--domain", domain]
+
+    def saved() -> bool:
+        from studio import envfile
+        env = envfile.read(root / ".env")         # only the two address keys are looked at
+        return env.get("SIGNIN_PUBLIC_URL") == f"https://{domain}" and env.get("SIGNIN_TUNNEL") == "ngrok"
+
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        note("Setting up ngrok (installing it first if needed)")
+        proc = subprocess.run(argv + ["--json"], cwd=str(root), capture_output=True, text=True, check=False)
+        m = re.search(r"\{.*\}", proc.stdout or "", re.S)
+        try:
+            data = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            data = {}
+        if data.get("ok"):
+            return data
+        if "hidden prompt" not in str(data.get("error", "")):
+            return data or {"ok": False, "error": (proc.stderr or "ngrok setup failed").strip()[-300:]}
+        if sys.stdin is not None and sys.stdin.isatty():
+            with _terminal_lock:
+                note("Waiting for your ngrok authtoken in the Terminal")
+                sys.stderr.write("\n=== Rocco needs your ngrok authtoken (dashboard.ngrok.com -> Your Authtoken). "
+                                 "Paste it below and press Enter (it stays hidden) ===\n")
+                sys.stderr.flush()
+                _front_terminal()
+                rc = subprocess.run(argv, cwd=str(root), check=False).returncode
+                sys.stderr.write("=== Back to the browser. ===\n\n")
+            if rc != 0 or not saved():
+                return {"ok": False, "error": "the ngrok address was not saved", "hint": "the Terminal says why"}
+            return {"ok": True, "url": f"https://{domain}", "where": "this terminal"}
+        if sys.platform != "darwin" or not shutil.which("osascript"):
+            return {"ok": False, "error": "no terminal to ask in", "command": " ".join(argv)}
+        cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
+        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                        "-e", 'tell application "Terminal" to activate'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        note("Opened a Terminal window: paste your ngrok authtoken there")
+        deadline = time.time() + TERMINAL_WAIT
+        while time.time() < deadline:
+            time.sleep(2)
+            if saved():
+                return {"ok": True, "url": f"https://{domain}", "where": "a new Terminal window"}
+        return {"ok": False, "error": "no ngrok authtoken arrived in 15 minutes"}
     return run
 
 
@@ -490,6 +556,16 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         if p.get("slug"):
             argv += ["--channel", slug(p)]
         return Spec(studio(*argv))
+    if name == "connect_check":         # the address and the app, before a sign-in (fails with checks)
+        return Spec(studio("connect", "check", CONNECT_APPS[choice(p, "platform", set(CONNECT_APPS))]))
+    if name == "tunnel_auto":
+        if choice(p, "tool", {"cloudflare", "ngrok"}) == "cloudflare":
+            return Spec(studio("tunnel", "auto", "--tool", "cloudflare", "--hostname", hostname(p, "hostname")))
+        return Spec(func=tunnel_ngrok(root, hostname(p, "domain")))
+    if name == "tunnel_start":
+        return Spec(studio("tunnel", "start"))
+    if name == "tunnel_stop":
+        return Spec(studio("tunnel", "stop"))
     if name == "account_pick":
         rid = str(p.get("remote_id") or "")
         if not REMOTE_ID.match(rid):
