@@ -294,6 +294,7 @@ function appGuide(platform, info) {
   return dialog((box, close) => { box.classList.add("wide"); box.append(...[ 
     h("h3", {}, `Set up ${g.name} first`),
     h("p", {}, `reel-studio runs on your own computer, so it posts through your own app on each platform. It's free and takes ${g.mins}, once.`),
+    h("p", {}, h("b", {}, "Easiest:"), " open Claude Code in the reel-studio folder and type ", h("code", {}, "/connect"), ". Claude makes the address and the app with you; you only sign in and paste the secret into a hidden prompt. Or follow the steps below."),
     ...tunnelPart,
     info.kind === "no_tunnel" ? h("p", { class: "small" }, `If you already made the ${g.name} app, only check that its redirect address matches the one shown after tunnel set.`) : null,
     h("ol", { class: "guide" },

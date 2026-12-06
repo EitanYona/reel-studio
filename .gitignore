@@ -13,3 +13,4 @@ previews/
 .gpu-render/
 .claude-bridge/
 .studio-id
+.tunnel/

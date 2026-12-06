@@ -84,7 +84,7 @@ def test_host_modules_import_without_third_party_packages(tmp_path):
             "    if name.split('.')[0] in ('yaml', 'httpx', 'psycopg', 'anthropic', 'PIL'):\n"
             "        raise ImportError(name)\n"
             "    return real(name, *a, **k)\nbuiltins.__import__ = guard\n"
-            "import studio.hostcli, studio.skills, studio.claudehost\n"
+            "import studio.hostcli, studio.skills, studio.claudehost, studio.tunnelhost\n"
             "studio.hostcli.skills_list(); print('ok')")
     env = dict(os.environ, HOME=str(tmp_path), PYTHONPATH=str(ROOT))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path)

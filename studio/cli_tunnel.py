@@ -5,7 +5,8 @@ person points a subdomain they own (or a free fixed ngrok domain) at this comput
 Only the sign-in port (4021, `DASHBOARD_SIGNIN_PORT`) goes through it: it answers the platforms'
 callbacks and nothing else, so the dashboard stays on this machine. The address is saved in `.env` as
 SIGNIN_PUBLIC_URL; register `<address>/oauth/<youtube|meta|tiktok>/callback` in each developer app.
-Steps: docs/providers/direct.md#tunnel.
+Steps: docs/providers/direct.md#tunnel. `tunnel auto` makes the tunnel for you (Cloudflare or ngrok),
+`tunnel start`/`stop` run it only while you sign in; they run on this computer (studio.tunnelhost).
 """
 from __future__ import annotations
 
@@ -131,10 +132,41 @@ def cmd_clear(args, out: Out) -> int:
     return 0
 
 
+def _host(fn):
+    """tunnel auto/start/stop and connect check run on this computer (./studio.sh routes them there)."""
+    def cmd(args, out: Out) -> int:
+        from studio import tunnelhost as T
+        try:
+            data = fn(T, args)
+        except ValueError as e:
+            raise CliError(str(e), getattr(e, "hint", "")) from None
+        out.set(**data)
+        for k in ("url", "detail", "note", "next"):
+            if data.get(k):
+                out.say(f"{k}: {data[k]}")
+        if data.get("ready") is False:
+            bad = next(c for c in data["checks"] if not c["ok"])
+            raise CliError(f"{bad['name']}: {bad['detail']}", bad["fix"])
+        return 0
+    return cmd
+
+
 def add_parsers(sub, leaf) -> None:
     t = sub.add_parser("tunnel", help="The public https address for signing in to YouTube, Meta and TikTok",
                        description=__doc__.split("\n\n")[1] if __doc__ else None)
-    tsub = t.add_subparsers(dest="tunnel_cmd", required=True, metavar="{set,check,status,clear}")
+    tsub = t.add_subparsers(dest="tunnel_cmd", required=True, metavar="{auto,start,stop,set,check,status,clear}")
+    a = leaf(tsub, "auto", _host(lambda T, a: T.auto(a.tool, a.hostname, a.domain, install=not a.no_install)),
+             "Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host)",
+             "Installs cloudflared or ngrok with Homebrew if missing, does the one-time login (Cloudflare opens "
+             "the browser; ngrok asks for its authtoken in a hidden prompt), points the address at port 4021 "
+             "and saves it like `tunnel set`.")
+    a.add_argument("--tool", required=True, choices=("cloudflare", "ngrok"))
+    a.add_argument("--hostname", default="", help="Cloudflare: a subdomain on your domain, e.g. studio.yourdomain.com")
+    a.add_argument("--domain", default="", help="ngrok: your free static domain, e.g. x.ngrok-free.app")
+    a.add_argument("--no-install", action="store_true", help="don't install the tool with Homebrew")
+    leaf(tsub, "start", _host(lambda T, a: T.start()),
+         "Run the tunnel made by `tunnel auto` in the background and wait until it answers (host)", "")
+    leaf(tsub, "stop", _host(lambda T, a: T.stop()), "Stop that tunnel (host)", "")
     a = leaf(tsub, "set", cmd_set, "Save the tunnel's https address (SIGNIN_PUBLIC_URL)",
              "The platforms refuse localhost: point a subdomain (or a fixed ngrok domain) at port 4021 with a "
              "tunnel and save its address here. Refuses trycloudflare.com: it changes every start.")
@@ -143,5 +175,13 @@ def add_parsers(sub, leaf) -> None:
          "GET <address>/oauth/ping must answer from this studio.")
     leaf(tsub, "status", cmd_status, "The saved address and the callback addresses to register", "")
     leaf(tsub, "clear", cmd_clear, "Forget the tunnel address", "")
-    for p in tsub.choices.values():
-        p.add_argument("--env-file", default=".env", help="the .env file")
+    for n, p in tsub.choices.items():
+        if n in ("set", "check", "status", "clear"):
+            p.add_argument("--env-file", default=".env", help="the .env file")
+    c = sub.add_parser("connect", help="Is everything ready to sign in to a platform? (host)")
+    csub = c.add_subparsers(dest="connect_cmd", required=True, metavar="{check}")
+    a = leaf(csub, "check", _host(lambda T, a: T.connect_check(a.app)),
+             "Check the tunnel and the developer app before signing in, with a fix per failed check (host)",
+             "Tunnel address saved, tunnel running, the address reaches this studio, the app's keys saved and, "
+             "for meta, accepted by Facebook. Prints the redirect URI to register. Never prints a secret.")
+    a.add_argument("app", choices=("meta", "youtube", "tiktok"))
