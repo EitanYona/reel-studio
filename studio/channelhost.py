@@ -9,6 +9,7 @@ every request needs the token from .channel-host/token.
     GET  /health                    {"ok": true, "agent_workers": bool, "starting": bool}
     POST /v1/run {"argv": [...]}    the command's JSON object ({"ok": false, "error"} when refused)
     POST /v1/up                     start `./studio.sh up` in the background (adds agent workers)
+    POST /v1/setup                  start the setup chat (port SETUP_PORT, 4019) unless it runs: {"ok", "port"}
     POST /v1/telegram {"step": ...} Telegram setup from the dashboard: "token" (+ "token": saves it and
                                     makes a link), "start" (a new link), "wait" (up to 25 s for Start),
                                     "unlink". .env changes reach the stack after the answer is sent.
@@ -26,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
@@ -167,11 +169,55 @@ class Upper:
             return True
 
 
+def setup_port() -> int:
+    try:
+        return int(os.environ.get("SETUP_PORT") or 4019)
+    except ValueError:
+        return 4019
+
+
+def port_answers(port: int, timeout: float = 0.5) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+class SetupChat:
+    """The setup chat (`python3 -m studio.onboard`) started for the dashboard, at most one. It runs in its
+    own session so restarting this helper (the chat's own `./studio.sh up`) doesn't stop it."""
+
+    def __init__(self, repo: str, popen: Callable[..., Any] = subprocess.Popen,
+                 answers: Callable[[int], bool] = port_answers, wait: float = 10.0):
+        self.repo, self.popen, self.answers, self.wait = repo, popen, answers, wait
+        self.lock = threading.Lock()
+
+    def start(self) -> dict[str, Any]:
+        port = setup_port()
+        with self.lock:
+            if self.answers(port):
+                return {"ok": True, "port": port, "started": False}
+            os.makedirs(os.path.join(self.repo, ".setup-logs"), exist_ok=True)
+            log = open(os.path.join(self.repo, ".setup-logs", "chat.log"), "a")
+            self.popen([sys.executable, "-m", "studio.onboard", "--no-open", "--port", str(port)], cwd=self.repo,
+                       stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                       env=dict(os.environ, STUDIO_KEEP_CHANNEL_HOST="1"))
+            deadline = time.monotonic() + self.wait
+            while time.monotonic() < deadline:
+                if self.answers(port):
+                    return {"ok": True, "port": port, "started": True}
+                time.sleep(0.2)
+        return {"ok": False, "error": "the setup chat did not start", "hint": "run ./setup.sh on this computer"}
+
+
 def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run_studio,
                  agents: Callable[[], bool] = agent_workers, upper: Upper | None = None,
-                 later: Callable[[str], None] = apply_later) -> type:
+                 later: Callable[[str], None] = apply_later, chat: SetupChat | None = None) -> type:
     lock = threading.Lock()                 # one channel change at a time
     upper = upper or Upper(repo)
+    chat = chat or SetupChat(repo)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "reel-studio-channel-host"
@@ -208,6 +254,9 @@ def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run
             if self.path == "/v1/up":
                 started = upper.start()
                 self._send(200, {"ok": True, "started": started, "starting": upper.running()})
+                return
+            if self.path == "/v1/setup":
+                self._send(200, chat.start())
                 return
             if self.path not in ("/v1/run", "/v1/telegram"):
                 self._send(404, {"ok": False, "error": "not found"})

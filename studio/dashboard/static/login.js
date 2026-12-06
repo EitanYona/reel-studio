@@ -16,8 +16,9 @@
     if (s.users === 0 && s.local) {
       mode = "setup";
       $("title").textContent = "Create your account";
-      $("lead").textContent = "This email and password open the studio on its own address (" +
-        (s.public_url || "your domain") + ").";
+      $("lead").textContent = s.public_url
+        ? "This email and password open the studio on its own address (" + s.public_url + ")."
+        : "You'll sign in with it to open your studio from anywhere, on your phone too.";
       $("password").autocomplete = "new-password";
       $("again-row").hidden = false;
       go.textContent = "Create account";

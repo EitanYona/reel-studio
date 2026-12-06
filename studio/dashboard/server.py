@@ -345,6 +345,16 @@ def make_handler(app: App):
             has_account.append(True)
         return made
 
+    def studio_used() -> bool:
+        """Has the studio been set up (a channel of its own, or the demo in use)? Before that, a visit
+        goes to the setup chat. A database that can't answer counts as yes."""
+        try:
+            with app.conn() as c:
+                return bool(status.shown(c, app.channels()))
+        except Exception:  # noqa: BLE001
+            log.exception("setup check failed")
+            return True
+
     def session_email(token: str) -> str | None:
         if not token:
             return None
@@ -420,8 +430,11 @@ def make_handler(app: App):
             session. Else 403."""
             path = self.path.partition("?")[0]
             if self._local():
-                if path in OPEN_PATHS or path == "/auth/setup" or account_made():
+                if path in OPEN_PATHS or path in ("/auth/setup", "/setup") or account_made():
                     return True
+                if self._page(path) and not studio_used():   # never set up: the setup chat does it all
+                    self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/setup", "Cache-Control": "no-store"})
+                    return False
                 return self._to_login(path, "make the studio's account first",
                                       "open http://localhost:4020/login on this computer")
             if self._public():
@@ -431,14 +444,32 @@ def make_handler(app: App):
             self._error(403, "open this page at http://localhost (this machine only)")
             return False
 
+        def _page(self, path: str) -> bool:
+            return self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/"))
+
         def _to_login(self, path: str, message: str, hint: str) -> bool:
             """Pages go to /login (and back after it); the API and media answer 401."""
-            if self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/")):
+            if self._page(path):
                 where = "/login" + ("" if path == "/" else "?next=" + quote(self.path, safe=""))
                 self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
             else:
                 self._error(401, message, hint)
             return False
+
+        def _setup_chat(self, mode: str) -> None:
+            """GET /setup[?mode=channel]: start the setup chat on this computer (the channel helper does it)
+            and go there. Without the helper, a studio with no account goes to its first-account form."""
+            if not self._local():
+                return self._error(403, "the setup chat runs on the studio computer")
+            res = app.host("POST", "/v1/setup", timeout=20)
+            if res.get("ok") and isinstance(res.get("port"), int):
+                name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0] or "localhost"
+                where = f"http://{name}:{res['port']}/" + ("?mode=channel" if mode == "channel" else "")
+                return self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
+            if not account_made():
+                return self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/login", "Cache-Control": "no-store"})
+            msg = "The setup chat can't be started from here. On the studio computer, run ./setup.sh in the reel-studio folder.\n"
+            return self._send(503, msg.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
 
         def _client(self) -> str:
             """The visitor's address: Cloudflare's header through the tunnel, else the socket's."""
@@ -738,6 +769,8 @@ def make_handler(app: App):
                     return self._static("login.html")
                 if path == "/auth/state":
                     return self._auth_state()
+                if path == "/setup":
+                    return self._setup_chat(q.get("mode") or "")
                 if path in ("/", "/index.html"):
                     return self._static("index.html")
                 if path.startswith("/static/"):
@@ -745,7 +778,7 @@ def make_handler(app: App):
                 if path.startswith("/oauth/") or path.startswith("/api/accounts"):
                     return self._connect(_connect_web(), "GET", path, query)
                 if path == "/api/hello":
-                    return self._json({"token": app.token, "setup": "http://localhost:4019/?mode=channel",
+                    return self._json({"token": app.token, "setup": "/setup?mode=channel",
                                        "user": self._who() if self._public() else None},
                                       extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"
                                                            + ("; Secure" if self._public() else "")})

@@ -10,9 +10,13 @@ Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.s
 > It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
 > login, VPN or tunnel in front of it.
 
-**First visit.** Until the studio has an account, every page goes to **Create your account**
-(`/login`), on this computer too. `./setup.sh` makes the account in its chat, so after setup the page
-opens straight away; a scripted setup (`./setup.sh --yes`) leaves it for this first visit.
+**First visit.** A studio that was never set up (no account, and no channel of its own) sends every page
+to `/setup`, which starts the setup chat with Rocco on this computer (through the channel helper, port
+`SETUP_PORT`, 4019) and opens it: account, Claude and the first channel, in order. Without the helper
+(a plain `docker compose up`), or once a channel exists, a studio with no account goes to
+**Create your account** (`/login`) instead. After the first account this computer opens straight away.
+`./setup.sh` makes the account in its chat; when the stack already runs, the chat saves it at once.
+The dashboard's *New channel* links go through `/setup?mode=channel` the same way.
 
 **The demo channel.** The shipped sample channel (`channels/demo`, *Tiny Facts*) is not listed while it
 is off and has made no videos, so a new studio shows only the channels you made. Turn it on with

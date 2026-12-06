@@ -295,8 +295,31 @@ def account_hold(root: Path, email: str, password: str) -> Callable[[Callable[[s
         except auth.AuthError as e:
             return {"ok": False, "error": str(e), "hint": e.hint}
         note("Account kept for the studio")
+        if import_now(root):
+            note("Account saved in the running studio")
         return {"ok": True, "email": held}
     return run
+
+
+def import_now(root: Path, runner: Callable[..., Any] = subprocess.run) -> bool:
+    """When the stack already runs (the dashboard sent you here), save the held account in it now, so
+    leaving the chat early doesn't land back in it. Otherwise `./studio.sh up` imports it later."""
+    from studio.dashboard import auth
+    held = root / auth.HELD
+    try:
+        up = runner(["docker", "compose", "ps", "--status", "running", "-q", "orchestrator"], cwd=root,
+                    capture_output=True, text=True, timeout=20)
+        if up.returncode != 0 or not up.stdout.strip() or not held.is_file():
+            return False
+        with held.open("rb") as f:
+            done = runner(["docker", "compose", "exec", "-T", "orchestrator", "studio", "users", "import", "--json"],
+                          cwd=root, stdin=f, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if done.returncode != 0:
+        return False
+    held.unlink(missing_ok=True)
+    return True
 
 
 def hostname(params: Dict[str, Any], key: str) -> str:
