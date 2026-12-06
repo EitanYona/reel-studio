@@ -140,3 +140,12 @@ def test_dashboard_routes(tmp_path, conn):  # noqa: F811
         assert st == 404
     finally:
         web.configure()
+
+
+def test_callback_query_accepts_the_raw_string_from_the_signin_port():
+    # the sign-in port (4021) passes the query as text; the dashboard port passes it parsed
+    from studio.connect import web
+    assert web._q("state=abc&code=xyz", "state") == "abc"
+    assert web._q(b"code=xyz", "code") == "xyz"
+    assert web._q({"state": ["abc"]}, "state") == "abc"
+    assert web._q("", "state") is None

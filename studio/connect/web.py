@@ -81,6 +81,9 @@ def _page(title: str, text: str, ok: bool) -> tuple[int, dict[str, str], bytes]:
 def _q(query: Any, key: str) -> str | None:
     if not query:
         return None
+    if isinstance(query, (str, bytes)):     # the sign-in port (4021) passes the raw query string
+        from urllib.parse import parse_qs
+        query = parse_qs(query.decode() if isinstance(query, bytes) else query)
     v = query.get(key)
     if isinstance(v, list):
         v = v[0] if v else None
