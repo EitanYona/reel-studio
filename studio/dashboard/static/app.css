@@ -416,3 +416,9 @@ ol.script { padding-left: 18px; font-size: 13px; } ol.script li { margin-bottom:
 .dialog.connect .opt.link { color: var(--blue); }
 .dialog.connect .acts { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); }
 .dialog.connect p { margin: 6px 8px; }
+
+/* channel page: the settings sit under the page's tabs (no popup) */
+.settings.inline { position: relative; max-width: 820px; }
+.settings.inline .spane { overflow: visible; padding: 0 0 24px; }
+.settings.inline .sstatus { position: absolute; right: 0; top: -40px; }
+.tabs.ctabs { flex-wrap: wrap; }

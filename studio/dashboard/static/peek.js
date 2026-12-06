@@ -216,7 +216,7 @@ const SETTINGS_NAV = [
                   ["ending", "Ending & website", "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"]]],
   ["Running", [["production", "Production", "M3 20V10l6 4v-4l6 4V5h6v15z"]]]];
 RS.pickVisual = (slug, c) => RS.channelSettings(slug, c, "visual");
-RS.channelSettings = async function (slug, c, start) {
+RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw inline on the channel page, no popup
   const [data, acc] = await Promise.all([api("/api/looks").catch(() => ({ looks: [], skills: [] })),
     c.can?.accounts ? api("/api/accounts").catch(() => null) : null]);
   let S = c.settings || {};
@@ -230,8 +230,9 @@ RS.channelSettings = async function (slug, c, start) {
   const F = () => (S.formats || {})[fmt] || Object.values(S.formats || {})[0] || {};
   const fmtArgs = Object.keys(S.formats || {}).length > 1 && fmt ? ["--format", fmt] : [];
   let visualChanged = false, anyChange = false;
-  const result = await dialog((box, close) => {
-    box.className = "dialog settings";
+  const build = mount ? (fn) => { fn(mount, () => {}); return Promise.resolve(null); } : dialog;
+  const result = await build((box, close) => {
+    box.className = mount ? "settings inline" : "dialog settings";
     const status = h("span", { class: "sstatus", role: "status" });
     let current = start, queue = Promise.resolve(), pending = 0;
     const say = (t, cls) => { status.textContent = t; status.className = `sstatus ${cls || ""}`; };
@@ -250,7 +251,7 @@ RS.channelSettings = async function (slug, c, start) {
         if (r) {
           anyChange = true;
           if (r.settings) S = r.settings; else await refresh();
-          if (r.look) { cur = r.look; visualChanged = true; }
+          if (r.look) { cur = r.look; visualChanged = true; if (mount && cur.kind === "skill") agentCheck(); }
           if (!pending) say("Saved", "ok");
         } else { await refresh(); say(pending ? "Saving…" : "Not saved", "err"); }
         if (!typing()) show(current);
@@ -580,16 +581,19 @@ RS.channelSettings = async function (slug, c, start) {
     const drawNav = () => nav.replaceChildren(...SETTINGS_NAV.flatMap(([group, items]) => [h("div", { class: "sgroup" }, group),
       ...items.map(([k, label, d]) => h("button", { "data-k": k, class: k === current ? "on" : "", onclick: () => { if (k !== current) { pane.scrollTop = 0; show(k); } } }, RS.icon(d), label))]));
     function show(key) {
+      if (mount && key !== current && current) { history.replaceState(null, "", `#/channel/${slug}/${key}`); mount.dispatchEvent(new CustomEvent("tab", { detail: key })); }
       current = key; drawNav();
       const top = pane.scrollTop;
       pane.replaceChildren(...pages[key]().filter(Boolean));
       pane.scrollTop = top;
     }
-    box.append(h("header", { class: "shdr" }, h("h3", {}, c.name, h("span", { class: "dim" }, " · Settings")), status,
+    if (mount) box.append(status, pane);          // the page's tabs are the nav
+    else box.append(h("header", { class: "shdr" }, h("h3", {}, c.name, h("span", { class: "dim" }, " · Settings")), status,
       h("button", { class: "x", "aria-label": "Close", onclick: () => close(true) }, "×")),
       h("div", { class: "sbody" }, nav, pane));
     show(start || "general");
   });
+  if (mount) return null;
   if (visualChanged && cur.kind === "skill") await agentCheck();
   return anyChange || visualChanged || result;
 };
@@ -633,11 +637,21 @@ function testPanel(slug) {
 }
 
 // ---------- channel page ----------
-RS.channelPage = async function (slug) {
+const CH_TABS = [["overview", "Overview"], ...SETTINGS_NAV.flatMap(([, items]) => items.map(([k, label]) => [k, label]))];
+RS.channelPage = async function (slug, tab) {
   const c = await api(`/api/channels/${slug}`).catch((e) => ({ error: e.message }));
   if (c.error) return h("div", { class: "page" }, h("div", { class: "alert" }, c.error));
-  const reload = () => RS.render();
-  const open = (tab) => RS.channelSettings(slug, c, tab).then((r) => { if (r) reload(); });
+  if (!CH_TABS.some(([k]) => k === tab)) tab = "overview";
+  const tabs = h("div", { class: "tabs ctabs" }, CH_TABS.map(([k, w]) => h("a", { href: `#/channel/${slug}${k === "overview" ? "" : `/${k}`}`, class: tab === k ? "on" : "" }, w)));
+  const top = (...body) => h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
+    h("div", { class: "page" }, h("h1", { class: "title" }, c.name), c.niche ? h("p", { class: "lede" }, c.niche) : null, tabs, ...body));
+  if (tab !== "overview") {
+    const mount = h("div", {});
+    mount.addEventListener("tab", (e) => tabs.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.getAttribute("href").endsWith(`/${e.detail}`))));
+    RS.channelSettings(slug, c, tab, mount);
+    return top(mount);
+  }
+  const open = (k) => { location.hash = `#/channel/${slug}/${k}`; };
   let accounts = null;
   if (c.can.accounts) {
     const res = await api("/api/accounts").catch(() => null);
@@ -649,10 +663,7 @@ RS.channelPage = async function (slug) {
   const fm = c.per_day ? `${c.per_day} a day` : "";
   const item = (label, value, tab) => [h("span", {}, label), h("span", {}, value, " ", h("button", { class: "linkish", onclick: () => open(tab) }, "Edit"))];
   const look = c.look?.kind === "skill" ? `${lookLabel(c.look)} · animated` : `${c.look?.colors || "midnight"} · simple`;
-  return h("div", {}, RS.topbarFor(h("span", {}, h("a", { href: "#/settings/channels" }, "Channels"), " / ", c.name)),
-    h("div", { class: "page" }, h("div", { class: "titlerow" }, h("h1", { class: "title" }, c.name),
-        h("button", { class: "btn", onclick: () => open("general") }, RS.icon("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"), " Settings")),
-      c.niche ? h("p", { class: "lede" }, c.niche) : null,
+  return top(
       h("div", { class: "props", style: "max-width:720px" },
         ...item("Status", [c.enabled ? "Making videos" : "Off", fm ? ` · ${fm}` : "", c.format ? ` · ${c.format}` : ""].join(""), "production"),
         ...item("Visual", look, "visual"),
@@ -664,7 +675,7 @@ RS.channelPage = async function (slug) {
         ...item("Review", c.review_human ? "A person approves each video" : "Off", "production"),
         ...item("Daily limit", c.budget != null ? money(c.budget) : "none", "production")),
       testPanel(slug),
-      h("p", { class: "foot" }, "Change anything in Settings. It saves to ", h("code", {}, c.file), ", so the command line agrees.")));
+      h("p", { class: "foot" }, "Change anything in the tabs above. It saves to ", h("code", {}, c.file), ", so the command line agrees."));
 };
 
 // ---------- Settings ----------

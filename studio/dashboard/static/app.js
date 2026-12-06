@@ -492,7 +492,7 @@ async function render() {
   if (!RS.data) { main.replaceChildren(h("div", { class: "page" }, RS.error ? h("div", { class: "alert" }, `Can't reach the studio: ${RS.error}`) : h("p", { class: "dim" }, "Loading…"))); return; }
   let el;
   if (page === "calendar") el = RS.calendarPage ? await RS.calendarPage() : h("p", {}, "…");
-  else if (page === "channel") el = RS.channelPage ? await RS.channelPage(a) : null;
+  else if (page === "channel") el = RS.channelPage ? await RS.channelPage(a, RS.route[2]) : null;
   else if (page === "settings") el = RS.settingsPage ? await RS.settingsPage(a || "general") : null;
   else if (page === "post" || page === "video") el = RS.fullPage ? await RS.fullPage(page, +a) : null;
   else el = floorPage(["lines", "needs", "upnext", "table"].includes(a) ? a : "lines");
