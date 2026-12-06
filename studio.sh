@@ -24,7 +24,7 @@ AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:posting notify budget:set tunnel"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
-HOST="up down detect skills channel:skill-check auth:claude-code"
+HOST="up down detect skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop connect"
 
 JSON=0
 for a in "$@"; do [ "$a" = "--json" ] && JSON=1; done
@@ -521,6 +521,14 @@ cmd_notify() { # linking or unlinking Telegram changes .env: the running stack p
   fi
 }
 
+host_tunnel() { # tunnel auto/start/stop run on this computer; a new address goes to the running stack
+  host_python "$@" || return $?
+  if [ "${2:-}" = auto ] && stack_running; then
+    say "applying the new address to the running stack (docker compose up -d)"
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+  fi
+}
+
 cmd_tunnel() { # a new sign-in address goes into .env: the running stack picks it up
   run_plain tunnel "$@" || return $?
   case "${1:-}" in set|clear) ;; *) return 0 ;; esac
@@ -561,6 +569,7 @@ case "$(transport_of "$1" "${2:-}")" in
       detect) host_detect ;;
       up) host_up "$@" ;;
       down) host_down ;;
+      tunnel) host_tunnel "$@" ;;
       *) host_python "$@" ;;
     esac ;;
   plain)

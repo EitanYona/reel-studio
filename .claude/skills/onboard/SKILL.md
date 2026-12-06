@@ -66,7 +66,9 @@ here, or when the chat can't start (it prints why: no Python 3.9+, no browser on
    `./studio.sh channel create <slug> ... --update --json` and preview again.
 7. **Go live** (only after a yes, or right away if they chose "post right away" in 3.5):
    - `./studio.sh channel on <slug> --json`. The channel now makes videos at the chosen pace.
-   - Publishing: run `./studio.sh publish connect --json` and walk the user through its steps, one
+   - Publishing: ask "Post straight to each platform (your own apps, free) or through Postiz?"
+     Direct: follow the `connect` skill (.claude/skills/connect/SKILL.md) for each platform.
+     Postiz: run `./studio.sh publish connect --json` and walk the user through its steps, one
      at a time. The Postiz key goes in with `./studio.sh auth postiz` in their terminal. Check with
      `./studio.sh publish status --json`. Without publishing, videos stay in storage and the user
      gets them with `./studio.sh export <story> --out previews --json`.

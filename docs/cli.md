@@ -111,10 +111,14 @@ never appear in any output.
 | [`account resume`](#account-resume) | Post here again | stack |
 | [`account reconnect`](#account-reconnect) | Sign in again; posts that waited go back in the queue | stack |
 | [`account disconnect`](#account-disconnect) | Disconnect an account and delete its tokens | stack |
+| [`tunnel auto`](#tunnel-auto) | Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host) | host |
+| [`tunnel start`](#tunnel-start) | Run the tunnel made by `tunnel auto` in the background and wait until it answers (host) | host |
+| [`tunnel stop`](#tunnel-stop) | Stop that tunnel (host) | host |
 | [`tunnel set`](#tunnel-set) | Save the tunnel's https address (SIGNIN_PUBLIC_URL) | plain |
 | [`tunnel check`](#tunnel-check) | Call the address from here and confirm it reaches the sign-in port | plain |
 | [`tunnel status`](#tunnel-status) | The saved address and the callback addresses to register | plain |
 | [`tunnel clear`](#tunnel-clear) | Forget the tunnel address | plain |
+| [`connect check`](#connect-check) | Check the tunnel and the developer app before signing in, with a fix per failed check (host) | host |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -1468,6 +1472,39 @@ Without --yes it only reports how many booked posts would stop going there.
 | `id` | yes |  |  | account id |
 | `--yes` |  |  |  | really disconnect |
 
+### tunnel auto
+
+Make the tunnel for you: Cloudflare (your domain) or ngrok (free fixed domain) (host).
+
+Installs cloudflared or ngrok with Homebrew if missing, does the one-time login (Cloudflare opens the browser; ngrok asks for its authtoken in a hidden prompt), points the address at port 4021 and saves it like `tunnel set`.
+
+```sh
+./studio.sh tunnel auto --tool TOOL [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--tool` | yes |  | cloudflare, ngrok |  |
+| `--hostname` |  | `` |  | Cloudflare: a subdomain on your domain, e.g. studio.yourdomain.com |
+| `--domain` |  | `` |  | ngrok: your free static domain, e.g. x.ngrok-free.app |
+| `--no-install` |  |  |  | don't install the tool with Homebrew |
+
+### tunnel start
+
+Run the tunnel made by `tunnel auto` in the background and wait until it answers (host).
+
+```sh
+./studio.sh tunnel start
+```
+
+### tunnel stop
+
+Stop that tunnel (host).
+
+```sh
+./studio.sh tunnel stop
+```
+
 ### tunnel set
 
 Save the tunnel's https address (SIGNIN_PUBLIC_URL).
@@ -1520,6 +1557,20 @@ Forget the tunnel address.
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file |
+
+### connect check
+
+Check the tunnel and the developer app before signing in, with a fix per failed check (host).
+
+Tunnel address saved, tunnel running, the address reaches this studio, the app's keys saved and, for meta, accepted by Facebook. Prints the redirect URI to register. Never prints a secret.
+
+```sh
+./studio.sh connect check <app>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `app` | yes |  | meta, youtube, tiktok |  |
 
 ### migrate
 

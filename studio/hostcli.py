@@ -4,6 +4,8 @@ need this computer: its ~/.claude/skills, its folders and git, its Docker, its o
     python3 -m studio.hostcli skills list [--all] [--json]
     python3 -m studio.hostcli channel skill-check SRC [--format shorts|long|series] [--json]
     python3 -m studio.hostcli auth claude-code [--json]
+    python3 -m studio.hostcli tunnel auto|start|stop ... [--json]     (studio.tunnelhost)
+    python3 -m studio.hostcli connect check meta|youtube|tiktok [--json]
 
 Output matches `studio <command>`: with --json one object, {"ok": true, ...} or
 {"ok": false, "error": ..., "hint": ...} (exit 1).
@@ -66,7 +68,22 @@ def main(argv: list[str] | None = None) -> int:
     au = sub.add_parser("auth").add_subparsers(dest="cmd", required=True)
     a = au.add_parser("claude-code")
     a.add_argument("--json", action="store_true")
+    tu = sub.add_parser("tunnel").add_subparsers(dest="cmd", required=True)
+    a = tu.add_parser("auto")
+    a.add_argument("--tool", required=True, choices=("cloudflare", "ngrok"))
+    a.add_argument("--hostname", default="", help="Cloudflare: a subdomain on your domain")
+    a.add_argument("--domain", default="", help="ngrok: your free static domain")
+    a.add_argument("--no-install", action="store_true", help="don't install the tool with Homebrew")
+    a.add_argument("--json", action="store_true")
+    for name in ("start", "stop"):
+        tu.add_parser(name).add_argument("--json", action="store_true")
+    co = sub.add_parser("connect").add_subparsers(dest="cmd", required=True)
+    a = co.add_parser("check")
+    a.add_argument("app", choices=("meta", "youtube", "tiktok"))
+    a.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
+    if args.group in ("tunnel", "connect"):
+        return _tunnel(args)
     try:
         if args.group == "skills":
             data = skills_list(args.all)
@@ -88,6 +105,43 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _say(args.cmd if args.group != "auth" else "claude-code", data)
     return 0
+
+
+def _tunnel(args) -> int:
+    from studio import tunnelhost as T
+    try:
+        if args.group == "connect":
+            data = T.connect_check(args.app)
+        elif args.cmd == "auto":
+            data = T.auto(args.tool, args.hostname, args.domain, install=not args.no_install)
+        else:
+            data = T.start() if args.cmd == "start" else T.stop()
+    except ValueError as e:
+        hint = getattr(e, "hint", "")
+        print(json.dumps({"ok": False, "error": str(e), "hint": hint}) if args.json
+              else f"error: {e}" + (f"\nhint: {hint}" if hint else ""), file=sys.stdout if args.json else sys.stderr)
+        return 1
+    if args.group == "connect" and not data["ready"]:
+        bad = next(c for c in data["checks"] if not c["ok"])
+        data = {"ok": False, "error": f"{bad['name']}: {bad['detail']}", "hint": bad["fix"], **data}
+    if args.json:
+        print(json.dumps({"ok": True, **data} if "ok" not in data else data, default=str))
+    elif args.group == "connect":
+        for c in data["checks"]:
+            mark = "OK  " if c["ok"] and not c.get("warning") else ("WARN" if c["ok"] else "FAIL")
+            print(f"{mark} {c['name']:<28} {c['detail']}")
+            if c["fix"]:
+                print(f"     fix: {c['fix']}")
+        if data.get("redirect_uri"):
+            print(f"redirect URI to register: {data['redirect_uri']}")
+        print(f"next: {data['next']}")
+    else:
+        for k in ("url", "detail", "note", "next"):
+            if data.get(k):
+                print(f"{k}: {data[k]}")
+        if "stopped" in data:
+            print("tunnel stopped" if data["stopped"] else "no tunnel was running")
+    return 0 if data.get("ok", True) else 1
 
 
 if __name__ == "__main__":

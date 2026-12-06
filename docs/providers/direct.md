@@ -37,6 +37,18 @@ The tunnel goes to port **4021**, the sign-in port. It answers only the platform
 (`/oauth/<app>/callback`) and `/oauth/ping`; the dashboard (4020), its files and its API are not
 reachable through it.
 
+**The quick way:** in Claude Code, type `/connect` and it does this whole page with you. Or let the
+studio make the tunnel (it installs the tool with Homebrew if needed):
+
+```sh
+./studio.sh tunnel auto --tool ngrok --domain <your-domain>.ngrok-free.app      # asks for the authtoken, hidden
+./studio.sh tunnel auto --tool cloudflare --hostname studio.yourdomain.com     # opens the Cloudflare login once
+./studio.sh tunnel start        # while you sign in; ./studio.sh tunnel stop after
+./studio.sh connect check meta  # tunnel, app keys and the redirect URI to register, with a fix per failure
+```
+
+By hand:
+
 1. Get an address that never changes. Either:
    - **Cloudflare** (free, needs a domain on Cloudflare): Zero Trust → Networks → Tunnels → Create a
      tunnel, install `cloudflared` as it shows, then add a public hostname such as
