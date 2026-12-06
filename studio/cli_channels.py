@@ -981,7 +981,15 @@ def cmd_topics(args, out: Out) -> int:
         topic = " ".join(args.topic).strip()
         if not topic:
             raise CliError("give the topic to write the sample for")
-        result = topics.sample(settings, ch, topic, progress=_progress)
+        base = None
+        if args.script:
+            try:
+                base = topics.edited_script(json.loads(args.script))
+            except ValueError as e:
+                raise CliError(f"--script: {e}", 'give the sample as JSON: {"lines": [{"say": "..."}]}') from e
+        elif args.change:
+            raise CliError("--change needs the sample to change (--script)", "give --script with it")
+        result = topics.sample(settings, ch, topic, progress=_progress, base=base, change=args.change or "")
         text = topics.sample_text(topic, result)
         path = topics.path(ch).parent / topics.SAMPLE_FILE
         path.write_text(text)
@@ -1595,9 +1603,13 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--add", action="store_true", help="append the ideas to the topic bank")
     p = leaf(tsub, "sample", cmd_topics, "Write a sample script for a topic, as the channel's writer would",
              "Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and "
-             "writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.")
+             "writes sample-script.md in the channel folder. Nothing is queued, voiced or posted. "
+             "--script with the sample as JSON keeps your own edits (no Claude call); add --change to have "
+             "Claude change only that and keep the other lines.")
     p.add_argument("channel", help="channel")
     p.add_argument("topic", nargs="+", help="topic text")
+    p.add_argument("--script", help='the sample as it is now, edited or not, as JSON: {"title", "lines": [{"say", "screen", ...}]}')
+    p.add_argument("--change", help="what Claude should change in --script (it keeps the rest)")
 
     sp = sub.add_parser("season", help="Season bibles of a series channel (written, read, approved)",
                         description="A series channel is made season by season. Each season has a bible "

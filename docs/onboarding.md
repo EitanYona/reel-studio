@@ -22,7 +22,7 @@ makes `setup.sh` use the terminal.
 
 | Screen | What you do | What runs |
 |---|---|---|
-| 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address, like Postiz. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved by `up` (`users import`), then the file is deleted |
+| 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address, like Postiz. When the running studio already has an account (made in the dashboard), it offers to keep it instead of making another. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved at once when the studio runs, else by `up` as soon as the stack starts, before its checks (`users import`), then the file is deleted; `users list` finds an account that already exists |
 | 01b Hello | Rocco says hi; three checks under the button | `detect` (and `auth status` when `.env` exists) |
 | 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page says to run `claude` in a Terminal and log in (it can open one for you) and checks again every 15 s |
 | 02b / 02c API key | Paste the key in the Terminal window the page opened; a refused key shows why and that nothing was saved | `init --llm anthropic`, `auth key` (hidden prompt, in the Terminal) |
@@ -30,11 +30,11 @@ makes `setup.sh` use the terminal.
 | 04 The plan | Series or standalone, episodes, per day, told by, posts to | `channel create --update …` |
 | 4b The ending | Follow, your link, your product or none; voice + on screen or on screen only; your own line | `channel ending <slug> --ending … --ending-mode … [--ending-line] [--ending-url]` |
 | 05 / 06 Your video skill | A Claude Code skill found on this Mac or pasted (folder or GitHub link), checked; or a built-in look | `skills list`, `looks list`, `channel skill-check <src> --format shorts`, `channel create --update --skill …` |
-| 07 The voice | ElevenLabs (any language, paid) or the free Kokoro narrator (English only) | `voices list`, `voices sample` for Kokoro |
+| 07 The voice | ElevenLabs (any language, paid) or the free Kokoro narrator (English only). Kokoro's six samples are made in one go, in the background, as soon as this screen shows, so play starts at once | `voices list`, `voices sample` for Kokoro |
 | 08 ElevenLabs key | Create a key with Text to Speech, Voices (read) and Voice Generation on; paste it in the Terminal | `auth elevenlabs` (hidden prompt) |
 | 09 Make the narrator | Describe it, hear three takes (three more if you like), keep one | `voices design`, `voices save`, `channel create --update --voice …` |
 | 10 / 10b First story | Series: pick one of three stories (or write your own). Standalone: tick several ideas | `topics propose`, `topics add`, `season draft` (series) |
-| 11 / 11b The sample | Episode one line by line, each line's job (hook, rehook, cliffhanger or payoff + loop, ...), a timeline and the checks | `topics sample --json` (`rows[].role`, `checks`), `season approve` (series), `season revise` for "Change something" |
+| 11 / 11b The sample | Episode one line by line, each line's job (hook, rehook, cliffhanger or payoff + loop, ...), a timeline and the checks. **Change something** makes every line editable in place: save your own words as they are, or tell Claude one change and it keeps the other lines. A series can still rewrite the whole season | `topics sample --json` (`rows[].role`, `checks`), `topics sample --script … [--change …]` for the edits, `season approve` (series), `season revise` for a whole new season |
 | 12 Go live | Connect YouTube, Instagram, Facebook, TikTok, or skip | `account list`, `account connect <platform> --channel <slug>`, `account pick`, `account assign`. Without direct publishing: the built-in Postiz (`publish connect --bundled`) or your own (`publish connect --url`, `auth postiz`) |
 | 12b Telegram | Optional: three switches (video made, posted, needs you), a bot of your own from @BotFather, then scan the QR code and press Start | `notify status`, `auth telegram` (hidden prompt), `notify telegram link --start`, `notify telegram link --wait`, `notify events` |
 | 13 Congrats | Confetti; what you built and what happens next | `up --onboarded`, `channel on`, `status` |

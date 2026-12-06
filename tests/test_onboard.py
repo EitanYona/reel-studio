@@ -618,3 +618,16 @@ def test_install_claude_failure_says_how_to_do_it_by_hand(monkeypatch, tmp_path)
     out = actions.install_claude(tmp_path, runner=lambda *a, **k: Failed())(lambda _l: None)
     assert out["ok"] is False and "resolve host" in out["error"] and "install.sh" in out["hint"]
     assert actions.build("install_claude", {}, tmp_path).func is not None
+
+
+def test_sample_action_passes_the_edited_script_and_the_change(tmp_path):
+    from studio.onboard import actions
+    spec = actions.build("sample", {"slug": "space", "topic": "Venus", "change": "shorter please",
+                                    "script": {"lines": [{"say": "Hook.", "role": "hook", "extra": "x"}]}}, tmp_path)
+    script = next(a for a in spec.argv if a.startswith("--script="))
+    assert '"extra"' not in script and '"say": "Hook."' in script
+    assert "--change=shorter please" in spec.argv
+    plain = actions.build("sample", {"slug": "space", "topic": "Venus", "change": "ignored"}, tmp_path)
+    assert not any(a.startswith(("--script", "--change")) for a in plain.argv)
+    with pytest.raises(ValueError):
+        actions.build("sample", {"slug": "space", "topic": "Venus", "script": {"lines": []}}, tmp_path)

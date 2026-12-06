@@ -112,7 +112,7 @@ async function work(where, title, action, params, opts = {}) {
       const url = lines.map((l) => (l.match(/https:\/\/[^\s"'<>]+/) || [])[0]).filter(Boolean).pop();
       const last = lines.filter((l) => !/please visit the URL above|should have opened at the following URL/i.test(l)).slice(-1)[0];
       w.sub.textContent = (last ? last.slice(0, 140) : opts.sub || "") + (v.seconds > 20 ? `  ·  ${v.seconds} s` : "");
-      if (url && url !== linked) {             // the browser may not open by itself: give the page as a button
+      if (opts.signIn && url && url !== linked) {   // a sign-in (Cloudflare's login) whose browser may not open by itself
         linked = url;
         w.node.querySelector(".t").append(el("a", { class: "ghost sm", href: url, target: "_blank", rel: "noopener", style: "display:inline-block;margin-top:6px;text-decoration:none" }, "Open the page to authorize"));
       }
@@ -311,14 +311,15 @@ function confetti(left, top) {
 // ---- audio (voice samples and takes) -------------------------------------------------------
 let audio = null, playingRow = null;
 function stopAudio() {
-  if (audio) { audio.pause(); audio = null; }
+  if (audio) { audio.removeEventListener("ended", stopAudio); audio.pause(); audio = null; }
   if (playingRow) { playingRow.classList.remove("playing"); const b = playingRow.querySelector(".play"); if (b) b.innerHTML = ICON.play; playingRow = null; }
 }
 function playFile(row, file) {
   const same = playingRow === row;
   stopAudio();
   if (same) return;
-  audio = new Audio(`/voice/${encodeURIComponent(base(file))}`);
+  audio = voiceAudio[file] || new Audio(`/voice/${encodeURIComponent(base(file))}`);
+  audio.currentTime = 0;
   playingRow = row;
   row.classList.add("playing");
   row.querySelector(".play").innerHTML = ICON.stop;
@@ -326,6 +327,44 @@ function playFile(row, file) {
   audio.play().catch(stopAudio);
 }
 function wave() { return el("span", { class: "wave", "aria-hidden": "true" }, [6, 12, 18, 10, 14, 7, 16, 9].map((h) => el("i", { style: `height:${h}px` }))); }
+
+// The free narrator's voices and their samples, fetched once in the background as soon as the voice
+// screen shows: one `voices sample` for all six (each `studio` command starts a container, so one call
+// instead of one per play button), and each MP3 loaded by the browser so play starts at once.
+let kokoroList = null, kokoroSamples = null, kokoroFailed = false;
+const voiceFiles = {}, voiceAudio = {};
+function kokoroVoices() {
+  if (!kokoroList) kokoroList = (S.voices ? Promise.resolve(S.voices) : quick("voices", {}).then((r) => (S.voices = r.voices || [])))
+    .catch((e) => { kokoroList = null; throw e; });
+  return kokoroList;
+}
+function shownVoices(all) {
+  return (all || []).filter((v) => RECOMMENDED_VOICES.includes(v.id)).concat((all || []).filter((v) => !RECOMMENDED_VOICES.includes(v.id))).slice(0, 6);
+}
+function preloadKokoro() {
+  if (kokoroSamples) return kokoroSamples;
+  kokoroSamples = kokoroVoices().then((all) => {
+    const ids = shownVoices(all).map((v) => v.id);
+    return ids.length ? quick("voice_sample", { voices: ids }) : { samples: [] };
+  }).then((r) => {
+    for (const s of r.samples || []) {
+      if (!s.file) continue;
+      voiceFiles[s.voice] = s.file;
+      const au = new Audio(`/voice/${encodeURIComponent(base(s.file))}`);
+      au.preload = "auto";
+      voiceAudio[s.file] = au;
+    }
+    return voiceFiles;
+  }).catch((e) => { kokoroSamples = null; kokoroFailed = true; throw e; });
+  return kokoroSamples;
+}
+async function voiceFile(id) {           // the preloaded sample, or one made now when the preload failed
+  if (!kokoroFailed) { try { await preloadKokoro(); } catch (_) { /* made below */ } }
+  if (voiceFiles[id]) return voiceFiles[id];
+  const f = (((await quick("voice_sample", { voices: [id] })).samples || [])[0] || {}).file;
+  if (f) voiceFiles[id] = f;
+  return f;
+}
 
 // ---- background start of the studio ---------------------------------------------------------
 function startUp() {
@@ -462,6 +501,25 @@ SCREENS.account = () => {
     canResume ? el("button", { class: "linkish", type: "button", onclick: () => pickUp(resume) }, "Pick up where you left off") : null)));
   renderSide("none");
   setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
+  // The studio already has an account (made in the dashboard before this chat): keep it, don't make a second.
+  if (!S.ans.account) quick("account_state", {}).then((r) => {
+    const emails = (r && r.emails) || [];
+    if (!emails.length || !live(gen) || S.ans.account) return;
+    const form = $("main").querySelector("form.signup");
+    const rows = [emailRow, pwRow, pw2Row];
+    const keep = el("button", { class: "go", type: "button" }, "Continue", el("kbd", {}, "↵"));
+    const other = el("button", { class: "linkish", type: "button" }, "Use another email or a new password");
+    const box = el("div", { class: "note", role: "status" }, "Your studio already has an account: ", el("b", {}, emails.join(", ")),
+      ". Sign in with it on your studio's address; there's no need to make another.");
+    keep.onclick = () => { S.ans.account = emails[0]; save(); afterAccount(); };
+    other.onclick = () => { box.remove(); keep.remove(); other.remove(); rows.forEach((n) => { n.hidden = false; }); btn.hidden = false; btn.disabled = false; email.focus(); };
+    rows.forEach((n) => { n.hidden = true; });
+    btn.hidden = true;
+    btn.disabled = true;                 // Enter on the page must not send the empty form
+    form.querySelector("h1").textContent = "Your studio account";
+    btn.before(box, keep, other);
+    keep.focus();
+  }).catch(() => { /* the stack isn't running yet: the form is right */ });
   async function submit() {
     holder.querySelectorAll(".err").forEach((n) => n.remove());
     const e = email.value.trim(), p1 = pw.value, p2 = pw2.value;
@@ -902,13 +960,14 @@ SCREENS.voice = () => {
   const english = !a.language || a.language.startsWith("en");
   let pick = a.voiceWay || (english ? "kokoro" : "eleven");
   if (!english) pick = "eleven";
+  if (english) preloadKokoro().catch(() => { /* tried again on the voices screen */ });
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button", disabled: disabled || null,
     onclick: () => { a.voiceWay = id; SCREENS.voice(); } }, el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)),
     el("span", { class: "badge" }, badge));
   screen({ q: "Who narrates your videos?", help: "You can change the voice later, per channel.",
     body: [el("div", { class: "opts" },
       opt("eleven", "A voice made for you, with ElevenLabs", "Describe the voice, pick from three takes. Paid, with your own ElevenLabs account.", "Any language"),
-      opt("kokoro", "The free narrator", english ? "Kokoro, runs on this Mac. Stock voices, English only." : "Kokoro speaks English only, and this channel isn't in English.", "Free", !english)),
+      opt("kokoro", "The free narrator", english ? "Kokoro, runs with your studio. Stock voices, English only." : "Kokoro speaks English only, and this channel isn't in English.", "Free", !english)),
     el("div", { class: "tip" }, el("b", {}, "TIP"), "Making videos in Spanish, Hebrew or French? ElevenLabs is the only way.")],
     primary: { label: "Continue", fn: async () => {
       a.voiceWay = pick;
@@ -924,16 +983,17 @@ SCREENS.kokoro = () => {
   const gen = S.gen;
   const list = el("div", { class: "opts" });
   const draw = () => {
-    const vs = (S.voices || []).filter((v) => RECOMMENDED_VOICES.includes(v.id)).concat((S.voices || []).filter((v) => !RECOMMENDED_VOICES.includes(v.id))).slice(0, 6);
+    const vs = shownVoices(S.voices);
     list.replaceChildren(...vs.map((v) => {
       const row = el("div", { class: "voice" + (a.voice === v.id ? " sel" : "") });
-      const play = el("button", { class: "play", type: "button", "aria-label": `Play ${v.name}`, html: ICON.play, onclick: async (e) => {
+      const ready = !!voiceFiles[v.id] || kokoroFailed;
+      const play = el("button", { class: "play" + (ready ? "" : " loading"), type: "button", "aria-label": ready ? `Play ${v.name}` : `Play ${v.name} (loading)`,
+        "aria-busy": ready ? null : "true", html: ICON.play, onclick: async (e) => {
         e.stopPropagation();
         if (playingRow === row) return stopAudio();
         play.disabled = true;
         try {
-          const r = await quick("voice_sample", { voices: [v.id] });
-          const f = ((r.samples || [])[0] || {}).file;
+          const f = await voiceFile(v.id);
           if (f && live(gen)) playFile(row, f);
         } catch (err) { errBox(holder, err); }
         play.disabled = false;
@@ -949,12 +1009,20 @@ SCREENS.kokoro = () => {
     setPrimary("Saving…", null, true);
     try { await saveChannel(holder, "Saving the voice"); go("story"); } catch (e) { errBox(holder, e); draw(); }
   };
-  const { holder } = screen({ q: "Pick the free narrator's voice.", help: "Press play to hear each one. Kokoro runs on this Mac and costs nothing.",
+  const { holder } = screen({ q: "Pick the free narrator's voice.", help: "Press play to hear each one. Kokoro runs with your studio and costs nothing.",
     body: [list], primary: { label: "Pick a voice", disabled: true, fn: next } });
   draw();
-  if (!S.voices) (async () => {
-    try { S.voices = (await work(holder, "Getting the voices", "voices", {})).voices || []; } catch (e) { errBox(holder, e, [["Try again", () => SCREENS.kokoro()]]); return; }
-    if (live(gen)) draw();
+  (async () => {
+    if (!S.voices) {
+      const w = waitRow("Getting the voices");
+      holder.append(w.node);
+      try { await kokoroVoices(); } catch (e) { w.node.remove(); errBox(holder, e, [["Try again", () => SCREENS.kokoro()]]); return; } finally { w.node.remove(); }
+      if (live(gen)) draw();
+    }
+    try { await preloadKokoro(); } catch (_) { /* each play button makes its own sample then */ }
+    if (!live(gen)) return;
+    if (!playingRow) return draw();
+    list.querySelectorAll(".play.loading").forEach((b) => { b.classList.remove("loading"); b.removeAttribute("aria-busy"); });
   })();
 };
 
@@ -1141,9 +1209,61 @@ SCREENS.sample = () => {
     setPrimary("Looks good", approve);
     renderSide("checks");
   };
+  // "Change something": the lines become editable in place. Save keeps the edits as they are; a note
+  // for Claude changes only that and keeps the other lines (the writer gets the sample as its draft).
+  const editBase = () => {
+    const rows = S.sample.rows || [], lines = (S.sample.script && S.sample.script.lines) || [];
+    return rows.map((x, i) => ({ ...(lines.length === rows.length ? lines[i] : {}), say: x.say, screen: x.screen || "", beat: x.beat || "", role: x.role }));
+  };
   const change = () => {
-    if (!series) { S.sample = null; return back(); }
-    const notes = el("input", { class: "inp", placeholder: "What should change? For example: make the major the hero", "aria-label": "What should change" });
+    if ($("main").querySelector(".edit-sample")) return;
+    const base = editBase();
+    const fit = (t) => { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; };
+    const boxes = [];
+    holder.querySelectorAll(".ln").forEach((ln, i) => {
+      const say = ln.querySelector(".say");
+      if (!say || !base[i]) return;
+      const t = el("textarea", { class: "say-edit", rows: 1, "aria-label": `Line ${i + 1}, ${ROLE[base[i].role] || base[i].role}` });
+      t.value = base[i].say;
+      t.addEventListener("input", () => fit(t));
+      say.replaceWith(t);
+      boxes.push([i, t]);
+      setTimeout(() => fit(t), 0);
+    });
+    const ask = el("input", { class: "inp", placeholder: "Or tell Claude what to change. For example: a stronger hook", "aria-label": "What Claude should change" });
+    const edited = () => {
+      const lines = base.map((b) => ({ ...b }));
+      for (const [i, t] of boxes) lines[i].say = t.value.trim();
+      return { title: (S.sample.script && S.sample.script.title) || undefined, lines };
+    };
+    const run = async (withClaude) => {
+      const script = edited();
+      if (!script.lines.some((l) => l.say)) return errBox(holder, { error: "Keep at least one line." });
+      if (withClaude && !ask.value.trim()) return ask.focus();
+      box.remove();
+      try {
+        const topic = series ? ((S.bible && (S.bible.logline || S.bible.premise)) || a.story) : a.story;
+        const r = await work(holder, withClaude ? "Claude is changing just that" : "Saving your edits", "sample",
+          { slug: S.slug, topic, standalone: !series || undefined, script, change: withClaude ? ask.value.trim() : undefined },
+          withClaude ? { sub: "The other lines stay as they are.", img: "clap" } : {});
+        if (!live(gen)) return;
+        S.sample = r;
+        save();
+        show(r);
+      } catch (err) { errBox(holder, err); holder.append(box); }
+    };
+    const box = el("form", { class: "edit-sample", onsubmit: (e) => { e.preventDefault(); run(!!ask.value.trim()); } },
+      el("p", { class: "note" }, "Click any line to change its words. Empty a line to remove it."),
+      el("div", { class: "row", style: "flex-wrap:nowrap;gap:8px" }, ask, el("button", { class: "ghost sm", type: "button", onclick: () => run(true) }, "Ask Claude")),
+      el("div", { class: "row", style: "gap:8px;margin-top:10px" },
+        el("button", { class: "go sm", type: "button", onclick: () => run(false) }, "Save my edits"),
+        el("button", { class: "back", type: "button", onclick: () => show(S.sample) }, "Cancel"),
+        series ? el("button", { class: "back", type: "button", onclick: () => { box.remove(); reviseSeason(); } }, "Rewrite the whole season instead") : null));
+    holder.append(box);
+    if (boxes[0]) boxes[0][1].focus();
+  };
+  const reviseSeason = () => {
+    const notes = el("input", { class: "inp", placeholder: "What should change in the season? For example: make the major the hero", "aria-label": "What should change" });
     const row = el("form", { class: "row", style: "margin-top:14px;flex-wrap:nowrap", onsubmit: async (e) => {
       e.preventDefault();
       if (!notes.value.trim()) return;
@@ -1294,7 +1414,7 @@ function connectSetup(body, plat, chk, ready, cancel) {
     errBox(holder, r || {});
   };
   const run = async (title, action, params, sub) => {
-    try { await work(holder, title, action, params, { sub, img: "read" }); await recheck(); }
+    try { await work(holder, title, action, params, { sub, img: "read", signIn: action === "tunnel_auto" }); await recheck(); }
     catch (e) { errBox(holder, e); }
   };
   const row = (...kids) => el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, ...kids);

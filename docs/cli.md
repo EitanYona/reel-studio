@@ -937,16 +937,18 @@ Researches first when the channel has no research.md. Prints the ideas; --add ap
 
 Write a sample script for a topic, as the channel's writer would.
 
-Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and writes sample-script.md in the channel folder. Nothing is queued, voiced or posted.
+Uses the channel's own writer prompt (a series: its outline, then episode one). Prints it and writes sample-script.md in the channel folder. Nothing is queued, voiced or posted. --script with the sample as JSON keeps your own edits (no Claude call); add --change to have Claude change only that and keep the other lines.
 
 ```sh
-./studio.sh topics sample <channel> <topic>...
+./studio.sh topics sample <channel> <topic>... [options]
 ```
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
 | `channel` | yes |  |  | channel |
 | `topic` | yes |  |  | topic text |
+| `--script` |  |  |  | the sample as it is now, edited or not, as JSON: {"title", "lines": [{"say", "screen", ...}]} |
+| `--change` |  |  |  | what Claude should change in --script (it keeps the rest) |
 
 ### topics move
 
