@@ -728,8 +728,8 @@ def cmd_channel_edit(args, out: Out) -> int:
     if args.platforms is not None:
         plats = [p.strip().lower() for p in args.platforms.split(",") if p.strip()]
         bad = [p for p in plats if p not in PLATFORM_NAMES]
-        if bad or not plats:
-            raise CliError(f"bad --platforms {args.platforms!r}", f"a comma list of {', '.join(PLATFORM_NAMES)}")
+        if bad:   # an empty list is allowed: the channel posts nowhere (its videos wait unposted)
+            raise CliError(f"bad --platforms {args.platforms!r}", f"a comma list of {', '.join(PLATFORM_NAMES)}, or \"\" for none")
     texts = {"name": args.name, "niche": args.niche, "audience": args.audience, "idea": args.idea}
     for k, v in texts.items():
         if v is not None and k != "idea" and not v.strip():
@@ -1480,7 +1480,7 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--per-day", type=int, help="videos a day (shorts, series)")
     p.add_argument("--per-week", type=int, help="videos a week (long)")
     p.add_argument("--days-ahead", type=int, help="days of posting times planned ahead, 1 to 30")
-    p.add_argument("--platforms", help="comma list: youtube,tiktok,instagram,facebook")
+    p.add_argument("--platforms", help="comma list: youtube,tiktok,instagram,facebook (\"\" = post nowhere)")
     p.add_argument("--lines", metavar="MIN-MAX", help="script length in lines, e.g. 4-7")
     p.add_argument("--review-rounds", type=int, help="times the reviewer may send a script back, 0 to 5")
     p.add_argument("--max-seconds", type=int, help="longest video in seconds, 10 to 900 (a longer narration is cut)")

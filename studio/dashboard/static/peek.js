@@ -430,7 +430,6 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
         return [...head("Connections", "Where this channel's videos are posted."),
           ...PLATS.map(([id, name]) => row(name, f.platforms.includes(id) ? "Videos go here." : "Not posting here.", toggle(f.platforms.includes(id), (on) => {
             const next = on ? [...f.platforms, id] : f.platforms.filter((x) => x !== id);
-            if (!next.length) { say("Keep at least one platform", "err"); return; }
             local(() => { f.platforms = next; edit(["--platforms", next.join(","), ...fmtArgs]); });
           }, `Post to ${name}`)))];
       }
@@ -454,7 +453,7 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
       };
       return [h("div", { class: "conhead" }, h("div", {}, ...head("Connections", `${plats.length} of ${PLATS.length} platforms. Sign in once per login; that login is then ready for every channel.`)),
           h("button", { class: "btn primary", onclick: () => openConnect(null) }, "+ Connect a platform")),
-        h("div", { class: "connlist" }, plats.length ? plats.flatMap(rowsFor) : h("div", { class: "conn dim" }, "Not posting anywhere yet. Connect a platform to start.")),
+        h("div", { class: "connlist" }, plats.length ? plats.flatMap(rowsFor) : h("div", { class: "conn dim" }, "Not posting anywhere. Finished videos wait unposted until you connect a platform.")),
         h("p", { class: "sintro" }, "Logins live in Settings › Connections. Signing out a login there marks its platforms red on every channel that uses it.")];
     };
     const pauseAcct = (a) => local(() => {
@@ -467,12 +466,11 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
     const removePlat = async (p) => {
       const f = F(), mine = accounts.filter((a) => a.platform === p);
       const next = (f.platforms || []).filter((x) => x !== p);
-      if (!next.length && !mine.length) { say("Keep at least one platform", "err"); return; }
       say("Saving…", "busy");
       for (const a of mine) await post(`/api/accounts/${a.id}/unassign`, { channel: slug }).catch((e) => toast(e.message, { err: true }));
       anyChange = true;
       await reloadAccounts();
-      if (next.length) setPlatforms(next); else say("Saved. It stays listed: a channel keeps at least one platform.", "ok");
+      setPlatforms(next);
       show(current);
     };
     // the modal: pick a platform, then an account from the logins you already have
@@ -513,7 +511,11 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
       const signIn = async () => {
         let r = null;
         try { r = await post("/api/accounts/connect", { platform: plat, channel: slug }); }
-        catch (e) { toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return; }
+        catch (e) {
+          // first time on this platform: your own developer app is missing, so show the setup guide (as Settings › Connections does)
+          if (e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") { if (await appGuide(plat, e.data)) return signIn(); return; }
+          toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
+        }
         if (r?.url) window.open(r.url, "_blank", "noopener");
         signing = true; draw();
         const before = new Set(allAccounts.map((a) => a.id));
