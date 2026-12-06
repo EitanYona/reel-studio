@@ -160,7 +160,7 @@ function popCard(anchor, ...kids) {
   place(el, r.right + 8 + 320 > innerWidth ? r.left - 328 : r.right + 8, r.top);
   return el;
 }
-document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .card-pop, .veil")) closePops(); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu, .card-pop, .veil, .sel")) closePops(); });   // .sel: the card that just opened one
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
 
 // ---------- actions (needs, cards) ----------
@@ -329,7 +329,7 @@ function linesTab(d) {
         cell(mine("production"), (v) => h("button", { class: "item", onclick: (e) => makingCard(e.currentTarget, v) }, h("span", { class: "t" }, v.title),
           h("span", { class: "m" }, (STAGE_WORDS[v.stage] || v.stage).toLowerCase(), v.job?.status === "running" ? "· working" : v.job?.status === "waiting" ? "· waiting" : ""),
           h("span", { class: "bar" }, h("i", { style: `width:${Math.round(((v.stage_index || 0) + (v.job?.status === "running" ? .5 : 0)) / Math.max(1, (v.stages || []).length) * 100)}%` })))),
-        cell(mine("ready").concat(mine("attention").filter((v) => v.id)), (v) => h("button", { class: "item", onclick: (e) => v.kind ? needCardFor(e.currentTarget, v) : readyCard(e.currentTarget, v) },
+        cell(mine("ready").concat(mine("attention").filter((v) => v.id)), (v) => h("button", { class: "item", onclick: (e) => v.kind ? needCardFor(e.currentTarget, v) : RS.openPeek({ video: v.id }) },
           h("span", { class: "t" }, v.title), h("span", { class: "m" }, v.kind ? tag("needs_you") : "ready", v.waiting && !v.kind ? `· ${v.waiting}` : ""))),
         cell(mine("scheduled"), (v) => h("button", { class: "item", onclick: () => RS.openPeek({ video: v.id }) }, h("span", { class: "t" }, v.title), h("span", { class: "m" }, when(v.slot_at)))),
         cell(mine("live"), (v) => h("button", { class: "item live", onclick: () => RS.openPeek({ video: v.id }) }, h("span", { class: "t" }, v.title), h("span", { class: "m" }, `live · ${clock(v.slot_at)}`)), 3)]);
@@ -373,16 +373,11 @@ async function stopVideo(id, title) {
   await attempt(() => run(["story", "stop", String(id)]), "Stopped.");
   refresh();
 }
-function readyCard(anchor, v) {
-  popCard(anchor, h("h4", {}, h("a", { href: "#", onclick: (e) => { e.preventDefault(); RS.openPeek({ video: v.id }); } }, v.title)),
-    h("p", { class: "meta" }, `${chName(v.channel)} · made ${v.finished ? when(v.finished) : ""}`), h("p", { class: "small" }, v.waiting || ""),
-    h("div", { class: "acts" }, h("button", { class: "btn primary", onclick: () => bookStory(v.id, "next") }, "Book the next free time"),
-      h("button", { class: "btn", onclick: () => RS.openPeek({ video: v.id }) }, "Open")));
-}
 async function bookStory(storyId, when) {
   await attempt(() => run(["post", "book", `story:${storyId}`, "--to", when]), (r) => `Booked for ${r.local || "the next free time"}.`);
   refresh();
 }
+RS.bookStory = bookStory;
 function needCardFor(anchor, v) {
   const n = (RS.data.needs || []).find((x) => x.story_id === v.id);
   if (!n) return RS.openPeek({ video: v.id });

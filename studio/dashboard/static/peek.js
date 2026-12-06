@@ -37,6 +37,7 @@ function videoPanel(v, opts) {
     scriptBox(v), timeline(v),
     v.caption ? sec("Caption", h("p", { style: "white-space:pre-wrap" }, v.caption)) : null,
     h("div", { class: "peekfoot" }, v.video ? h("a", { class: "btn", href: `${v.video}?download=1`, download: true }, "Download") : null,
+      v.bucket === "ready" && !held ? h("button", { class: "btn primary", onclick: async () => { await RS.bookStory(v.id, "next"); reopen(); } }, "Book the next free time") : null,
       v.status === "active" ? h("button", { class: "btn", onclick: () => RS.stopVideo(v.id, v.title) }, "Stop making it") : null));
   if (opts.focus === "script") setTimeout(() => { const d = box.querySelector("[data-k=script]"); if (d) { d.open = true; d.scrollIntoView({ block: "start" }); } }, 0);
   return box;
