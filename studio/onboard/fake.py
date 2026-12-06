@@ -382,6 +382,19 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
                 "episodes": 10, "bible": BIBLE}
     if name == "season_approve":
         return {"ok": True, "channel": s, "season": 1, "approved": True}
+    if name == "sample" and isinstance(p.get("script"), dict):   # the sample edited by hand, maybe + a change
+        lines = [ln for ln in p["script"].get("lines") or [] if isinstance(ln, dict) and str(ln.get("say") or "").strip()]
+        change = str(p.get("change") or "").strip()
+        if change and lines:                                       # stand-in for Claude: only the first line changes
+            lines[0] = {**lines[0], "say": f"{lines[0]['say']} ({change})"}
+        rows, t = [], 0
+        for ln in lines:
+            rows.append({"role": ln.get("role") or "picture", "beat": ln.get("beat") or "", "say": ln["say"],
+                         "screen": ln.get("screen") or "", "at": t, "time": f"0:{t:02d}"})
+            t += max(1, round(len(ln["say"].split()) / 2.6))
+        return {"ok": True, "channel": s, "script": {"title": p["script"].get("title") or "", "lines": lines},
+                "seconds": t, "rows": rows, "checks": {"hook_s": 3, "rehooks": [], "longest_gap_s": 8,
+                                                       "ending": "payoff_loop", "seconds": t, "ok": True}}
     if name == "sample":
         base = SAMPLE_STANDALONE if p.get("standalone") else SAMPLE_SERIES    # the real command reads the channel
         return {"ok": True, "channel": s, "script": {"title": base["title"]}, "seconds": base["seconds"],
@@ -410,6 +423,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         return {"ok": True, "email": email}
     if name == "studio_address":
         return {"ok": True, "url": "https://studio.example.com" if CONNECT.get("tool") == "cloudflare" else None}
+    if name == "account_state":
+        return {"ok": True, "emails": [CONNECT["account"]] if CONNECT.get("account") else []}
     if name == "account_held":
         return {"ok": True, "held": bool(CONNECT.get("account"))}
     if name == "tunnel_auto":

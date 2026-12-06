@@ -228,6 +228,45 @@ def test_sample_for_a_series_channel(repo, capsys):  # noqa: F811
     assert "(4 episodes)" in text and "This is episode one." in text
 
 
+def test_sample_edited_by_hand_is_kept_without_claude(repo, capsys):  # noqa: F811
+    ch = _make(capsys, "space", "--niche", "space facts", "--audience", "teens")
+    llm = FakeLLM()
+    llm.complete_json = lambda **kw: pytest.fail("no Claude call for a hand edit")
+    base = {"title": "Venus", "lines": [{"say": "  My own   hook ", "role": "hook", "beat": "Hook", "screen": "Hook"},
+                                        {"say": "", "role": "picture"}, {"say": "The end.", "role": "payoff"}]}
+    r = topics.sample({}, ch, "Venus", llm=llm, base=base)
+    assert r["outline"] is None and [ln["say"] for ln in r["script"]["lines"]] == ["My own hook", "The end."]
+    with pytest.raises(ValueError, match="no lines"):
+        topics.edited_script({"lines": [{"say": " "}]})
+
+
+def test_sample_change_keeps_the_other_lines(repo, capsys):  # noqa: F811
+    ch = _make(capsys, "space", "--niche", "space facts", "--audience", "teens")
+    llm = FakeLLM()
+    seen = []
+    orig = llm.complete_json
+    llm.complete_json = lambda **kw: (seen.append(kw), orig(**kw))[1]
+    base = {"lines": [{"say": "Venus spins the wrong way.", "role": "hook"}, {"say": "Nobody knows why.", "role": "payoff"}]}
+    topics.sample({}, ch, "Venus", llm=llm, base=base, change="a scarier hook")
+    assert len(seen) == 1
+    assert "The creator asked for this change: a scarier hook" in seen[0]["prompt"]
+    assert "Keep every other line word for word" in seen[0]["prompt"]
+    assert "Venus spins the wrong way." in seen[0]["prompt"]
+
+
+def test_cli_sample_with_script_and_change(repo, capsys):  # noqa: F811
+    _make(capsys, "space", "--niche", "space facts", "--audience", "teens")
+    script = '{"lines": [{"say": "Edited hook.", "role": "hook"}, {"say": "Edited end.", "role": "payoff"}]}'
+    rc, data, _ = run(capsys, "topics", "sample", "space", "Venus", "--script", script, "--json")
+    assert rc == 0, data
+    assert [r["say"] for r in data["rows"]] == ["Edited hook.", "Edited end."]
+    assert "Edited hook." in (repo / "channels/space/sample-script.md").read_text()
+    rc, data, _ = run(capsys, "topics", "sample", "space", "Venus", "--change", "shorter", "--json")
+    assert rc == 1 and "--script" in data["error"]
+    rc, data, _ = run(capsys, "topics", "sample", "space", "Venus", "--script", "{}", "--json")
+    assert rc == 1 and "lines" in data["error"]
+
+
 def test_sample_needs_a_script_stage(tmp_path):
     ch = channel(tmp_path, pipeline=[{"stage": "voice"}])
     with pytest.raises(ValueError, match="no script stage"):

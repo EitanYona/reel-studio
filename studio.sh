@@ -511,6 +511,21 @@ onboarded_before() {
   return 1
 }
 
+# The account the setup chat made (email + scrypt hash only, .studio-account): saved in the database as
+# soon as the stack is up, not after doctor, so the dashboard never offers to make another one meanwhile.
+import_held_account() {
+  [ -f .studio-account ] || return 0
+  local i
+  for i in 1 2 3; do
+    if docker compose run --rm -T orchestrator users import --json < .studio-account >/dev/null 2>&1; then
+      rm -f .studio-account; say "your account is ready: sign in with it on your studio's address"; return 0
+    fi
+    [ "$i" = 3 ] || sleep 3
+  done
+  say "warning: could not save your account yet; ./studio.sh up tries again"
+  return 1
+}
+
 host_up() {
   # checked before need_env, so a new install is sent to setup instead of "run init first"
   if ! has_flag --onboarded "$@" && ! onboarded_before; then
@@ -532,6 +547,7 @@ host_up() {
   fi
   say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   docker compose up -d --build 1>&2 || fail "docker compose up failed" "see the output above"
+  import_held_account || true
   if uses_skill; then gpu_reach_check; fi
   say "waiting for doctor (up to 5 minutes)..."
   local tmp i rc=1 flag=""
@@ -546,11 +562,7 @@ host_up() {
   rm -f "$tmp"
   if [ "$JSON" = 0 ] && [ "$rc" = 0 ]; then echo "reel-studio is running: ./studio.sh status"; echo "Dashboard: $(dashboard_url)"; fi
   if [ "$rc" = 0 ] && has_flag --onboarded "$@"; then touch .setup-done; fi   # setup ran: later plain ups are allowed
-  if [ "$rc" = 0 ] && [ -f .studio-account ]; then   # the account the setup chat made (email + hash only)
-    if docker compose run --rm -T orchestrator users import --json < .studio-account >/dev/null 2>&1; then
-      rm -f .studio-account; say "your account is ready: sign in with it on your studio's address"
-    else say "warning: could not save your account yet; ./studio.sh up tries again"; fi
-  fi
+  import_held_account || true                         # once more, if the first try came too early
   return "$rc"
 }
 

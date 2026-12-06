@@ -280,3 +280,22 @@ def test_held_account_saved_now_when_the_stack_runs(tmp_path):
     (tmp_path / auth.HELD).write_text("{}")
     assert actions.import_now(tmp_path, runner=lambda argv, **kw: R(0, "")) is False   # stack not running
     assert (tmp_path / auth.HELD).exists()                                              # `up` imports it later
+
+
+def test_setup_sees_an_account_made_in_the_dashboard(tmp_path):
+    from studio.onboard import actions
+
+    class R:
+        def __init__(self, rc=0, out=""):
+            self.returncode, self.stdout = rc, out
+
+    def running(argv, **kw):
+        if "ps" in argv:
+            return R(0, "abc123\n")
+        assert argv[-4:] == ["studio", "users", "list", "--json"]
+        return R(0, 'log line\n{"ok": true, "users": [{"email": "me@example.com"}]}\n')
+
+    assert actions.studio_accounts(tmp_path, runner=running) == {"ok": True, "emails": ["me@example.com"]}
+    assert actions.studio_accounts(tmp_path, runner=lambda argv, **kw: R(0, ""))["emails"] is None   # not running
+    broken = lambda argv, **kw: R(0, "abc\n") if "ps" in argv else R(0, "not json")  # noqa: E731
+    assert actions.studio_accounts(tmp_path, runner=broken)["emails"] is None

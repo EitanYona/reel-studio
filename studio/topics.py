@@ -441,10 +441,41 @@ def propose(settings: dict[str, Any], channel: dict[str, Any], count: int = 3,
     return out[: int(count)]
 
 
+MAX_SAMPLE_LINES = 40
+
+
+def edited_script(data: Any) -> dict[str, Any]:
+    """A sample script the creator edited by hand (or wants changed): {title, lines: [{say, screen,
+    beat, role, speaker}]}, checked and trimmed to the fields a script has. ValueError when it isn't one."""
+    if not isinstance(data, dict) or not isinstance(data.get("lines"), list):
+        raise ValueError("the script needs a list of lines")
+    lines = []
+    for ln in data["lines"][:MAX_SAMPLE_LINES]:
+        if not isinstance(ln, dict):
+            raise ValueError("each line is an object with `say`")
+        say = re.sub(r"\s+", " ", str(ln.get("say") or "")).strip()
+        if not say:
+            continue                                   # an emptied line is a removed line
+        if len(say) > 600:
+            raise ValueError("a line is too long (at most 600 characters)")
+        line = {"say": say, "screen": str(ln.get("screen") or "")[:200]}
+        for k in ("beat", "role", "speaker"):
+            if ln.get(k):
+                line[k] = str(ln[k])[:80]
+        lines.append(line)
+    if not lines:
+        raise ValueError("the script has no lines left")
+    return {**({"title": str(data["title"])[:200]} if data.get("title") else {}), "lines": lines}
+
+
 def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=None,
-           progress=None) -> dict[str, Any]:
+           progress=None, base: dict[str, Any] | None = None, change: str = "") -> dict[str, Any]:
     """A sample script for `topic`, written with the channel's own writer prompt (a series: the
-    outline first, then episode one). Returns {script, outline}; nothing is queued or voiced."""
+    outline first, then episode one). Returns {script, outline}; nothing is queued or voiced.
+    `base` (the sample as it is, maybe edited by hand) with `change`: Claude changes only what the
+    creator asked and keeps the rest; `base` alone is kept as it is (no Claude call)."""
+    if base is not None and not change.strip():
+        return {"script": edited_script(base), "outline": None}
     from studio import stages
     from studio.config import channel_view
     if llm is None:
@@ -499,6 +530,11 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
         episodes = int((channel.get("series") or {}).get("episodes", 3))
         outline = call(o, {**values, "episodes": episodes}, stages.OUTLINE_SCHEMA)
         values.update(stages.series_values(outline, 1, clean(topic)))
+    if base is not None:                          # change the sample the creator has, not a new one
+        import json
+        values["notes"] = (f"- The creator asked for this change: {clean(change)[:600]}\n"
+                           "- Change only what that asks. Keep every other line word for word, in the same order.")
+        values["script_json"] = json.dumps(edited_script(base), ensure_ascii=False, indent=2)
     script = call(entry, values, _with_beats(stages.script_schema(channel)), BEAT_NOTE)
     return {"script": script, "outline": outline}
 

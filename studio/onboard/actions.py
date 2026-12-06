@@ -362,6 +362,26 @@ def import_now(root: Path, runner: Callable[..., Any] = subprocess.run) -> bool:
     return True
 
 
+def studio_accounts(root: Path, runner: Callable[..., Any] = subprocess.run) -> Dict[str, Any]:
+    """The emails that can already sign in, when the stack runs (the account may have been made in the
+    dashboard first): the setup chat then offers to keep it instead of making a second one.
+    `emails` is None when that can't be known (the stack isn't running yet)."""
+    import json
+    try:
+        up = runner(["docker", "compose", "ps", "--status", "running", "-q", "orchestrator"], cwd=root,
+                    capture_output=True, text=True, timeout=20)
+        if up.returncode != 0 or not up.stdout.strip():
+            return {"ok": True, "emails": None}
+        done = runner(["docker", "compose", "exec", "-T", "orchestrator", "studio", "users", "list", "--json"],
+                      cwd=root, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if done.returncode != 0:
+            return {"ok": True, "emails": None}
+        users = json.loads((done.stdout or "").strip().splitlines()[-1]).get("users") or []
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError, AttributeError):
+        return {"ok": True, "emails": None}
+    return {"ok": True, "emails": [str(u.get("email")) for u in users if isinstance(u, dict) and u.get("email")]}
+
+
 def hostname(params: Dict[str, Any], key: str) -> str:
     v = re.sub(r"^https?://", "", str(params.get(key) or "").strip().lower()).rstrip("/")
     if not HOSTNAME.match(v):
@@ -524,6 +544,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(func=account_hold(root, str(p.get("email") or ""), str(p.get("password") or "")))
     if name == "studio_address":        # where the studio opens with the account (`tunnel auto` on Cloudflare)
         return Spec(func=studio_address(root))
+    if name == "account_state":         # an account made before setup (in the dashboard): keep it
+        return Spec(func=lambda note: studio_accounts(root))
     if name == "account_held":
         return Spec(func=lambda note: {"ok": True, "held": (root / ".studio-account").is_file()})
     if name == "up":
@@ -638,8 +660,18 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("season", "revise", slug(p), "--notes", text(p, "notes", 800)))
     if name == "season_approve":
         return Spec(studio("season", "approve", slug(p)))
-    if name == "sample":
-        return Spec(studio("topics", "sample", slug(p), text(p, "topic", 600)), parse=sample_rows)
+    if name == "sample":                # a new sample, or the one on screen edited by hand (+ a change for Claude)
+        argv = ["topics", "sample", slug(p), text(p, "topic", 600)]
+        if p.get("script") is not None:
+            from studio import topics
+            script = json.dumps(topics.edited_script(p.get("script")), ensure_ascii=False)
+            if len(script) > 24000:
+                raise ValueError("the script is too long")
+            argv.append(f"--script={script}")
+            change = text(p, "change", 600, required=False)
+            if change:
+                argv.append(f"--change={change}")
+        return Spec(studio(*argv), parse=sample_rows)
     if name == "channel_on":
         return Spec(studio("channel", "on", slug(p)))
     # -- go live (12): accounts connected directly, or Postiz while publishing is not direct
