@@ -712,7 +712,7 @@ Writes publish.auto (--auto: videos are scheduled by themselves; --hold: each wa
 
 Check a video skill before a channel uses it (host).
 
-Runs on your computer. Checks: skill_md (SKILL.md readable), agent_workers (Docker can run them), format (the skill speaks of the format's shape), follows_folder (whether later edits reach the next video). --json: {"passed", "skill", "checks": [{name, ok, detail, fix, required}]}.
+Runs on your computer. Checks: skill_md (SKILL.md readable), agent_workers (Docker can run them), agent_login (a Claude token or API key in .env for the workers), format (the skill speaks of the format's shape), follows_folder (whether later edits reach the next video). --json: {"passed", "skill", "checks": [{name, ok, detail, fix, required}]}.
 
 ```sh
 ./studio.sh channel skill-check <source> [options]

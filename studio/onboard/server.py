@@ -15,8 +15,10 @@ another channel (no machine check, no Claude or key steps; the accounts already 
 Only the actions in onboard/actions.py run, each as a fixed `./studio.sh` command line built from
 checked parameters; nothing from the page reaches a shell. No key is ever typed in the page: API keys
 and the Telegram bot token are asked by `./studio.sh auth ...`'s hidden prompt in the terminal
-(actions.key_in_terminal). No Claude token is captured at all: the user logs in to their own `claude`
-and `auth claude-code` only reports whether that login works.
+(actions.key_in_terminal). The page never captures a Claude token: the user logs in to their own
+`claude` and `auth claude-code` only reports whether that login works. A skill channel's agent workers
+can't use that login, so for them the skill screen asks for a `claude setup-token` token the same way
+as an API key: in the terminal's hidden prompt (`./studio.sh auth claude`), saved in .env.
 It listens on 127.0.0.1 only and refuses requests whose Host is not localhost (DNS rebinding).
 
 `--fake` (or SETUP_FAKE=1) runs nothing: every action is still checked by actions.build, then

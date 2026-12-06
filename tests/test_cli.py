@@ -120,7 +120,24 @@ def test_auth_from_env_sets_secret_and_provider(repo, capsys, monkeypatch):
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE_TOKEN and env["LLM_PROVIDER"] == "claude-code"
     monkeypatch.setenv("MY_TOKEN", API_KEY)
     rc, data, _ = run(capsys, "auth", "claude", "--from-env", "MY_TOKEN", "--json")
-    assert any("auth key" in w for w in data["warnings"])            # warns, still saves
+    assert rc == 1 and "API key" in data["error"] and "auth key" in data["hint"]     # refused, not saved
+    monkeypatch.setenv("MY_TOKEN", CLAUDE_TOKEN[13:])                 # a paste that lost its start
+    rc, data, cap = run(capsys, "auth", "claude", "--from-env", "MY_TOKEN", "--json")
+    assert rc == 1 and "sk-ant-oat01-" in data["error"] and CLAUDE_TOKEN[13:] not in cap.out + cap.err
+    assert envfile.read(repo / ".env")["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE_TOKEN   # the good one stays
+
+
+def test_auth_claude_asks_again_until_the_token_is_whole(repo, capsys, monkeypatch):
+    run(capsys, "init")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    pastes = iter([CLAUDE_TOKEN[20:], API_KEY, CLAUDE_TOKEN])
+    monkeypatch.setattr(cli_setup, "_read_hidden", lambda label: next(pastes))
+    rc, data, cap = run(capsys, "auth", "claude", "--json")
+    assert rc == 0 and envfile.read(repo / ".env")["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE_TOKEN
+    assert cap.err.count("Not saved") == 2 and CLAUDE_TOKEN[20:] not in cap.err
+    pastes = iter([CLAUDE_TOKEN[20:]] * cli_setup.CLAUDE_TOKEN_TRIES)
+    rc, data, _ = run(capsys, "auth", "claude", "--json")
+    assert rc == 1 and "sk-ant-oat01-" in data["error"]
 
 
 def test_auth_key_switches_llm(repo, capsys, monkeypatch):

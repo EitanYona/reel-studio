@@ -339,13 +339,20 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         return {"ok": True, "looks": LOOKS}
     if name == "skills_list":
         return {"ok": True, "skills": [dict(x, path=fake_skill(x["name"])) for x in SKILLS]}
-    if name == "skill_check":
-        return {"ok": True, "checks": [
-            {"name": "SKILL.md", "ok": True, "detail": "Found and readable", "fix": None},
-            {"name": "Runs on", "ok": True, "detail": "Agent workers, started with the studio", "fix": None},
-            {"name": "Format", "ok": True, "detail": "9:16, under 60 seconds", "fix": None},
-            {"name": "Updates", "ok": True, "detail": "Follows the folder: edit the skill, the next video uses it",
-             "fix": None}]}
+    if name == "skill_check":       # no agent login until the token is pasted, so that step can be seen
+        login = "claude" in CONNECT["app"] or os.environ.get("SETUP_FAKE_AGENT_LOGIN") == "1"
+        return {"ok": True, "passed": login, "checks": [
+            {"name": "skill_md", "ok": True, "required": True, "detail": "Found and readable", "fix": ""},
+            {"name": "agent_workers", "ok": True, "required": True, "detail": "Agent workers, started with the studio",
+             "fix": ""},
+            {"name": "agent_login", "ok": login, "required": True,
+             "detail": ("the agent workers have a Claude login (a token or an API key in .env)" if login else
+                        "the agent workers need a Claude token of their own: your `claude` login on this computer"
+                        " can't run a skill"),
+             "fix": "" if login else "run `claude setup-token` on your computer, then ./studio.sh auth claude"},
+            {"name": "format", "ok": True, "required": False, "detail": "9:16, under 60 seconds", "fix": ""},
+            {"name": "follows_folder", "ok": True, "required": False,
+             "detail": "Follows the folder: edit the skill, the next video uses it", "fix": ""}]}
     if name == "voices":
         return {"ok": True, "voices": VOICES}
     if name == "channel_parse":
@@ -410,7 +417,7 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         vid = "Fk" + hashlib.sha1(str(p.get("id")).encode()).hexdigest()[:18]
         return {"ok": True, "voice_id": vid, "name": p.get("name") or "My voice"}
     if name == "key_in_terminal":
-        if p.get("which") in ("meta", "youtube", "tiktok"):
+        if p.get("which") in ("meta", "youtube", "tiktok", "claude"):
             CONNECT["app"].add(p["which"])
         return {"ok": True, "where": "this terminal"}
     if name == "connect_check":

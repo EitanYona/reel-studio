@@ -1523,7 +1523,7 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--days", help="days it posts, e.g. mon,tue,wed,thu,fri (default: every day)")
     p = leaf(csub, "skill-check", cmd_skill_check, "Check a video skill before a channel uses it (host)",
              "Runs on your computer. Checks: skill_md (SKILL.md readable), agent_workers (Docker can run "
-             "them), format (the skill speaks of the format's shape), follows_folder (whether later edits "
+             "them), agent_login (a Claude token or API key in .env for the workers), format (the skill speaks of the format's shape), follows_folder (whether later edits "
              'reach the next video). --json: {"passed", "skill", "checks": [{name, ok, detail, fix, required}]}.')
     p.add_argument("source", help="a folder with SKILL.md or a git URL (URL#subdir)")
     p.add_argument("--format", choices=["shorts", "long", "series"], default="shorts", help="the channel's format")

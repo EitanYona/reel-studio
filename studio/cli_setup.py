@@ -218,6 +218,36 @@ def read_secret(args, label: str) -> str:
     return value
 
 
+CLAUDE_TOKEN_TRIES = 3
+
+
+def _claude_token_problem(tok: str) -> tuple[str, str] | None:
+    """(error, hint) when the value is not a whole Claude subscription token, else None. A part of
+    a token (a paste that lost its first line) or an API key would be saved and then fail every job
+    with 401, so it is refused before anything is written. Never echoes the value."""
+    if tok.startswith("sk-ant-api"):
+        return ("that is an API key, not a Claude subscription token", "save an API key with ./studio.sh auth key")
+    if not tok.startswith("sk-ant-oat"):
+        return ("that is not a whole Claude subscription token: it starts with sk-ant-oat01-",
+                "copy all of what `claude setup-token` printed (it often wraps over two lines) and paste it again")
+    return None
+
+
+def _read_claude_token(args) -> str:
+    """The token from the hidden prompt, asked again (up to CLAUDE_TOKEN_TRIES) when it is not a
+    whole subscription token; --from-env is refused at once."""
+    label = "Claude subscription token (create it with `claude setup-token`)"
+    for attempt in range(1, CLAUDE_TOKEN_TRIES + 1):
+        tok = read_secret(args, label)
+        problem = _claude_token_problem(tok)
+        if problem is None:
+            return tok
+        if getattr(args, "from_env", None) or attempt == CLAUDE_TOKEN_TRIES:
+            raise CliError(*problem)
+        print(f"  Not saved: {problem[0]}. {problem[1][0].upper() + problem[1][1:]}.", file=sys.stderr, flush=True)
+    raise AssertionError("unreachable")
+
+
 def _need_env(path) -> dict[str, str]:
     if not path.is_file():
         raise CliError(f"no {path} yet", "run ./studio.sh init first")
@@ -400,11 +430,7 @@ def cmd_auth(args, out: Out) -> int:
     if which == "unset":
         return _unset_key(args, out, path, env)
     if which == "claude":
-        tok = read_secret(args, "Claude subscription token (create it with `claude setup-token`)")
-        if tok.startswith("sk-ant-api"):
-            out.warn("this looks like an API key, not a subscription token: use ./studio.sh auth key")
-        elif not tok.startswith("sk-ant-oat"):
-            out.warn("this doesn't look like a Claude subscription token (sk-ant-oat...); check it if doctor fails")
+        tok = _read_claude_token(args)
         return _save(out, path, {"CLAUDE_CODE_OAUTH_TOKEN": tok, "LLM_PROVIDER": "claude-code"},
                      ("CLAUDE_CODE_OAUTH_TOKEN",))
     if which == "key":
