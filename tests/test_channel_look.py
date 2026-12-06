@@ -89,7 +89,7 @@ def test_helper_refuses_other_commands():
     assert channelhost.refuse(["down"])
     assert "not allowed" in channelhost.refuse(["channel", "look", "c", "--config", "x"])
     assert "not allowed" in channelhost.refuse(["channel", "look", "c", "--skill-from=x"])
-    assert "control" in channelhost.refuse(["channel", "look", "c\n"])
+    assert "control" in channelhost.refuse(["channel", "look", "c\x01"])
     assert channelhost.refuse("channel look c")
 
 
@@ -157,3 +157,49 @@ def test_dashboard_routes_changes_to_helper(monkeypatch, helper):
     assert not data["ok"] and data["no_host"] and "./studio.sh up" in data["hint"]
     assert server.App._changes("channel slots", ["channel", "slots", "c"]) is False
     assert server.App._changes("skills list", ["skills", "list"]) is True
+
+
+# ---------- channel edit / channel prompt (the channel settings window) ----------
+
+def test_edit_changes_only_what_is_given(repo, capsys):
+    run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
+    yml = repo / "channels" / "c" / "channel.yaml"
+    before = yaml.safe_load(yml.read_text())
+    rc, data = run(capsys, "channel", "edit", "c", "--name", "Clinic", "--voice", "am_adam", "--speed", "1.1",
+                   "--per-day", "2", "--lines", "3-5", "--platforms", "youtube,instagram", "--days-ahead", "10",
+                   "--review-rounds", "1", "--human-review", "--idea", "calm tips", "--json")
+    assert rc == 0, data
+    st = data["settings"]
+    assert st["name"] == "Clinic" and st["voice"] == {"name": "am_adam", "speed": 1.1} and st["idea"] == "calm tips"
+    f = st["formats"]["shorts"]
+    assert f["per_day"] == 2 and f["lines"] == [3, 5] and f["platforms"] == ["youtube", "instagram"] and f["days_ahead"] == 10
+    assert st["review"] == {"max_rounds": 1, "human": True}
+    after = yaml.safe_load(yml.read_text())
+    assert after["niche"] == before["niche"] and after["look"] == before["look"]
+    assert after["formats"]["shorts"]["publish"]["slots"] == before["formats"]["shorts"]["publish"]["slots"]
+    rc, data = run(capsys, "channel", "edit", "c", "--no-human-review", "--idea", "", "--json")
+    assert rc == 0 and data["settings"]["review"]["human"] is False and data["settings"]["idea"] == ""
+    for bad, err in ((["--speed", "3"], "0.5 to 2.0"), (["--lines", "7-3"], "bad --lines"),
+                     (["--platforms", "myspace"], "bad --platforms"), (["--name", " "], "must not be empty"),
+                     (["--language", "english"], "bad --language")):
+        rc, data = run(capsys, "channel", "edit", "c", *bad, "--json")
+        assert rc == 1 and err in data["error"], (bad, data)
+
+
+def test_prompt_show_set_reset(repo, capsys):
+    run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
+    rc, data = run(capsys, "channel", "prompt", "c", "writer", "--json")
+    assert rc == 0 and data["file"].endswith("prompts/shorts/writer.md") and len(data["text"]) > 100
+    tmpl = data["text"]
+    rc, data = run(capsys, "channel", "prompt", "c", "writer", "--set", "Write calm, short scripts.\nNo hype.", "--json")
+    assert rc == 0 and data["changed"] and data["text"] == "Write calm, short scripts.\nNo hype.\n"
+    rc, data = run(capsys, "channel", "prompt", "c", "writer", "--set", "short", "--json")
+    assert rc == 1 and "too short" in data["error"]
+    rc, data = run(capsys, "channel", "prompt", "c", "writer", "--reset", "--json")
+    assert rc == 0 and data["changed"] and data["text"] == tmpl
+
+
+def test_helper_allows_prompt_text_with_newlines():
+    assert channelhost.refuse(["channel", "prompt", "c", "writer", "--set", "line one\nline two\ttab"]) is None
+    assert channelhost.refuse(["channel", "prompt", "c", "writer", "--set", "bad\x00"])
+    assert channelhost.refuse(["budget", "set", "--daily", "4", "--channel", "c"]) is None

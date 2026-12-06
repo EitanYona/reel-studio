@@ -27,8 +27,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
 # first two words -> allowed. Nothing else runs, and no flag may pick another settings file.
-ALLOWED = {"channel slots", "channel posting", "channel look", "skills list"}
-SAFE_ARG = re.compile(r"^[^\x00-\x1f]{0,600}$")
+ALLOWED = {"channel slots", "channel posting", "channel look", "skills list", "channel edit", "channel prompt",
+           "channel telling", "channel ending", "channel website", "budget set"}
+SAFE_ARG = re.compile(r"^[^\x00-\x08\x0b-\x1f]{0,20000}$")      # newlines and tabs: prompt text
 MAX_BODY = 64 * 1024
 TIMEOUT = 600.0
 

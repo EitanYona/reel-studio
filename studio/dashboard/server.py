@@ -72,6 +72,7 @@ COVER_FILE = re.compile(r"^/api/posts/(\d{1,18})/cover-file$")
 CHANNEL = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})$")
 CHANNEL_TEST = re.compile(r"^/api/channels/([a-z0-9][a-z0-9_-]{0,63})/test$")
 TEST = re.compile(r"^/api/tests/(\d{1,18})$")
+VOICE_SAMPLE = re.compile(r"^/api/voices/([A-Za-z0-9_.-]{1,80})/sample\.mp3$")
 MEDIA = re.compile(r"^/media/(\d{1,18})/(final\.mp4|cover\.jpg|voice\.mp3|frames/\d{1,5}\.\d\.jpg)$")
 RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHANNELS_TTL = 10.0
@@ -87,12 +88,16 @@ RUNNABLE = {
     "account list", "account pause", "account resume", "account assign", "account unassign", "account disconnect",
     "notify status", "notify events", "notify test", "publish status", "needs list", "video list",
     "view save", "view list", "view delete", "topics move", "channel look", "skills list",
+    "channel edit", "channel prompt", "channel telling", "channel ending", "channel website", "voices list",
 }
 # These change files on this computer (channels/ is read-only in the stack) or read its ~/.claude/skills:
 # the dashboard hands them to the channel helper that ./studio.sh up starts (studio/channelhost.py).
-ON_HOST = {"channel slots", "channel posting", "channel look", "skills list"}
+ON_HOST = {"channel slots", "channel posting", "channel look", "skills list", "channel edit", "channel prompt",
+           "channel telling", "channel ending", "channel website", "budget set"}
 READS_ONLY = {"channel slots": ("--add", "--remove", "--set"), "channel posting": ("--auto", "--hold", "--days"),
-              "channel look": ("--look", "--skill", "--skill-style", "--colors", "--no-skill")}
+              "channel look": ("--look", "--skill", "--skill-style", "--colors", "--no-skill"),
+              "channel prompt": ("--set", "--reset"),
+              "channel ending": ("--ending", "--ending-line", "--ending-mode", "--ending-url")}
 BY_YOU = {"post move", "post book", "post unschedule", "post fill", "post now", "post undo"}
 
 
@@ -213,6 +218,8 @@ class App:
     @staticmethod
     def _changes(words: str, argv: list[str]) -> bool:
         """Does this command write (or need this computer)? Plain reads run here, in the stack."""
+        if words == "channel telling":                       # `channel telling <slug> <style>` writes
+            return len([a for a in argv if not a.startswith("--")]) > 3
         flags = READS_ONLY.get(words)
         return flags is None or any(a.split("=")[0] in flags for a in argv)
 
@@ -258,6 +265,11 @@ def _day(text: str | None, default: date) -> date:
         return date.fromisoformat(text) if text else default
     except ValueError:
         return default
+
+
+def _settings_of(ch: dict[str, Any]) -> dict[str, Any]:
+    from studio.cli_channels import settings_of
+    return settings_of(ch)
 
 
 def _look(ch: dict[str, Any]) -> dict[str, Any]:
@@ -492,6 +504,8 @@ def make_handler(app: App):
                                       extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"})
                 if m := MEDIA.match(path):
                     return self._media(int(m.group(1)), m.group(2))
+                if m := VOICE_SAMPLE.match(path):
+                    return self._voice_sample(m.group(1))
                 if path.startswith("/api/"):
                     with app.conn() as conn:
                         data = self._read(conn, path, q)
@@ -549,6 +563,10 @@ def make_handler(app: App):
             if (m := TEST.match(path)):
                 from studio.cli_channels import preview_state
                 return preview_state(conn, int(m.group(1)))
+            if path == "/api/voices":
+                from studio import voices
+                from studio.cli_setup import voice_rows
+                return {"provider": voices.provider(app.settings), "voices": voice_rows(app.settings)}
             if path == "/api/host":
                 return app.host("GET", "/health", timeout=10)
             if path == "/api/looks":
@@ -618,6 +636,7 @@ def make_handler(app: App):
                     "budget": (ch.get("budget") or {}).get("daily_usd"),
                     "review_human": bool((ch.get("review") or {}).get("human")),
                     "look": _look(ch),
+                    "settings": _settings_of(ch),
                     "file": f"channels/{slug}/channel.yaml",
                     "can": {"slots": app.has_command("channel slots"), "posting": app.has_command("channel posting"),
                             "look": app.has_command("channel look"),
@@ -640,6 +659,23 @@ def make_handler(app: App):
                 return self._error(404, "not found")
             body = (STATIC / name).read_bytes()
             self._send(200, body, STATIC_FILES[name], {"Cache-Control": "no-cache"})
+
+        def _voice_sample(self, voice: str) -> None:
+            """A short sample of a narrator voice (made once with the configured TTS, then cached)."""
+            from studio.cli_setup import SAMPLE_TEXT, voice_rows
+            from studio.contracts import ProviderError
+            from studio.providers import make_tts
+            f = app._cache_dir / "voices" / f"{voice}.mp3"
+            if not (f.is_file() and f.stat().st_size > 0):
+                try:
+                    if voice not in {r["id"] for r in voice_rows(app.settings)}:
+                        return self._error(404, "no such voice")
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    make_tts(app.settings).synthesize(text=SAMPLE_TEXT, voice=voice, speed=1.0, out_path=f)
+                except ProviderError as e:
+                    return self._error(502, f"could not voice {voice}: {e}")
+            body = f.read_bytes()
+            self._send(200, body, "audio/mpeg", {"Cache-Control": "private, max-age=3600"})
 
         def _media(self, story_id: int, name: str) -> None:
             with app.conn() as conn:

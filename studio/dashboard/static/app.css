@@ -346,3 +346,31 @@ ol.script { padding-left: 18px; font-size: 13px; } ol.script li { margin-bottom:
 .settings .sctl input, .settings .sctl select { width: 280px; background: var(--hover); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 7px 10px; font-size: 13px; }
 .settings .sctl .btn { min-width: 64px; justify-content: center; }
 .settings .swatches i { width: 14px; height: 14px; }
+/* thin dark scrollbars (the page, the side peek and the settings modal) */
+* { scrollbar-width: thin; scrollbar-color: #4A4A4A transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #3F3F3F; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: #5A5A5A; background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+.titlerow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.titlerow .btn { display: inline-flex; align-items: center; gap: 6px; }
+.settings .ssep { height: 1px; background: var(--line); margin: 8px 6px; }
+.settings .srow.col { flex-direction: column; align-items: stretch; gap: 10px; }
+.settings textarea { width: 100%; background: var(--hover); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 9px 11px; font-size: 13px; line-height: 1.5; resize: vertical; }
+.settings textarea.mono { font-family: var(--mono); font-size: 12px; }
+.settings .row { display: inline-flex; align-items: center; gap: 8px; }
+.settings .row.wrap { flex-wrap: wrap; justify-content: flex-end; max-width: 420px; }
+.settings .row.end { justify-content: flex-end; display: flex; }
+.settings .sctl select { width: auto; min-width: 120px; }
+.settings .sctl .row select { min-width: 64px; }
+.settings .ssubrow { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 18px; }
+.settings .ssubrow .ssub { margin: 0; }
+.settings .ssubrow input { background: var(--hover); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 6px 10px; font-size: 13px; }
+.settings .btn.play { min-width: 34px; padding: 3px 8px; }
+.settings .btn.play.on { background: var(--sel); color: var(--green); }
+.settings .days { display: inline-flex; gap: 4px; }
+.settings .dayb { width: 34px; height: 30px; border-radius: 7px; border: 1px solid var(--line2); background: none; color: var(--dim); font-size: 12px; text-transform: capitalize; cursor: pointer; }
+.settings .dayb.on { background: var(--sel); color: var(--text); border-color: var(--text2); }
+.settings .time { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border: 1px solid var(--line2); border-radius: 7px; font-size: 13px; }
+.settings .time button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 15px; }
