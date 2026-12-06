@@ -1,0 +1,159 @@
+"""channel look (built-in look <-> Claude Code skill), the channel helper and the dashboard's routing to it."""
+import io
+import json
+import threading
+from http.server import ThreadingHTTPServer
+
+import httpx
+import pytest
+import yaml
+
+from studio import channelhost, cli
+from studio.dashboard import server
+from tests.test_cli import write_settings
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STUDIO_CONFIG", str(write_settings(tmp_path)))
+    return tmp_path
+
+
+def run(capsys, *argv):
+    rc = cli.main(list(argv))
+    out = capsys.readouterr().out
+    return rc, (json.loads(out.strip().splitlines()[-1]) if out.strip() else None)
+
+
+def skill_folder(tmp_path, name="neon"):
+    d = tmp_path / "src" / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: makes 9:16 vertical video reels\n---\n# {name}\n")
+    return d
+
+
+def render_stages(path):
+    data = yaml.safe_load(path.read_text())
+    return [e for b in data["formats"].values() for e in b["pipeline"] if e["stage"] == "render"], data
+
+
+def test_look_builtin_to_skill_and_back(repo, capsys):
+    rc, data = run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
+    assert rc == 0, data
+    yml = repo / "channels" / "c" / "channel.yaml"
+    rc, data = run(capsys, "channel", "look", "c", "--json")
+    assert rc == 0 and data["look"]["kind"] == "builtin" and data["look"]["colors"] == "midnight" and not data["changed"]
+
+    rc, data = run(capsys, "channel", "look", "c", "--look", "ocean", "--json")
+    assert rc == 0 and data["look"]["colors"] == "ocean" and data["changed"]
+
+    src = skill_folder(repo)
+    rc, data = run(capsys, "channel", "look", "c", "--skill", str(src), "--skill-style", "glow", "--json")
+    assert rc == 0, data
+    assert data["look"] == {**data["look"], "kind": "skill", "skill": "neon", "style": "glow", "colors": "ocean"}
+    stages, raw = render_stages(yml)
+    assert stages and all(e == {"stage": "render", "role": "agent", "skill": "skill"} for e in stages)
+    assert raw["look"]["source"] == str(src) and (repo / "channels" / "c" / "skill" / "SKILL.md").is_file()
+    assert yaml.safe_load(yml.read_text())["niche"] == "n"           # the rest of the file is kept
+
+    rc, data = run(capsys, "channel", "look", "c", "--skill-style", "", "--colors", "paper", "--json")
+    assert rc == 0 and data["look"]["style"] is None and data["look"]["colors"] == "paper"
+
+    rc, data = run(capsys, "channel", "look", "c", "--no-skill", "--json")
+    assert rc == 0 and data["look"]["kind"] == "builtin" and data["look"]["colors"] == "paper"
+    stages, _ = render_stages(yml)
+    assert all(e == {"stage": "render", "role": "render"} for e in stages)
+    assert not (repo / "channels" / "c" / "skill").exists()
+
+
+def test_look_refusals(repo, capsys):
+    run(capsys, "channel", "create", "c", "--niche", "n", "--audience", "a", "--json")
+    rc, data = run(capsys, "channel", "look", "c", "--look", "neon", "--json")
+    assert rc == 1 and "unknown look" in data["error"]
+    rc, data = run(capsys, "channel", "look", "c", "--look", "ocean", "--no-skill", "--json")
+    assert rc == 1 and "one of" in data["error"]
+    rc, data = run(capsys, "channel", "look", "c", "--skill-style", "x", "--json")
+    assert rc == 1 and "made by a skill" in data["error"]
+    rc, data = run(capsys, "channel", "look", "c", "--skill", str(repo / "nothing"), "--json")
+    assert rc == 1 and "not found" in data["error"]
+    assert yaml.safe_load((repo / "channels" / "c" / "channel.yaml").read_text())["look"] == "midnight"
+
+
+# ---------- the channel helper ----------
+
+def test_helper_refuses_other_commands():
+    assert channelhost.refuse(["channel", "look", "c", "--look", "ocean"]) is None
+    assert channelhost.refuse(["channel", "slots", "c", "--add", "09:00"]) is None
+    assert "can't run" in channelhost.refuse(["auth", "key"])
+    assert channelhost.refuse(["down"])
+    assert "not allowed" in channelhost.refuse(["channel", "look", "c", "--config", "x"])
+    assert "not allowed" in channelhost.refuse(["channel", "look", "c", "--skill-from=x"])
+    assert "control" in channelhost.refuse(["channel", "look", "c\n"])
+    assert channelhost.refuse("channel look c")
+
+
+def test_last_json():
+    assert channelhost.last_json('noise\n{"ok": true, "a": 1}\nmore') == {"ok": True, "a": 1}
+    assert channelhost.last_json("nothing") is None
+
+
+class FakeUpper:
+    def __init__(self):
+        self.n = 0
+
+    def running(self):
+        return self.n > 0
+
+    def start(self):
+        self.n += 1
+        return True
+
+
+@pytest.fixture
+def helper():
+    calls, upper = [], FakeUpper()
+
+    def fake_run(repo, argv):
+        calls.append(argv)
+        return {"ok": True, "argv": argv}
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), channelhost.make_handler("tok", "/r", run=fake_run,
+                                                                            agents=lambda: False, upper=upper))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", calls, upper
+    httpd.shutdown()
+
+
+def test_helper_http(helper):
+    url, calls, upper = helper
+    assert httpx.get(url + "/health").status_code == 401
+    assert httpx.get(url + "/health", headers={"X-Channel-Token": "nope"}).status_code == 401
+    t = {"X-Channel-Token": "tok"}
+    assert httpx.get(url + "/health", headers=t).json() == {"ok": True, "agent_workers": False, "starting": False}
+    r = httpx.post(url + "/v1/run", headers=t, json={"argv": ["channel", "look", "c", "--look", "ocean"]})
+    assert r.json()["ok"] and calls == [["channel", "look", "c", "--look", "ocean"]]
+    r = httpx.post(url + "/v1/run", headers=t, json={"argv": ["auth", "key"]})
+    assert r.status_code == 400 and len(calls) == 1
+    assert httpx.post(url + "/v1/up", headers=t).json()["started"] and upper.n == 1
+
+
+# ---------- the dashboard hands writes to the helper ----------
+
+def test_dashboard_routes_changes_to_helper(monkeypatch, helper):
+    url, calls, _ = helper
+    app = server.App.__new__(server.App)
+    app._commands, app._cli_lock = {}, threading.Lock()
+    app.channels = lambda fresh=False: {}
+    app.config_path = "studio.yaml"
+    monkeypatch.setenv("CHANNEL_HOST_URL", url)
+    monkeypatch.setenv("CHANNEL_HOST_TOKEN", "tok")
+    data = app.run_cli(["channel", "look", "c", "--look", "ocean"])
+    assert data["ok"] and calls[-1] == ["channel", "look", "c", "--look", "ocean"]
+    data = app.run_cli(["channel", "slots", "c", "--add", "09:00"])
+    assert data["ok"] and calls[-1] == ["channel", "slots", "c", "--add", "09:00"]
+    monkeypatch.setenv("CHANNEL_HOST_TOKEN", "")
+    data = app.run_cli(["channel", "look", "c", "--look", "ocean"])
+    assert not data["ok"] and data["no_host"] and "./studio.sh up" in data["hint"]
+    assert server.App._changes("channel slots", ["channel", "slots", "c"]) is False
+    assert server.App._changes("skills list", ["skills", "list"]) is True

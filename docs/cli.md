@@ -52,6 +52,7 @@ never appear in any output.
 | [`channel website`](#channel-website) | Read the channel's website; write website.md for the writers | stack-write |
 | [`channel parse`](#channel-parse) | Split a free-text channel idea into niche, audience, tone, avoid | stack-write |
 | [`channel slots`](#channel-slots) | Show or change a channel's posting times | plain |
+| [`channel look`](#channel-look) | Show or change how a channel's videos look | plain |
 | [`channel posting`](#channel-posting) | Post by itself or hold every video for you; which days | plain |
 | [`channel skill-check`](#channel-skill-check) | Check a video skill before a channel uses it (host) | host |
 | [`channel list`](#channel-list) | Channels and whether they are on | stack |
@@ -598,6 +599,25 @@ Edits publish.slots in channel.yaml (of --format, default shorts or the first fo
 | `--remove` |  |  |  | remove a posting time (repeatable) |
 | `--set` |  |  |  | replace all posting times |
 | `--format` |  |  | shorts, long | which format's times (channels with formats) |
+
+### channel look
+
+Show or change how a channel's videos look.
+
+A built-in look (--look midnight|ocean|ember|forest|paper), or videos made by a Claude Code skill (--skill <folder-or-git-URL[#subdir]>, copied to channels/<slug>/skill/; --skill-style picks one style of it; --colors sets the caption and cover colours). --no-skill goes back to the built-in look. Videos already rendering finish in the old look. --json: {"look": {kind, colors, skill, source, style, description}, "changed"}.
+
+```sh
+./studio.sh channel look <slug> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `slug` | yes |  |  | channel |
+| `--look` |  |  |  | a built-in look (drops the channel's skill) |
+| `--skill` |  |  |  | make the videos with this Claude Code skill |
+| `--skill-style` |  |  |  | the skill's style to use ('' clears it) |
+| `--colors` |  |  |  | built-in colours for captions and covers |
+| `--no-skill` |  |  |  | back to the built-in look |
 
 ### channel posting
 

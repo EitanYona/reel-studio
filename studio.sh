@@ -22,7 +22,7 @@ cd "$(dirname "$0")"
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:posting notify budget:set tunnel"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list publish:connect season:show season:list channel:ending channel:slots channel:look channel:posting notify budget:set tunnel"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
 HOST="up down detect skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop connect"
 
@@ -99,7 +99,7 @@ compose_tty() { # -T unless interactive and not capturing the output (CAPTURE=1)
 
 run_stack_write() {
   need_env
-  claude_bridge_env
+  compose_env
   mkdir -p channels previews     # created by you, not by Docker as root
   local t; t="$(compose_tty)"
   mkdir -p "${OUT_DIR:-previews}"
@@ -122,7 +122,7 @@ cmd_export() { run_out previews export "$@"; } # export ID [--out DIR]
 
 run_stack() {
   need_env
-  claude_bridge_env
+  compose_env
   local t; t="$(compose_tty)"
   docker compose run --rm ${t:+"$t"} orchestrator "$@"
 }
@@ -292,19 +292,22 @@ fetch_skill() { # fetch_skill SOURCE DEST: copy a folder, or git clone --depth 1
   esac
 }
 
-cmd_channel_create() {
-  local src="" prev="" a
+cmd_channel_create() { cmd_channel_with_skill create "$@"; }
+
+cmd_channel_with_skill() { # channel create|look ... --skill SRC: fetch SRC here, then run it with --skill-from
+  local verb="$1" src="" prev="" a
+  shift
   for a in "$@"; do
     [ "$prev" = "--skill" ] && src="$a"
     case "$a" in --skill=*) src="${a#--skill=}" ;; esac
     prev="$a"
   done
-  if [ -z "$src" ] || has_flag --skill-from "$@"; then run_plain channel create "$@"; return $?; fi
+  if [ -z "$src" ] || has_flag --skill-from "$@"; then run_plain channel "$verb" "$@"; return $?; fi
   ensure_image
   SKILL_STAGE="$(mktemp -d "$PWD/.skill-fetch.XXXXXX")"
   trap cleanup_skill_stage EXIT
   fetch_skill "$src" "$SKILL_STAGE/src"
-  run_plain channel create "$@" --skill-from "$(basename "$SKILL_STAGE")/src"
+  run_plain channel "$verb" "$@" --skill-from "$(basename "$SKILL_STAGE")/src"
 }
 
 # ---------- Claude bridge (studio/claudehost.py): Claude Code with your own login ----------
@@ -363,6 +366,64 @@ claude_bridge_up() {
   done
   say "Claude: the bridge did not start (see $BRIDGE_DIR/server.log)"
   claude_bridge_stop
+}
+
+# ---------- channel helper (studio/channelhost.py): the dashboard's channel changes, made here ----------
+# The stack mounts channels/ read-only, so the dashboard can't write channel.yaml or copy a skill. up
+# starts a small helper here (python3, stdlib only; the same address rules as the GPU helper; a token
+# on every request) that runs a few whitelisted ./studio.sh commands for the dashboard: channel look,
+# slots, posting, skills list. STUDIO_CHANNEL_HOST=0 turns it off; STUDIO_CHANNEL_PORT (default 4033) moves it.
+CHOST_DIR=".channel-host"
+CHOST_PORT="${STUDIO_CHANNEL_PORT:-4033}"
+
+chost_pid() {
+  local p
+  p="$(cat "$CHOST_DIR/server.pid" 2>/dev/null || true)"
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null && printf '%s' "$p"
+}
+
+channel_host_env() { # export CHANNEL_HOST_URL/TOKEN for compose when the helper runs
+  if chost_pid >/dev/null && [ -s "$CHOST_DIR/token" ]; then
+    export CHANNEL_HOST_URL="http://host.docker.internal:$CHOST_PORT"
+    CHANNEL_HOST_TOKEN="$(cat "$CHOST_DIR/token")"; export CHANNEL_HOST_TOKEN
+  fi
+}
+
+compose_env() { claude_bridge_env; channel_host_env; }
+
+channel_host_stop() {
+  local p
+  p="$(chost_pid || true)"
+  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  rm -f "$CHOST_DIR/server.pid"
+}
+
+channel_host_up() {
+  if [ "${STUDIO_CHANNEL_HOST:-1}" = 0 ]; then channel_host_stop; return 0; fi
+  # the helper itself runs `up` for the dashboard: keep it (and its token) as it is
+  if [ "${STUDIO_KEEP_CHANNEL_HOST:-0}" = 1 ] && chost_pid >/dev/null; then channel_host_env; return 0; fi
+  if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    say "channel helper: needs python3 and curl on this computer: the dashboard can't change channel settings"; return 0
+  fi
+  mkdir -p "$CHOST_DIR" && chmod 700 "$CHOST_DIR"
+  if [ ! -s "$CHOST_DIR/token" ]; then (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24))' >"$CHOST_DIR/token"); fi
+  channel_host_stop
+  local bind i
+  bind="$(gpu_bind)"
+  nohup python3 -m studio.channelhost serve --port "$CHOST_PORT" --bind "$bind" --token-file "$CHOST_DIR/token" --repo "$PWD" \
+    >"$CHOST_DIR/server.log" 2>&1 </dev/null &
+  echo $! >"$CHOST_DIR/server.pid"
+  disown 2>/dev/null || true
+  for i in $(seq 1 20); do
+    if curl -fsS --max-time 3 -H "X-Channel-Token: $(cat "$CHOST_DIR/token")" "http://$bind:$CHOST_PORT/health" >/dev/null 2>&1; then
+      channel_host_env
+      say "channel helper: on ($bind:$CHOST_PORT): the dashboard can change looks, posting times and skills"
+      return 0
+    fi
+    sleep 0.5
+  done
+  say "channel helper: did not start (see $CHOST_DIR/server.log): the dashboard can't change channel settings"
+  channel_host_stop
 }
 
 host_python() { # commands that need this computer: python3 -m studio.hostcli
@@ -443,6 +504,7 @@ host_up() {
   ensure_install_id
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
   claude_bridge_up
+  channel_host_up
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
     with_agent_compose
@@ -476,6 +538,7 @@ host_down() {
   docker compose down 1>&2
   gpu_stop
   claude_bridge_stop
+  [ "${STUDIO_KEEP_CHANNEL_HOST:-0}" = 1 ] || channel_host_stop
   if [ "$JSON" = 1 ]; then echo '{"ok": true}'; else echo "stopped (volumes kept)"; fi
 }
 
@@ -508,7 +571,7 @@ cmd_auth() {
   case "${1:-}" in status|check) return 0 ;; esac
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
-    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -517,7 +580,7 @@ cmd_notify() { # linking or unlinking Telegram changes .env: the running stack p
   case "${1:-}:${2:-}:${3:-}" in telegram:link:--wait|telegram:unlink:*) ;; *) return 0 ;; esac
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
-    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -525,7 +588,7 @@ host_tunnel() { # tunnel auto/start/stop run on this computer; a new address goe
   host_python "$@" || return $?
   if [ "${2:-}" = auto ] && stack_running; then
     say "applying the new address to the running stack (docker compose up -d)"
-    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -534,7 +597,7 @@ cmd_tunnel() { # a new sign-in address goes into .env: the running stack picks i
   case "${1:-}" in set|clear) ;; *) return 0 ;; esac
   if stack_running; then
     say "applying the new address to the running stack (docker compose up -d)"
-    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+    compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
   fi
 }
 
@@ -578,7 +641,7 @@ case "$(transport_of "$1" "${2:-}")" in
       auth) shift; cmd_auth "$@" ;;
       notify) shift; cmd_notify "$@" ;;
       tunnel) shift; cmd_tunnel "$@" ;;
-      channel) if [ "${2:-}" = create ]; then shift 2; cmd_channel_create "$@"; else run_plain "$@"; fi ;;
+      channel) case "${2:-}" in create|look) a="$2"; shift 2; cmd_channel_with_skill "$a" "$@" ;; *) run_plain "$@" ;; esac ;;
       *) run_plain "$@" ;;
     esac ;;
   stack-write)

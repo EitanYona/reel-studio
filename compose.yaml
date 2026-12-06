@@ -12,7 +12,7 @@ x-studio: &studio
   image: ${STUDIO_IMAGE:-reel-studio:local}   # tag of the image built from this folder
   build: .
   init: true
-  environment:
+  environment: &studio-env
     DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
@@ -218,6 +218,11 @@ services:
   dashboard:
     <<: *studio
     command: ["dashboard"]
+    environment:
+      <<: *studio-env
+      # the channel helper on this computer (./studio.sh up starts it): only the dashboard gets it
+      CHANNEL_HOST_URL: ${CHANNEL_HOST_URL:-}
+      CHANNEL_HOST_TOKEN: ${CHANNEL_HOST_TOKEN:-}
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-4020}:4020"
       # sign-in callbacks only (what a tunnel points at; ./studio.sh tunnel)
