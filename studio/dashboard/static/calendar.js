@@ -189,6 +189,13 @@ function dayCard(anchor, dayIso, posts, frees) {
         readyFor(r.f.channel).length ? h("button", { class: "btn sm", onclick: async () => { closePops(); await attempt(() => run(["post", "book", String(readyFor(r.f.channel)[0].id), "--to", `${r.f.day} ${r.f.time}`]), "Booked."); draw(); RS.refresh(); } }, "Fill") : null)));
 }
 
+// ---------- the + on an empty day or hour: add your own video there (owner 2026-12-06, like Postiz) ----------
+async function addAt(at, slug) { const r = await RS.addVideoDialog(slug, { at }); if (r) reload(); }
+function addBtn(at, slug, cls, style) {    // `at` may be a function: the hour + reads it when clicked
+  return h("button", { class: `addhere ${cls}`, style, title: typeof at === "string" ? `Add a video for ${at}` : "Add a video", "aria-label": "Add a video here",
+    onclick: (e) => { e.stopPropagation(); addAt(typeof at === "function" ? at() : at, slug); } }, "+");
+}
+
 // ---------- drawing ----------
 function postItem(p) {
   const el = h("button", { class: `pi ${p.state}`, draggable: p.can_move && p.status !== "ready" ? "true" : "false", title: `${p.title} · ${p.time || ""}`,
@@ -212,8 +219,10 @@ function canDrop(p, dayIso) {
 function dayCell(d, posts, frees, max, outside) {
   const iso = isoDay(d), today = iso === isoDay(new Date());
   const shown = posts.slice(0, max);
+  const past = iso < isoDay(new Date());
   const cell = h("div", { class: `day${outside ? " out" : ""}${today ? " today" : ""}` },
-    h("button", { class: "n", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, String(d.getDate())),
+    h("div", { class: "dtop" }, h("button", { class: "n", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, String(d.getDate())),
+      past ? null : addBtn(iso, cal.filters.channel.length === 1 ? cal.filters.channel[0] : undefined, "dplus")),
     shown.map(postItem),
     posts.length > max ? h("button", { class: "dmore", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, `${posts.length - max} more`) : null,
     frees.length ? h("button", { class: "free", onclick: (e) => freeCard(e.currentTarget, frees) }, `+ ${frees.length > 1 ? `${frees.length} ` : ""}free`) : null);
@@ -311,6 +320,20 @@ function tlColumn(iso, chan, posts, frees, lo, hi) {
     });
   }
   if (today) { const now = new Date(), m = now.getHours() * 60 + now.getMinutes(); if (m >= lo * 60 && m <= hi * 60) col.append(h("div", { class: "tlnow", style: `top:${((m - lo * 60) / 60) * RH}px` })); }
+  // hover an empty hour: a + that adds your own video at that time
+  let hoverAt = "";
+  const plus = addBtn(() => hoverAt, chan || undefined, "tplus hidden");
+  col.append(plus);
+  col.addEventListener("mousemove", (e) => {
+    if (cal.dragging || e.target !== col && e.target !== plus) { plus.classList.add("hidden"); return; }
+    const r = col.getBoundingClientRect(), hr = Math.floor(lo + (e.clientY - r.top) / RH);
+    const at = new Date(d); at.setHours(hr, 0, 0, 0);
+    if (hr >= hi || at < new Date()) { plus.classList.add("hidden"); return; }
+    hoverAt = `${iso} ${pad(hr)}:00`;
+    plus.style.top = `${(hr - lo) * RH + 2}px`; plus.title = `Add a video for ${dayName(d, { weekday: "short" })} ${pad(hr)}:00`;
+    plus.classList.remove("hidden");
+  });
+  col.addEventListener("mouseleave", () => plus.classList.add("hidden"));
   const minuteAt = (e) => { const r = col.getBoundingClientRect(); const m = lo * 60 + Math.round((((e.clientY - r.top - 10) / RH) * 60) / 5) * 5; return Math.max(lo * 60, Math.min(hi * 60 - 5, m)); };
   let guide = null;
   col.addEventListener("dragover", (e) => {

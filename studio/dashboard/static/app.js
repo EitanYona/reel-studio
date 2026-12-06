@@ -416,7 +416,7 @@ function sendVideo(q, file, onProgress) {
     x.send(file);
   });
 }
-RS.addVideoDialog = async function (slug) {
+RS.addVideoDialog = async function (slug, opts = {}) {   // opts.at "YYYY-MM-DD[ HH:MM]": the calendar's + on a day or an hour
   const chans = (RS.data?.channels || []).filter((c) => c.kind !== "series");
   if (!chans.length) { toast("Make a channel first: a video added by hand goes to one of them.", { err: true }); return null; }
   let file = null;
@@ -436,12 +436,13 @@ RS.addVideoDialog = async function (slug) {
     chanIn.onchange = fillFormats; fillFormats();
     const titleIn = h("input", { "aria-label": "Title", maxlength: "100", placeholder: "What the video is called on YouTube and here" });
     const capIn = h("textarea", { "aria-label": "Caption", placeholder: "Caption and hashtags. Each platform can get its own later, in the post." });
-    const dateIn = h("input", { type: "date", "aria-label": "Day" });
-    const timeIn = h("input", { type: "time", "aria-label": "Time" });
-    let when = "next";
+    const [atDay, atTime] = String(opts.at || "").split(" ");
+    const dateIn = h("input", { type: "date", "aria-label": "Day", value: atDay || "" });
+    const timeIn = h("input", { type: "time", "aria-label": "Time", value: atTime || "" });
+    let when = opts.at ? "pick" : "next";
     const whenBtns = [["next", "The next free posting time"], ["pick", "A day and time I pick"], ["ready", "Keep it Ready, no time yet"]]
       .map(([k, w]) => h("button", { type: "button", class: k === when ? "on" : "", onclick: (e) => { when = k; whenBtns.forEach((b) => b.classList.toggle("on", b === e.currentTarget)); pickRow.classList.toggle("hidden", k !== "pick"); } }, w));
-    const pickRow = h("div", { class: "row hidden", style: "margin-top:6px" }, dateIn, timeIn);
+    const pickRow = h("div", { class: `row${when === "pick" ? "" : " hidden"}`, style: "margin-top:6px" }, dateIn, timeIn);
     const bar = h("i"); const prog = h("div", { class: "progress hidden" }, bar);
     const msg = h("span", { class: "faint small", role: "status" });
     const ok = h("button", { class: "btn primary", disabled: true }, "Add video");
