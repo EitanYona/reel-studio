@@ -1468,12 +1468,12 @@ SCREENS.congrats = () => {
     location.href = S.dashboard + (hash || "");
   };
   const plats = (a.platforms || []).map((p) => PLATFORM[p] ? PLATFORM[p][1] : p);
+  const channel = MODE === "channel";
   const built = [...(a.account && !channel ? [["Your account", a.account], ["Open it at", S.address || "localhost:4020 (this computer)"]] : []),
     ["Channel", channelName()], ["Videos by", a.skillName || cap(a.look || "midnight")], ["Narrator", a.voiceName || "Default"],
     ["Plan", planText()], ["First story", a.story || "—"], ["Posts to", (S.accounts && S.accounts.length) ? S.accounts.map((x) => PLATFORM[x.platform] ? PLATFORM[x.platform][1] : x.platform).join(", ") : plats.join(", ")]];
   const first = S.status && (S.status.next_posts || [])[0];
   const firstWhen = first && first.slot_at ? new Date(first.slot_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "At the first posting time";
-  const channel = MODE === "channel";
   const left = el("div", { class: "center", style: "position:relative" },
     rocco({ w: 250, h: 230, img: "cheer", bubble: channel ? "Channel two!" : "We did it!", party: true }),
     el("div", { class: "kicker" }, channel ? "NEW CHANNEL" : "SETUP COMPLETE"),
