@@ -567,7 +567,7 @@ async function notifications() {
 // press Start. The channel helper on this computer writes .env; the stack restarts with it afterwards.
 function telegramSetup(tg, t) {
   const box = h("div", { class: "card", style: "max-width:520px;padding:16px" });
-  const show = (...kids) => { box.replaceChildren(...kids); };
+  const show = (...kids) => { box.replaceChildren(...kids.filter(Boolean)); };
   const fail = (e) => h("p", { class: "dim small", style: "color:var(--red,#e66)" }, e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""));
   const linkStep = (res) => {
     const qr = h("div", { style: "width:180px;height:180px;background:#fff;padding:8px;border-radius:8px" }); qr.innerHTML = res.qr_svg || "";

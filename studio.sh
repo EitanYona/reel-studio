@@ -569,6 +569,7 @@ cmd_init() {
 cmd_auth() {
   run_plain auth "$@" || return $?
   case "${1:-}" in status|check) return 0 ;; esac
+  [ "${STUDIO_NO_APPLY:-0}" = 1 ] && return 0   # the channel helper applies later (dashboard Telegram setup)
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
     compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
@@ -578,6 +579,7 @@ cmd_auth() {
 cmd_notify() { # linking or unlinking Telegram changes .env: the running stack picks it up
   run_plain notify "$@" || return $?
   case "${1:-}:${2:-}:${3:-}" in telegram:link:--wait|telegram:unlink:*) ;; *) return 0 ;; esac
+  [ "${STUDIO_NO_APPLY:-0}" = 1 ] && return 0   # the channel helper applies later (dashboard Telegram setup)
   if stack_running; then
     say "applying the new settings to the running stack (docker compose up -d)"
     compose_env; docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
@@ -625,6 +627,9 @@ cmd_preview() { # preview in the stack, then export final.mp4 to previews/ as yo
 # ---------- dispatch ----------
 
 [ $# -gt 0 ] || set -- help
+if [ "$1" = apply ]; then   # internal: hand changed .env values to the running stack (channel helper)
+  if stack_running; then compose_env; docker compose up -d 1>&2; fi; exit $?
+fi
 if has_flag --help "$@" || has_flag -h "$@"; then run_plain "$@"; exit $?; fi   # usage needs no stack
 case "$(transport_of "$1" "${2:-}")" in
   host)
