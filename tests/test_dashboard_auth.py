@@ -136,7 +136,9 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     assert code == 303 and hdrs["Location"].startswith("/login?next=%2Fchannels")
     assert call(port, "/api/status")[0] == 401
     assert call(port, "/media/1/final.mp4")[0] == 401
-    assert call(port, "/login")[0] == 200 and call(port, "/static/login.js")[0] == 200
+    code, hdrs, page = call(port, "/login")
+    assert code == 200 and b'/static/login.js?v=' in page and hdrs["Cache-Control"].startswith("private")
+    assert call(port, "/static/login.js?v=abc")[0] == 200
     assert call(port, "/", host="evil.example.com")[0] == 403
     assert call(port, "/", host="localhost:4020")[0] == 200            # this computer stays open
 

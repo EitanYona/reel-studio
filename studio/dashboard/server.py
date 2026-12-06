@@ -38,6 +38,7 @@ Writes need the per-run token from /api/hello, which only this page can read
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -295,6 +296,20 @@ def _settings_of(ch: dict[str, Any]) -> dict[str, Any]:
 def _look(ch: dict[str, Any]) -> dict[str, Any]:
     from studio.cli_channels import look_of
     return look_of(ch)
+
+
+STATIC_REF = re.compile(rb'(/static/[\w.-]+\.(?:js|css))"')
+_static_version: list[str] = []
+
+
+def static_version() -> str:
+    """A short hash of the page's files, made once per run: changes with every build."""
+    if not _static_version:
+        h = hashlib.sha256()
+        for name in sorted(STATIC_FILES):
+            h.update(name.encode() + (STATIC / name).read_bytes())
+        _static_version.append(h.hexdigest()[:10])
+    return _static_version[0]
 
 
 # what the public address answers without a session: the login page and what it needs
@@ -822,7 +837,12 @@ def make_handler(app: App):
             if name not in STATIC_FILES:
                 return self._error(404, "not found")
             body = (STATIC / name).read_bytes()
-            self._send(200, body, STATIC_FILES[name], {"Cache-Control": "no-cache"})
+            if name.endswith(".html"):
+                # /static/x.js -> /static/x.js?v=<this build>: a proxy that keeps files for hours (Cloudflare's
+                # Browser Cache TTL) still fetches each new build at once
+                body = STATIC_REF.sub(lambda m: m.group(1) + b"?v=" + static_version().encode() + b'"', body)
+            # private: Cloudflare (the tunnel) must not keep a copy at its edge, where it would skip the login
+            self._send(200, body, STATIC_FILES[name], {"Cache-Control": "private, no-cache"})
 
         def _voice_sample(self, voice: str) -> None:
             """A short sample of a narrator voice (made once with the configured TTS, then cached)."""
