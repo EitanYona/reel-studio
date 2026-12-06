@@ -544,3 +544,20 @@ button.tlhead:hover { background: var(--hover); }
 .day:hover .dplus, .dplus:focus-visible { opacity: 1; }
 .tplus { position: absolute; left: 50%; transform: translateX(-50%); width: 28px; height: 28px; margin-top: 6px; z-index: 1; }
 @media (hover: none) { .dplus { opacity: .7; } }
+/* week/day hour rows (owner 2026-12-06): each hour a cell, >2 videos collapse to a bar, + on empty future hours */
+.tcell { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); box-sizing: border-box; padding: 3px 3px 0; display: flex; flex-direction: column; gap: 3px; }
+.tlcol { background: none; }
+.tcell.past { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(255, 255, 255, .025) 6px 12px); }
+.tcell .tp { position: relative; left: 0; right: 0; width: 100%; flex: 0 0 40px; }
+.tcell.drop { background: var(--blue-bg); outline: 1px solid var(--blue); outline-offset: -1px; }
+.tcell.nodrop { background: var(--red-bg); }
+.tcell .tlguide { top: auto; bottom: 0; border-top: 0; }
+.tbar { display: flex; gap: 4px; align-items: center; flex: 0 0 24px; }
+.tmore { flex: 1; height: 22px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--text2); font-size: 11.5px; text-align: left; padding: 0 6px; cursor: pointer; }
+.tmore:hover { border-color: var(--dim); color: var(--text); }
+.tadd { width: 22px; height: 22px; flex: 0 0 22px; }
+.tcell > .tadd { position: absolute; top: 4px; right: 4px; opacity: 0; transition: opacity .12s; z-index: 2; }
+.tcell > .tadd.big { top: 50%; left: 50%; right: auto; width: 28px; height: 28px; transform: translate(-50%, -50%); }
+.tcell:hover > .tadd, .tcell > .tadd:focus-visible { opacity: 1; }
+.tcell.empty:not(.past):hover { background: var(--hover); outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
+@media (hover: none) { .tcell > .tadd { opacity: .7; } }
