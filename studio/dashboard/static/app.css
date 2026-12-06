@@ -561,3 +561,6 @@ button.tlhead:hover { background: var(--hover); }
 .tcell:hover > .tadd, .tcell > .tadd:focus-visible { opacity: 1; }
 .tcell.empty:not(.past):hover { background: var(--hover); outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
 @media (hover: none) { .tcell > .tadd { opacity: .7; } }
+.day.canadd { cursor: copy; }
+.day.canadd:hover { background: var(--hover); outline: 1px solid var(--accent); outline-offset: -1px; }
+.day.canadd .pi, .day.canadd button { cursor: pointer; }

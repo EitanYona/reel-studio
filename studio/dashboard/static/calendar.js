@@ -224,8 +224,11 @@ function dayCell(d, posts, frees, max, outside) {
     h("div", { class: "dtop" }, h("button", { class: "n", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, String(d.getDate())),
       past ? null : addBtn(iso, cal.filters.channel.length === 1 ? cal.filters.channel[0] : undefined, "dplus")),
     shown.map(postItem),
-    posts.length > max ? h("button", { class: "dmore", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, `${posts.length - max} more`) : null,
+    posts.length > max ? h("button", { class: "dmore", onclick: (e) => dayCard(e.currentTarget, iso, posts, frees) }, `▾ ${posts.length - max} more`) : null,
     frees.length ? h("button", { class: "free", onclick: (e) => freeCard(e.currentTarget, frees) }, `+ ${frees.length > 1 ? `${frees.length} ` : ""}free`) : null);
+  // click an empty part of a future day: add your own video that day (design CalendarPlus, owner 2026-12-06)
+  if (!past) { cell.classList.add("canadd"); cell.title = "Click an empty spot to add a video this day";
+    cell.addEventListener("click", (e) => { if (e.target === cell || e.target.classList.contains("dtop")) addAt(iso, cal.filters.channel.length === 1 ? cal.filters.channel[0] : undefined); }); }
   cell.addEventListener("dragover", (e) => { if (!cal.dragging) return; const why = canDrop(cal.dragging, iso); cell.classList.toggle("drop", !why); cell.classList.toggle("nodrop", !!why); if (!why) e.preventDefault(); });
   cell.addEventListener("dragleave", () => cell.classList.remove("drop", "nodrop"));
   cell.addEventListener("drop", (e) => { e.preventDefault(); const p = cal.dragging; cell.classList.remove("drop"); if (!p) return;
@@ -415,7 +418,7 @@ function grid(posts, frees) {
   for (let d = new Date(s); d <= e; d = addDays(d, 1)) days.push(new Date(d));
   const month = cal.anchor.getMonth();
   return h("div", { class: `cal${cal.view === "week" ? " week" : ""}` }, h("div", { class: "wd" }, WD.map((w) => h("span", {}, w))),
-    h("div", { class: "grid" }, days.map((d) => dayCell(d, P[isoDay(d)] || [], F[isoDay(d)] || [], cal.view === "week" ? 30 : 3, cal.view === "month" && d.getMonth() !== month))));
+    h("div", { class: "grid" }, days.map((d) => dayCell(d, P[isoDay(d)] || [], F[isoDay(d)] || [], cal.view === "week" ? 30 : 2, cal.view === "month" && d.getMonth() !== month))));
 }
 function phoneList(posts, frees) {
   const byDay = {};
