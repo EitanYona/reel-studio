@@ -66,7 +66,9 @@ def start(conn, platform: str, channel: str | None = None, reconnect: int | None
                  " where status = 'waiting' and created_at < now() - %s",
                  (Jsonb({"kind": "cancelled", "error": "the sign-in took too long", "hint": "start it again"}),
                   PENDING_TTL))
-    return {"pending": state, "url": mod.auth_url(cid, redirect, state, challenge, platform),
+    from studio.connect import ANALYTICS_KEYS, analytics_on
+    extra = {"analytics": True} if app in ANALYTICS_KEYS and analytics_on(app, env) else {}
+    return {"pending": state, "url": mod.auth_url(cid, redirect, state, challenge, platform, **extra),
             "redirect_uri": redirect, "platform": platform}
 
 

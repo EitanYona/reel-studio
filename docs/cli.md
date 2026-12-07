@@ -139,6 +139,7 @@ never appear in any output.
 | [`users remove`](#users-remove) | Remove an account and sign it out | stack |
 | [`analytics collect`](#analytics-collect) | Read every connected account and its live posts now | stack |
 | [`analytics show`](#analytics-show) | Totals, every video and every account, from the saved readings | stack |
+| [`analytics access`](#analytics-access) | Ask Meta or TikTok for the analytics permissions at sign-in | plain |
 | [`migrate`](#migrate) | Apply database migrations | stack |
 | [`health`](#health) | Container healthcheck (heartbeat fresh?) | stack |
 | [`story add`](#story-add) | Start a story on a topic now | stack |
@@ -1952,6 +1953,23 @@ Totals, every video and every account, from the saved readings.
 | `--platform` |  |  | youtube, instagram, facebook, tiktok | only this platform |
 | `--post` |  |  |  | one post's numbers per platform and per day |
 | `--limit` |  | `20` |  | videos listed in the text output |
+
+### analytics access
+
+Ask Meta or TikTok for the analytics permissions at sign-in.
+
+Off by default: Facebook and TikTok refuse the whole sign-in if the app lacks a permission, so add them to the app first (docs/providers/direct.md), turn it on, restart, reconnect. YouTube always asks. --json: {app, on, permissions, changed}
+
+```sh
+./studio.sh analytics access <app> [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `app` | yes |  | meta, tiktok |  |
+| `--on` |  |  |  | ask for them from now on |
+| `--off` |  |  |  | stop asking |
+| `--env-file` |  | `.env` |  | the .env file to update |
 
 ### migrate
 

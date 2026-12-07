@@ -33,7 +33,7 @@ PY="$(studio_find_python || studio_find_python any || true)"
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
-PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list season:show season:list channel:ending channel:slots channel:look channel:edit channel:prompt channel:posting notify budget:set tunnel"
+PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list season:show season:list channel:ending channel:slots channel:look channel:edit channel:prompt channel:posting notify budget:set tunnel analytics:access"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
 HOST="up down detect skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop tunnel:dashboard connect"
 

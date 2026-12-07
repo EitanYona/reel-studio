@@ -34,7 +34,6 @@ NEEDS = {
     "facebook": ("read_insights", "views, reach, shares, watch time and drop-off"),
     "tiktok": ("video.list", "views, likes, comments, shares and followers"),
 }
-ASKED = {"youtube", "instagram", "facebook", "tiktok"}   # sign-in asks for the scope in NEEDS (2026-12-07)
 TT_API = "https://open.tiktokapis.com/v2"
 
 
@@ -157,6 +156,7 @@ def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, di
     me = _get(http, f"{GRAPH}/{acc['remote_id']}", {"fields": "followers_count,media_count", "access_token": tok})
     account = {"followers": _int(me.get("followers_count")), "videos": _int(me.get("media_count")), "raw": me}
     insights = NEEDS["instagram"][0] in (acc.get("scopes") or [])
+    learned: dict[str, list[str]] = {}
     out: dict[int, dict[str, Any]] = {}
     for t in targets:
         try:
@@ -169,7 +169,7 @@ def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, di
             try:
                 vals = _metrics(http, f"{GRAPH}/{t['remote_id']}/insights", tok,
                                 ["views", "reach", "saved", "shares", "ig_reels_avg_watch_time",
-                                 "ig_reels_video_view_total_time"])
+                                 "ig_reels_video_view_total_time"], learned)
                 row.update(views=_int(vals.get("views")), reach=_int(vals.get("reach")),
                            saves=_int(vals.get("saved")), shares=_int(vals.get("shares")))
                 row["raw"]["insights"] = vals
@@ -188,6 +188,7 @@ def _facebook(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dic
     me = _get(http, f"{GRAPH}/{page}", {"fields": "followers_count,fan_count", "access_token": tok})
     account = {"followers": _int(me.get("followers_count") or me.get("fan_count")), "raw": me}
     insights = NEEDS["facebook"][0] in (acc.get("scopes") or [])
+    learned: dict[str, list[str]] = {}
     out: dict[int, dict[str, Any]] = {}
     for t in targets:
         try:
@@ -206,7 +207,7 @@ def _facebook(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dic
                                  "post_impressions_unique", "total_video_impressions_unique",
                                  "post_video_avg_time_watched", "total_video_avg_time_watched",
                                  "post_video_view_time", "post_video_followers", "post_video_social_actions",
-                                 "post_video_retention_graph", "total_video_retention_graph"])
+                                 "post_video_retention_graph", "total_video_retention_graph"], learned)
                 social = vals.get("post_video_social_actions") or {}
                 row.update(views=_int(_first(vals, "blue_reels_play_count", "fb_reels_total_plays", "total_video_views")),
                            reach=_int(_first(vals, "post_impressions_unique", "total_video_impressions_unique")),
@@ -241,24 +242,28 @@ def _curve(graph: Any) -> list[list[float]] | None:
     return None
 
 
-def _metrics(http, url: str, tok: str, names: list[str]) -> dict[str, Any]:
-    """Meta insights: all metrics in one call; if Meta refuses the set (a metric this media type or API
-    version doesn't have), each on its own, keeping the ones it gives."""
+def _metrics(http, url: str, tok: str, names: list[str], learned: dict[str, list[str]]) -> dict[str, Any]:
+    """Meta insights in one call. If Meta refuses the set (a metric this media type or API version doesn't
+    have), each metric on its own once, and the ones it accepted go in `learned` for the account's other
+    videos in this run, so a refused metric costs extra calls on the first video only."""
     def ask(ms: list[str]) -> dict[str, Any]:
         ins = _get(http, url, {"metric": ",".join(ms), "access_token": tok})
         return {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
+    key = ",".join(names)
     try:
-        return ask(names)
+        return ask(learned.get(key) or names)
     except Exception:  # noqa: BLE001
         out: dict[str, Any] = {}
-        errors = []
+        ok, errors = [], []
         for m in names:
             try:
                 out.update(ask([m]))
+                ok.append(m)
             except Exception as e:  # noqa: BLE001
                 errors.append(str(e))
         if not out:
             raise RuntimeError(errors[0] if errors else "no insights")
+        learned[key] = ok
         return out
 
 
@@ -319,8 +324,10 @@ def missing(acc: dict[str, Any]) -> dict[str, str] | None:
     """What this account's access can't read yet: {scope, unlocks}, or None."""
     need = NEEDS.get(acc["platform"])
     if need and need[0] not in (acc.get("scopes") or []):
-        # ready: reel-studio already asks for it at sign-in, so reconnecting now unlocks it
-        return {"scope": need[0].rsplit("/", 1)[-1], "unlocks": need[1], "ready": acc["platform"] in ASKED}
+        # ready: the sign-in asks for it now, so reconnecting unlocks it (Meta/TikTok: analytics access on)
+        from studio.connect import APP_OF, analytics_on
+        return {"scope": need[0].rsplit("/", 1)[-1], "unlocks": need[1],
+                "ready": analytics_on(APP_OF.get(acc["platform"], acc["platform"]))}
     return None
 
 

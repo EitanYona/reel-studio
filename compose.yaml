@@ -28,6 +28,9 @@ x-studio: &studio
     META_APP_SECRET: ${META_APP_SECRET:-}
     TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
     TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+    # ./studio.sh analytics access meta|tiktok --on: sign-in also asks for the insights permissions
+    META_ANALYTICS: ${META_ANALYTICS:-}
+    TIKTOK_ANALYTICS: ${TIKTOK_ANALYTICS:-}
     # the dashboard on the tunnel's address (./studio.sh tunnel dashboard): asks for its own login there
     DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
     # the tunnel's https address for sign-ins (./studio.sh tunnel set); it must reach port 4021 only

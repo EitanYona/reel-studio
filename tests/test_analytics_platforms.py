@@ -149,4 +149,29 @@ def test_tiktok_without_the_scopes_reads_nothing():
     http = TT()
     a, out = A._tiktok(http, {"remote_id": "o1", "platform": "tiktok", "scopes": ["user.info.basic"]},
                        {"access_token": "x"}, [{"id": 3, "remote_id": "p", "url": "https://www.tiktok.com/@me/video/1"}])
-    assert out == {} and not http.calls and A.missing({"platform": "tiktok", "scopes": []})["ready"] is True
+    assert out == {} and not http.calls and A.missing({"platform": "tiktok", "scopes": []})["ready"] is False
+
+
+def test_meta_and_tiktok_ask_analytics_permissions_only_when_on():
+    from studio.connect import analytics_on, meta, tiktok
+    assert "read_insights" not in meta.auth_url("id", "r", "s", "c", "facebook")
+    assert "read_insights" in meta.auth_url("id", "r", "s", "c", "facebook", analytics=True)
+    assert "video.list" not in tiktok.auth_url("id", "r", "s", "c", "tiktok")
+    assert "video.list" in tiktok.auth_url("id", "r", "s", "c", "tiktok", analytics=True)
+    assert analytics_on("youtube", {}) and not analytics_on("meta", {}) and analytics_on("meta", {"META_ANALYTICS": "1"})
+
+
+def test_meta_learns_the_accepted_metrics_on_the_first_video():
+    class Count(Graph):
+        def get(self, url, params=None, headers=None):
+            p = params or {}
+            if url.endswith("/video_insights") and "total_video_views" in p.get("metric", "").split(","):
+                self.calls.append((url, p))
+                return httpx.Response(400, json={"error": {"code": 100, "message": "invalid metric"}})
+            return super().get(url, params, headers)
+    http = Count()
+    acc = {"remote_id": "pg", "platform": "facebook", "scopes": ["read_insights"]}
+    _, out = A._facebook(http, acc, {"access_token": "x"}, [{"id": 1, "remote_id": "a"}, {"id": 2, "remote_id": "b"}])
+    second = [p for u, p in http.calls if u.endswith("b/video_insights")]
+    assert len(second) == 1 and "total_video_views" not in second[0]["metric"]
+    assert out[2]["views"] == 900
