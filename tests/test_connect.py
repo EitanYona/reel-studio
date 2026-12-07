@@ -273,6 +273,8 @@ def test_assign_pause_disconnect_and_reconnect_requeues(conn, store, env):  # no
                        " 'direct') returning id", (sid,)).fetchone()["id"]
     res = A.assign(conn, aid, ["ocean"], include_booked=True)
     assert res["channels"] == ["ocean", "space"] and res["booked_added"] == 1
+    # a publish job held for want of an account looks again at once
+    assert conn.execute("select run_after <= now() as due from jobs where story_id = %s", (sid,)).fetchone()["due"]
     assert A.booked_count(conn, aid) == 1
     assert A.set_status(conn, aid, "paused")["status"] == "paused"
     assert A.set_status(conn, aid, "connected")["status"] == "connected"

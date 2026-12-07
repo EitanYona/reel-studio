@@ -951,9 +951,14 @@ def publish(ctx: StageContext) -> None:
     if has_target and not has_target(ctx.conn, ctx.channel["slug"], conf["platforms"]):
         first = str(conf["platforms"][0].get("platform") or "youtube")
         why = f"no account connected: ./studio.sh account connect {first} --channel {ctx.channel['slug']}"
-        ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
-                          {"posted": False, "reason": why})
-        return
+        # hold the finished video (it goes out once an account is connected: accounts.assign wakes this
+        # job) and say so once per story, instead of finishing "done" with nothing posted
+        if ctx.notify and not (ctx.story.get("meta") or {}).get("no_account_warned"):
+            ctx.notify("problem", f"{ctx.channel['name']}: \"{req_title(found[1], ctx)}\" is ready but not posted,"
+                                  f" {why}")
+            ctx.conn.execute("update stories set meta = meta || '{\"no_account_warned\": true}'::jsonb"
+                             " where id = %s", (ctx.story["id"],))
+        raise Defer(_now() + timedelta(hours=6), f"held, {why}")
     _wait_for_previous_episode(ctx)
     provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
     now = _now()

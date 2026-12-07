@@ -66,17 +66,34 @@ def test_no_publisher_records_not_posted(conn, tmp_path):
     assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
 
 
-def test_no_connected_account_records_not_posted(conn, tmp_path):
-    """direct with no account for the channel: the video finishes unposted, it does not fail."""
-    from studio.worker import drive_story
+def test_no_connected_account_holds_and_warns_once(conn, tmp_path):
+    """direct with no account for the channel: the video is held (not failed, not "done"), the owner
+    gets one ⚠️ problem message, and it posts once an account is connected."""
+    from studio.worker import drive_story, run_worker
     pub = StubPublisher()
     pub.has_target = lambda c, channel, platforms: False
-    story = drive_story(conn, SETTINGS, channel_with_publish(tmp_path), "demo", "x",
-                        providers=prov_with(tmp_path, pub))
-    assert story["status"] == "done" and not pub.calls
-    art = conn.execute("select meta from artifacts where kind = 'publish'").fetchone()
-    assert art["meta"]["posted"] is False and "account connect" in art["meta"]["reason"]
+    prov = prov_with(tmp_path, pub)
+    sent = []
+    prov["notify"] = lambda event, text, video=None: sent.append((event, text))
+    channels = channel_with_publish(tmp_path)
+    story = drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov)
+    assert story["status"] == "active" and not pub.calls
+    job = conn.execute("select * from jobs where story_id = %s and stage = 'publish'", (story["id"],)).fetchone()
+    assert job["status"] == "queued" and job["run_after"] > datetime.now(timezone.utc)
     assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+    problems = [t for e, t in sent if e == "problem"]
+    assert len(problems) == 1 and "account connect" in problems[0]
+
+    def look_again():
+        conn.execute("update jobs set run_after = now() where id = %s", (job["id"],))
+        run_worker("publish", once=True, settings=SETTINGS, channels=channels, conn=conn, providers=prov,
+                   worker_id="t")
+
+    look_again()                                   # still unconnected: held, no second warning
+    assert len([e for e, _ in sent if e == "problem"]) == 1 and not pub.calls
+    pub.has_target = lambda c, channel, platforms: True
+    look_again()                                   # connected: the held video goes out
+    assert pub.calls and conn.execute("select count(*) as n from posts").fetchone()["n"] == 1
 
 
 def test_two_stories_take_different_slots(conn, tmp_path):
