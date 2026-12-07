@@ -237,3 +237,7 @@ docker compose logs -f kokoro
 - [backup.md](backup.md): what to back up and how to restore it
 - [configuration.md](configuration.md): every setting and its default
 - [providers/](providers/README.md): LLM, TTS, storage, publishing and notification guides
+
+## The studio image
+
+Setup downloads a ready-made image (`ghcr.io/eitanyona/reel-studio`, built by GitHub for every commit on `main`) instead of building it, and starts the download as soon as it opens. It builds on your computer when there is no image for your code (you changed it, or you are not on `main`), when you use a Claude token (the published image has no Claude Code in it), or with `STUDIO_BUILD=1`.

@@ -27,7 +27,7 @@ RUN npm install -g --silent "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && cp "$(readlink -f /usr/local/bin/claude)" /claude
 
 # ---------- runtime ----------
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
 
 # ffmpeg for the renderer, a bold font for on-screen text (Inter, DejaVu as fallback). (compose runs it with init: true for clean signals.)
 RUN apt-get update \
@@ -40,7 +40,6 @@ RUN groupadd --system --gid 10001 studio \
  && chown -R studio:studio /app /data
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=claude /claude /usr/local/bin/claude
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
@@ -60,3 +59,8 @@ VOLUME ["/data"]
 
 ENTRYPOINT ["studio"]
 CMD ["--help"]
+
+# What `docker build` makes here: base plus Claude Code. The published image stops at `base`
+# (.github/workflows/image.yml).
+FROM base
+COPY --from=claude /claude /usr/local/bin/claude

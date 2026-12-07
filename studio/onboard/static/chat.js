@@ -629,7 +629,7 @@ async function useClaudeCode(holder) {
   holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
   setPrimary("Checking…", null, true);
   try {
-    await work(holder, "Getting the studio ready", "init", { llm: "claude-code" }, { sub: "The first time takes a minute." });
+    await startJob("init", { llm: "claude-code" });     // not waited for: what needs it waits on the server
     S.initDone = "claude-code";
     for (let i = 0; i < 40 && live(gen); i++) {
       const r = await work(holder, i ? "Checking again" : "Asking your Claude Code for one word", "claude_check", {});
