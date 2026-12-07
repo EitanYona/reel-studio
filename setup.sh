@@ -10,7 +10,7 @@
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #   ./setup.sh --connect       connect Facebook, Instagram, YouTube, TikTok in the browser (after setup)
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish direct|none|fake
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
@@ -29,7 +29,7 @@ dashboard_url() {
   printf 'http://localhost:%s' "${port:-4020}"
 }
 
-CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0
+CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=direct; SERVICES_ONLY=0
 UI_MODE=""; SCRIPTED=0; OPEN_AT=()
 ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do

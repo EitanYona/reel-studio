@@ -947,6 +947,13 @@ def publish(ctx: StageContext) -> None:
         ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
                           {"posted": False, "reason": why})
         return
+    has_target = getattr(ctx.publisher, "has_target", None)
+    if has_target and not has_target(ctx.conn, ctx.channel["slug"], conf["platforms"]):
+        first = str(conf["platforms"][0].get("platform") or "youtube")
+        why = f"no account connected: ./studio.sh account connect {first} --channel {ctx.channel['slug']}"
+        ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
+                          {"posted": False, "reason": why})
+        return
     _wait_for_previous_episode(ctx)
     provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
     now = _now()

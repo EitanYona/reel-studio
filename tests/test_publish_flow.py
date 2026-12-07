@@ -66,6 +66,19 @@ def test_no_publisher_records_not_posted(conn, tmp_path):
     assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
 
 
+def test_no_connected_account_records_not_posted(conn, tmp_path):
+    """direct with no account for the channel: the video finishes unposted, it does not fail."""
+    from studio.worker import drive_story
+    pub = StubPublisher()
+    pub.has_target = lambda c, channel, platforms: False
+    story = drive_story(conn, SETTINGS, channel_with_publish(tmp_path), "demo", "x",
+                        providers=prov_with(tmp_path, pub))
+    assert story["status"] == "done" and not pub.calls
+    art = conn.execute("select meta from artifacts where kind = 'publish'").fetchone()
+    assert art["meta"]["posted"] is False and "account connect" in art["meta"]["reason"]
+    assert conn.execute("select count(*) as n from posts").fetchone()["n"] == 0
+
+
 def test_two_stories_take_different_slots(conn, tmp_path):
     from studio.worker import drive_story
     channels = channel_with_publish(tmp_path)

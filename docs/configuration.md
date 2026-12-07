@@ -39,7 +39,7 @@ Defaults below are the values shipped in the repo files. "When absent" is what t
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | no | none | Access key. Empty = the standard AWS chain (`AWS_*` variables, `~/.aws`, instance role). |
 | `S3_PREFIX` | no | empty | Folder inside the bucket, e.g. `reel-studio/`. |
 | `S3_ADDRESSING_STYLE` | no | `path` | `path` (works everywhere) or `virtual`. |
-| `PUBLISH_PROVIDER` | no | `none` | `none` (videos stay in storage), `direct` ([Direct Connect](providers/direct.md)) or `fake` (takes a slot, logs, posts nothing). |
+| `PUBLISH_PROVIDER` | no | `direct` | `direct` ([Direct Connect](providers/direct.md); until a channel has an account connected its videos stay in storage), `none` (videos stay in storage) or `fake` (takes a slot, logs, posts nothing). |
 | `ACCOUNTS_KEY` | with `direct` | none | Encrypts the Direct Connect token store (`secrets/accounts/` on the data volume). Created by the first `./studio.sh auth youtube-app` (or `meta-app`, `tiktok-app`); back it up with that folder. |
 | `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` | for YouTube with `direct` | none | Your own Google OAuth Desktop client, set with `./studio.sh auth youtube-app` ([direct.md](providers/direct.md#youtube)). |
 | `META_APP_ID` / `META_APP_SECRET` | for Facebook and Instagram with `direct` | none | Your own Meta app, set with `./studio.sh auth meta-app` ([direct.md](providers/direct.md#meta)). |
@@ -104,7 +104,7 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `tts.openai.instructions` | `""` | Optional speaking-style instructions, sent only when set. |
 | `tts.openai.align.provider` / `model` / `download_root` | from `TTS_ALIGN`, `WHISPER_MODEL`, `WHISPER_DIR` | Word-timing alignment. |
 | `tts.url` | `${KOKORO_URL:-http://kokoro:8880}` | Kokoro-FastAPI server. |
-| `publish.provider` | `${PUBLISH_PROVIDER:-none}` | `none`, `direct` or `fake`. Slots and platforms are set per channel. |
+| `publish.provider` | `${PUBLISH_PROVIDER:-direct}` | `direct`, `none` or `fake`. Slots and platforms are set per channel. |
 | `publish.max_attempts` | `8` | Attempts for publish jobs (about an hour of retries), so an outage of the posting service does not lose a video. |
 | `publish.provider: direct` | | Direct Connect: posts through the accounts connected with `./studio.sh account connect` ([direct.md](providers/direct.md)). |
 | `publish.direct.handoff_minutes` | `360` *(not in the file)* | With `direct`, a post is handed over this long before its time (YouTube and Facebook upload then and publish themselves; Instagram builds its container then and posts at the slot; TikTok uploads at the slot). A channel's own `publish.handoff_minutes` wins. |

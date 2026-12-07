@@ -50,7 +50,7 @@ tts:
     voice: ${ELEVENLABS_VOICE:-}         # voice id used when a channel has no voice.name
 
 publish:                   # docs/providers/direct.md; slots and platforms are per channel
-  provider: ${PUBLISH_PROVIDER:-none}    # none (videos stay in storage) | direct | fake (logs only)
+  provider: ${PUBLISH_PROVIDER:-direct}  # direct (your connected accounts) | none (videos stay in storage) | fake (logs only)
   max_attempts: 8          # a posting-service outage retries for about an hour before the story fails
 
 notify:                    # docs/providers/notifications.md

@@ -1,7 +1,7 @@
 # Direct Connect: posting to YouTube, Facebook, Instagram and TikTok
 
-`publish.provider: direct` (`PUBLISH_PROVIDER=direct`) posts through accounts reel-studio connects
-itself.
+`publish.provider: direct` (`PUBLISH_PROVIDER=direct`, the default) posts through accounts reel-studio
+connects itself. A channel with no account connected finishes its videos unposted; they wait in Ready.
 
 reel-studio runs on your machine and has no server of its own, so **you register your own developer
 app on each platform** and give reel-studio its id and secret. That takes about ten minutes per

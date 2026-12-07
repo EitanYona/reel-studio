@@ -51,7 +51,7 @@ The publish stage reserves a slot before it posts. A slot is one row in `posts`:
 - A non-retryable failure (bad key, unknown platform) deletes the reservation, so the slot goes to the next video.
 - A reservation that is not posted yet and whose slot is less than `lead_minutes` away is missed: it is dropped and the story takes a later slot.
 
-Slots are the channel's `publish.slots` (local times in `publish.timezone`), from `lead_minutes` from now up to `days_ahead` days ahead, earliest first. With `PUBLISH_PROVIDER=none`, or no `platforms`, the stage takes no slot and records `posted: false`; the story is still `done`.
+Slots are the channel's `publish.slots` (local times in `publish.timezone`), from `lead_minutes` from now up to `days_ahead` days ahead, earliest first. With `PUBLISH_PROVIDER=none`, no `platforms`, or (with `direct`) no account connected to the channel, the stage takes no slot and records `posted: false`; the story is still `done`.
 
 ## Budgets
 

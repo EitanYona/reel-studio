@@ -85,6 +85,16 @@ class DirectPublisher:
 
     # ---------- publishing ----------
 
+    def has_target(self, c, channel: str, platforms: list[dict[str, Any]]) -> bool:
+        """Is an account (not disconnected) linked to this channel for one of its platforms? Without one
+        the publish stage finishes the video unposted, as with no publisher, instead of failing it. An
+        expired or paused account still counts, as in _targets, so its error shows in Needs you."""
+        wanted = [str(p.get("platform") or "").lower() for p in platforms]
+        return c.execute(
+            "select 1 from accounts a join channel_accounts ca on ca.account_id = a.id where ca.channel = %s"
+            " and ca.enabled and a.status <> 'disconnected' and a.platform = any(%s) limit 1",
+            (channel, wanted)).fetchone() is not None
+
     def publish(self, req: PublishRequest) -> PublishResult:
         c = self.conn()
         try:

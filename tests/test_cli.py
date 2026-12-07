@@ -57,7 +57,8 @@ def test_init_writes_private_env_and_reports_missing(repo, capsys):
     assert re.fullmatch(r"[0-9a-f]{48}", env["POSTGRES_PASSWORD"])
     assert env["DATABASE_URL"] == f"postgresql://studio:{env['POSTGRES_PASSWORD']}@postgres:5432/studio"
     assert env["COMPOSE_PROFILES"] == "db" and env["LLM_PROVIDER"] == "claude-code"
-    assert env["TTS_PROVIDER"] == "kokoro" and env["PUBLISH_PROVIDER"] == "none"
+    assert env["TTS_PROVIDER"] == "kokoro" and env["PUBLISH_PROVIDER"] == "direct"
+    assert len(env["ACCOUNTS_KEY"]) >= 43 and env["ACCOUNTS_KEY"] not in json.dumps(data)
     assert data["missing"] == []          # claude-code: the user's own `claude` login, no token (WP2)
     assert data["next"] == "./studio.sh up"
     assert env["POSTGRES_PASSWORD"] not in json.dumps(data)
@@ -88,10 +89,11 @@ def test_init_with_a_named_provider_switches_to_it(repo, capsys):
 def test_init_force_replaces_choices_but_keeps_the_password(repo, capsys):
     run(capsys, "init")
     pw = envfile.read(repo / ".env")["POSTGRES_PASSWORD"]
+    key = envfile.read(repo / ".env")["ACCOUNTS_KEY"]
     rc, data, _ = run(capsys, "init", "--force", "--llm", "fake", "--publish", "fake", "--json")
     env = envfile.read(repo / ".env")
     assert rc == 0 and env["LLM_PROVIDER"] == "fake" and env["PUBLISH_PROVIDER"] == "fake"
-    assert env["POSTGRES_PASSWORD"] == pw and pw in env["DATABASE_URL"]
+    assert env["POSTGRES_PASSWORD"] == pw and pw in env["DATABASE_URL"] and env["ACCOUNTS_KEY"] == key
 
 
 def test_init_own_database(repo, capsys):
