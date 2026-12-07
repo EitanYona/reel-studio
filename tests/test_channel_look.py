@@ -105,6 +105,9 @@ class FakeUpper:
     def running(self):
         return self.n > 0
 
+    def failed(self):
+        return False
+
     def start(self):
         self.n += 1
         return True
@@ -130,7 +133,8 @@ def test_helper_http(helper):
     assert httpx.get(url + "/health").status_code == 401
     assert httpx.get(url + "/health", headers={"X-Channel-Token": "nope"}).status_code == 401
     t = {"X-Channel-Token": "tok"}
-    assert httpx.get(url + "/health", headers=t).json() == {"ok": True, "agent_workers": False, "starting": False}
+    assert httpx.get(url + "/health", headers=t).json() == {"ok": True, "agent_workers": False, "starting": False,
+                                                                 "up_failed": False}
     r = httpx.post(url + "/v1/run", headers=t, json={"argv": ["channel", "look", "c", "--look", "ocean"]})
     assert r.json()["ok"] and calls == [["channel", "look", "c", "--look", "ocean"]]
     r = httpx.post(url + "/v1/run", headers=t, json={"argv": ["auth", "key"]})

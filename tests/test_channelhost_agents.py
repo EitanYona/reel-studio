@@ -26,6 +26,9 @@ class FakeUpper:
     def running(self):
         return self.starts > 0
 
+    def failed(self):
+        return False
+
 
 @pytest.fixture
 def helper():
@@ -163,3 +166,47 @@ def test_no_skill_starts_nothing(tmp_path):
 
 def test_a_failed_change_starts_nothing(tmp_path):
     assert not channel_cmd(tmp_path, ["create", "space", "--skill", "./lemo"], ok=False)
+
+
+class FakeProc:
+    def __init__(self, rc):
+        self.rc = rc
+
+    def poll(self):
+        return self.rc
+
+    def wait(self):
+        return self.rc
+
+
+@pytest.mark.parametrize("rc, running, failed", [(None, True, False), (0, False, False), (1, False, True)])
+def test_upper_says_when_the_background_up_failed(tmp_path, rc, running, failed):
+    (tmp_path / ".channel-host").mkdir()
+    upper = channelhost.Upper(str(tmp_path), popen=lambda *a, **k: FakeProc(rc))
+    assert not upper.failed() and upper.start()
+    assert (upper.running(), upper.failed()) == (running, failed)
+
+
+def test_upper_runs_once_more_when_asked_while_running(tmp_path):
+    (tmp_path / ".channel-host").mkdir()
+    gate, calls = threading.Event(), []
+
+    class Proc:
+        def poll(self):
+            return None if not gate.is_set() else 0
+
+        def wait(self):
+            gate.wait(5)
+            return 0
+
+    def popen(argv, **kw):
+        calls.append(argv)
+        return Proc()
+    upper = channelhost.Upper(str(tmp_path), popen=popen)
+    assert upper.start() and not upper.start() and not upper.start()   # two asks while running: one more run
+    gate.set()
+    for _ in range(50):
+        if len(calls) == 2:
+            break
+        threading.Event().wait(0.05)
+    assert len(calls) == 2 and calls[0][1:] == ["up", "--onboarded"]

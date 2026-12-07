@@ -595,7 +595,7 @@ async function voiceFile(id) {           // the preloaded sample, or one made no
 // ---- background start of the studio ---------------------------------------------------------
 function startUp() {
   if (S.upJob || MODE !== "setup") return;
-  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
+  startJob("up_all", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
 }
 async function init(llm) {
   if (S.initDone === llm) return;
@@ -2129,7 +2129,7 @@ function tgSteps(gen, holder) {
 SCREENS.finish = () => {
   const gen = S.gen;
   const { holder } = screen({ q: MODE === "channel" ? "Putting the channel on the floor…" : "Starting your studio…",
-    help: MODE === "channel" ? "One moment." : "The first time downloads the voice. A few minutes.", body: [], backTo: false, side: "phone" });
+    help: MODE === "channel" ? "One moment." : "The dashboard opens first. The voice and the workers keep starting behind it.", body: [], backTo: false, side: "phone" });
   (async () => {
     try {
       if (MODE === "setup") {
@@ -2138,8 +2138,10 @@ SCREENS.finish = () => {
           S.upJob = null; S.upStale = false;
         }
         if (!S.upJob) S.upJob = await startJob("up", {});
-        try { await work(holder, "Starting the studio", null, null, { job: S.upJob, flavour: "up", sub: "Building and starting the services." }); } catch (e) { S.upJob = null; throw e; }
+        try { await work(holder, "Starting the studio", null, null, { job: S.upJob, flavour: "up", sub: "The database and the dashboard." }); } catch (e) { S.upJob = null; throw e; }
         await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
+        // after channel_on, so the two don't start the same containers at once; the dashboard shows its progress
+        await work(holder, "Starting the voice and the workers", "up_rest", {});
         try { S.status = await quick("status", {}); } catch (_) { S.status = null; }
         try { S.address = (await quick("studio_address", {})).url || null; } catch (_) { S.address = null; }
       }

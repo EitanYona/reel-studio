@@ -6,7 +6,7 @@ whitelisted command at a time and it runs `./studio.sh <command> --json` in the 
 user's folders, ~/.claude/skills and git are. Listens on 127.0.0.1 (see studio.sh gpu_bind for Linux);
 every request needs the token from .channel-host/token.
 
-    GET  /health                    {"ok": true, "agent_workers": bool, "starting": bool}
+    GET  /health                    {"ok": true, "agent_workers": bool, "starting": bool, "up_failed": bool}
     POST /v1/run {"argv": [...]}    the command's JSON object ({"ok": false, "error"} when refused)
     POST /v1/up                     start `./studio.sh up` in the background (adds agent workers)
     POST /v1/setup                  start the setup chat (port SETUP_PORT, 4019) unless it runs: {"ok", "port"}
@@ -159,21 +159,34 @@ class Upper:
     """`./studio.sh up` in the background, one at a time."""
 
     def __init__(self, repo: str, popen: Callable[..., Any] = subprocess.Popen):
-        self.repo, self.popen, self.proc = repo, popen, None
+        self.repo, self.popen, self.proc, self.again = repo, popen, None, False
         self.lock = threading.Lock()
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
+    def failed(self) -> bool:      # the last up ended with an error (its log: .channel-host/up.log)
+        return self.proc is not None and self.proc.poll() not in (None, 0)
+
     def start(self) -> bool:
         with self.lock:
             if self.running():
+                self.again = True       # something changed since it began (a skill picked): once more after it
                 return False
             log = open(os.path.join(self.repo, ".channel-host", "up.log"), "w")
-            self.proc = self.popen([os.path.join(self.repo, "studio.sh"), "up"], cwd=self.repo, stdout=log,
+            # --onboarded: only ever asked for once setup made a channel (as setup's own up)
+            self.proc = self.popen([os.path.join(self.repo, "studio.sh"), "up", "--onboarded"], cwd=self.repo, stdout=log,
                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    env=dict(os.environ, INTERACTIVE="0", STUDIO_KEEP_CHANNEL_HOST="1"))
+            threading.Thread(target=self._follow, args=(self.proc,), daemon=True).start()
             return True
+
+    def _follow(self, proc: Any) -> None:
+        proc.wait()
+        with self.lock:
+            again, self.again = self.again, False
+        if again:
+            self.start()
 
 
 def setup_port() -> int:
@@ -255,7 +268,8 @@ def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run
             if not self._authorised():
                 return
             if self.path == "/health":
-                self._send(200, {"ok": True, "agent_workers": agents(), "starting": upper.running()})
+                self._send(200, {"ok": True, "agent_workers": agents(), "starting": upper.running(),
+                                 "up_failed": upper.failed()})
             else:
                 self._send(404, {"ok": False, "error": "not found"})
 
