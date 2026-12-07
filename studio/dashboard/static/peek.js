@@ -857,7 +857,7 @@ async function settleTelegram(linked) {
 // then "I've done it, connect" tries again. (Self-hosted: each user brings their own app per platform.)
 const APP_GUIDE = {
   youtube: { name: "YouTube", app: "a Google Cloud project", mins: "about 10 minutes", url: "https://console.cloud.google.com", steps: (cb) => [
-    "Create a project and turn on YouTube Data API v3.",
+    "Create a project and turn on YouTube Data API v3 and YouTube Analytics API.",
     "OAuth consent screen: choose External, add yourself as a test user, then press Publish app (in Testing, Google signs you out every 7 days).",
     ["Credentials → Create OAuth client ID → Web application. Under Authorized redirect URIs add:", cb],
     "Keep the client ID and secret for the next step."] },

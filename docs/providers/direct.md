@@ -77,7 +77,7 @@ By hand:
 ## YouTube
 
 1. [console.cloud.google.com](https://console.cloud.google.com): create a project, enable **YouTube
-   Data API v3**.
+   Data API v3** and **YouTube Analytics API**.
 2. OAuth consent screen: External, add yourself as a test user, then **Publish app** ("In
    production"). While it says "Testing", Google ends the sign-in after 7 days. You'll see an
    "unverified app" warning when you sign in; that's your own app, continue.
@@ -85,7 +85,10 @@ By hand:
    `https://<your-address>/oauth/youtube/callback`. Copy the client id and secret.
 4. `./studio.sh auth youtube-app` and paste them.
 
-Scopes: `youtube.upload` (upload and thumbnails) and `youtube.readonly` (to list your channels).
+Scopes: `youtube.upload` (upload and thumbnails), `youtube.readonly` (to list your channels and read
+view counts) and `yt-analytics.readonly` (Analytics: average % watched, subscribers gained, where viewers
+drop off, traffic sources, countries and ages per video). An account connected before 2026-12-07 lacks the
+last one: it still posts, and Analytics asks to reconnect it.
 Each project has 100 uploads a day (`videos.insert` has its own quota bucket since 2026-06-01).
 
 ## Meta

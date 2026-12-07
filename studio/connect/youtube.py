@@ -18,7 +18,10 @@ AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3"
-SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly")
+# yt-analytics.readonly (owner 2026-12-07): average % watched, subscribers gained, retention, traffic
+# sources and countries per video, read by studio/analytics.py. Optional: an account without it still posts.
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly",
+          "https://www.googleapis.com/auth/yt-analytics.readonly")
 HEX_PKCE = False
 
 
@@ -107,7 +110,8 @@ def candidates(http: httpx.Client, tok: dict[str, Any], platform: str) -> list[d
         out.append({"platform": "youtube", "remote_id": it["id"], "kind": "channel",
                     "handle": sn.get("customUrl") or sn.get("title") or it["id"],
                     "avatar_url": ((sn.get("thumbnails") or {}).get("default") or {}).get("url"),
-                    "scopes": list(SCOPES), "expires_at": None, "secret": tok})
+                    "scopes": sorted(set(str(tok.get("scope") or "").split())) or list(SCOPES),
+                    "expires_at": None, "secret": tok})
     return out
 
 

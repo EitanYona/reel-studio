@@ -90,7 +90,9 @@
     if (!gaps.length) return null;
     return h("div", { class: "note" }, h("b", {}, "Some numbers need more access. "),
       gaps.map((a, i) => [i ? " · " : "", `${PNAME[a.platform] || a.platform} ${a.handle}: ${a.missing.unlocks}`]),
-      ". Reconnect the account in its channel's ", h("a", { href: RS.connHref(gaps[0]?.channels?.[0]) }, "Connections"), " once reel-studio asks for it.");
+      gaps.some((a) => a.missing.ready)
+        ? [". Reconnect ", gaps.filter((a) => a.missing.ready).map((a) => a.handle).join(", "), " in its channel's ", h("a", { href: RS.connHref(gaps.find((a) => a.missing.ready)?.channels?.[0]) }, "Connections"), " to unlock it now; the others once reel-studio asks for it."]
+        : [". Reconnect the account in its channel's ", h("a", { href: RS.connHref(gaps[0]?.channels?.[0]) }, "Connections"), " once reel-studio asks for it."]);
   }
 
   function videoTable(vids, opts = {}) {
@@ -188,6 +190,34 @@
       h("p", { class: "lede" }, "How every posted video and every connected account is doing, read from the accounts reel-studio posts to."),
       await view()));
 
+  const SOURCES = { SHORTS: "Shorts feed", YT_CHANNEL: "Channel page", YT_SEARCH: "YouTube search", EXT_URL: "Outside links",
+    SUBSCRIBER: "Subscriptions", RELATED_VIDEO: "Suggested videos", BROWSE: "Home and browse", NOTIFICATION: "Notifications",
+    PLAYLIST: "Playlists", YT_OTHER_PAGE: "Other YouTube pages", NO_LINK_OTHER: "Direct or unknown", HASHTAGS: "Hashtags", SOUND_PAGE: "Sound pages" };
+  const share = (rows) => { const tot = rows.reduce((a, r) => a + (+r[1] || 0), 0); return tot ? rows.map(([k, v]) => [k, Math.round(100 * v / tot)]) : []; };
+  // Drop-off curve, sources, countries and ages from YouTube Analytics (read once a day per video).
+  function deepBlock(d) {
+    const parts = [];
+    const ret = (d.retention || []).filter((r) => r[0] != null && r[1] != null);
+    if (ret.length > 2) {
+      const W = 320, H = 70, top = Math.max(1, ...ret.map((r) => r[1]));
+      const pts = ret.map(([x, y]) => `${(x * W).toFixed(1)},${(H - (y / top) * (H - 4)).toFixed(1)}`).join(" ");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("class", "retention");
+      svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Share of viewers still watching through the video");
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      line.setAttribute("points", pts); line.setAttribute("fill", "none"); line.setAttribute("stroke", "var(--s-youtube)"); line.setAttribute("stroke-width", "2");
+      svg.append(line);
+      const end = ret[ret.length - 1][1];
+      parts.push(h("div", {}, h("span", { class: "dim small" }, `Where viewers drop off · ${Math.round(end * 100)}% still watching at the end`), svg));
+    }
+    const list = (label, rows, name) => rows.length ? h("p", { class: "small", style: "margin:4px 0" }, h("span", { class: "dim" }, `${label}: `),
+      rows.slice(0, 4).map(([k, v]) => `${name(k)} ${v}%`).join(" · ")) : null;
+    parts.push(list("Views came from", share(d.sources || []), (k) => SOURCES[k] || String(k).toLowerCase().replace(/_/g, " ")));
+    parts.push(list("Top countries", share(d.countries || []), (k) => k));
+    parts.push(list("Ages", (d.ages || []).filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, Math.round(v)]), (k) => String(k).replace("age", "").replace("-", "–")));
+    return h("div", { class: "deep" }, parts.filter(Boolean));
+  }
+
   // Performance block on a post: each platform's numbers against the channel's typical video.
   RS.postPerformance = (postId) => {
     const box = h("div", { class: "perf" }, h("span", { class: "dim small" }, "Loading…"));
@@ -205,7 +235,12 @@
             p.shares != null ? cell("Shares", p.shares) : null, p.saves != null ? cell("Saves", p.saves) : null)
             : h("p", { class: "dim small" }, "Not read yet: the studio reads it within the hour."),
           vs != null ? h("p", { class: `small ${vs >= 1 ? "up" : "dim"}` }, `${vs >= 1 ? `${vs.toFixed(1)}×` : `${Math.round(vs * 100)}% of`} the channel's typical ${PNAME[p.platform]} video (${n(p.typical_views)} views)`) : null,
-          p.missing ? h("p", { class: "faint small" }, `${p.missing.unlocks} need ${p.missing.scope}: reconnect the account once reel-studio asks for it.`) : null);
+          p.watch ? h("div", { class: "perfnums" }, h("div", {}, h("span", {}, "Avg % watched"), h("b", {}, p.watch.avg_pct != null ? `${Math.round(p.watch.avg_pct)}%` : "—")),
+            h("div", {}, h("span", {}, "Avg watch time"), h("b", {}, p.watch.avg_secs != null ? `${p.watch.avg_secs}s` : "—")),
+            cell("Subscribers gained", p.watch.subs_gained), cell("Minutes watched", p.watch.minutes)) : null,
+          p.deep ? deepBlock(p.deep) : null,
+          p.watch || p.deep ? h("p", { class: "faint small" }, "YouTube Analytics runs two to three days behind the view count.") : null,
+          p.missing ? h("p", { class: "faint small" }, `${p.missing.unlocks} need ${p.missing.scope}: ${p.missing.ready ? "reconnect the account in its channel's Connections to unlock them." : "reconnect the account once reel-studio asks for it."}`) : null);
       }));
     }).catch((e) => box.replaceChildren(h("span", { class: "err small" }, e.message)));
     return box;
