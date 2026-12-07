@@ -159,7 +159,7 @@ class Upper:
     """`./studio.sh up` in the background, one at a time."""
 
     def __init__(self, repo: str, popen: Callable[..., Any] = subprocess.Popen):
-        self.repo, self.popen, self.proc = repo, popen, None
+        self.repo, self.popen, self.proc, self.again = repo, popen, None, False
         self.lock = threading.Lock()
 
     def running(self) -> bool:
@@ -171,12 +171,22 @@ class Upper:
     def start(self) -> bool:
         with self.lock:
             if self.running():
+                self.again = True       # something changed since it began (a skill picked): once more after it
                 return False
             log = open(os.path.join(self.repo, ".channel-host", "up.log"), "w")
-            self.proc = self.popen([os.path.join(self.repo, "studio.sh"), "up"], cwd=self.repo, stdout=log,
+            # --onboarded: only ever asked for once setup made a channel (as setup's own up)
+            self.proc = self.popen([os.path.join(self.repo, "studio.sh"), "up", "--onboarded"], cwd=self.repo, stdout=log,
                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    env=dict(os.environ, INTERACTIVE="0", STUDIO_KEEP_CHANNEL_HOST="1"))
+            threading.Thread(target=self._follow, args=(self.proc,), daemon=True).start()
             return True
+
+    def _follow(self, proc: Any) -> None:
+        proc.wait()
+        with self.lock:
+            again, self.again = self.again, False
+        if again:
+            self.start()
 
 
 def setup_port() -> int:

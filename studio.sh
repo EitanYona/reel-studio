@@ -167,10 +167,17 @@ with_agent_compose() { # export COMPOSE_FILE = the usual files + compose.agent.y
   export COMPOSE_FILE="$files"
 }
 
+# the image `up --fast` built a moment ago: a rebuild gets a new id, which restarts every container (the
+# dashboard under the user) for nothing. shortcut: trusted for 15 minutes (setup's ups), then builds as before
+fresh_image() {
+  [ -n "$(find "$CHOST_DIR/fast-image" -mmin -15 2>/dev/null)" ] \
+    && [ "$(cat "$CHOST_DIR/fast-image")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ]
+}
+
 ensure_agent_image() { # always rebuild (cached, quick when nothing changed) so it never lags the base
   local first=0
   docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1 || first=1
-  docker build -q -t "$IMAGE" . >/dev/null 2>&1 || docker build -t "$IMAGE" . 1>&2 \
+  fresh_image || docker build -q -t "$IMAGE" . >/dev/null 2>&1 || docker build -t "$IMAGE" . 1>&2 \
     || fail "docker build failed" "see the build output above"
   [ "$first" = 0 ] || say "building $AGENT_IMAGE for the channels made by a skill (the first time takes a few minutes)"
   docker build -q -f Dockerfile.agent --build-arg BASE="$IMAGE" -t "$AGENT_IMAGE" . >/dev/null 2>&1 \
@@ -587,12 +594,13 @@ host_up() {
   # during setup a working bridge stays: restarting it would cut off the chat's question in flight
   if has_flag --onboarded "$@" && bridge_wanted; then claude_bridge_ensure; else claude_bridge_up; fi
   # --rest (setup's last step): the helper runs the full up below, so it outlives setup; without it, here
-  if has_flag --rest "$@" && up_in_background; then
+  if has_flag --rest "$@" && ! has_flag --fast "$@" && up_in_background; then
     if [ "$JSON" = 1 ]; then echo '{"ok": true, "background": true}'; else echo "the rest is starting in the background (log: $CHOST_DIR/up.log)"; fi
     return 0
   fi
   local fast=0
-  if has_flag --fast "$@" && ! has_flag --rest "$@"; then fast=1; fi
+  # --fast keeps a running helper: it may be in the middle of the full up that setup's early start asked for
+  if has_flag --fast "$@"; then fast=1; STUDIO_KEEP_CHANNEL_HOST=1; fi
   channel_host_up
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
@@ -603,12 +611,13 @@ host_up() {
   fi
   local build=--build
   image_pull && build=--no-build     # the ready-made image of this code: nothing to build
-  if [ "$fast" = 1 ]; then up_dashboard_only "$build"; return $?; fi
-  # the image `up --fast` built a moment ago: a rebuild gets a new id and would restart the dashboard under the user
-  if [ -s "$CHOST_DIR/fast-image" ] && [ "$(cat "$CHOST_DIR/fast-image")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ]; then
-    build=--no-build
+  if fresh_image; then build=--no-build; fi
+  if [ "$fast" = 1 ]; then
+    up_dashboard_only "$build" || return $?
+    if has_flag --rest "$@"; then up_in_background || say "the voice and the workers: start them with ./studio.sh up"; fi
+    if [ "$JSON" = 1 ]; then echo '{"ok": true, "checks": [], "fast": true}'; else echo "Dashboard: $(dashboard_url)"; fi
+    return 0
   fi
-  rm -f "$CHOST_DIR/fast-image"
   say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   docker compose up -d "$build" 1>&2 || fail "docker compose up failed" "see the output above"
   import_held_account || true
@@ -643,7 +652,6 @@ up_dashboard_only() {
   import_held_account || true
   for i in $(seq 1 60); do
     if curl -fsS -o /dev/null --max-time 3 "http://localhost:$(dashboard_port)/" 2>/dev/null; then
-      if [ "$JSON" = 1 ]; then echo '{"ok": true, "checks": [], "fast": true}'; else echo "Dashboard: $(dashboard_url)"; fi
       return 0
     fi
     [ "$i" = 60 ] || sleep 2

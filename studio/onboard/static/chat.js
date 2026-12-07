@@ -595,7 +595,7 @@ async function voiceFile(id) {           // the preloaded sample, or one made no
 // ---- background start of the studio ---------------------------------------------------------
 function startUp() {
   if (S.upJob || MODE !== "setup") return;
-  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
+  startJob("up_all", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
 }
 async function init(llm) {
   if (S.initDone === llm) return;

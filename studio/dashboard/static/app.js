@@ -259,7 +259,7 @@ function topbar(crumbs) {
   });
   // a new install opens the dashboard before the voice and the workers are up (setup's `up --fast`, then `up --rest`)
   const starting = RS.host?.starting ? h("span", { class: "sdot warn", title: "Videos wait in line until then" }, h("i"), "Still starting the voice and the workers")
-    : RS.host?.up_failed ? h("span", { class: "sdot bad", title: "Its log: .channel-host/up.log" }, h("i"), "Starting the workers failed: run ./studio.sh up") : null;
+    : RS.host?.up_failed ? h("span", { class: "sdot bad", title: "Its log: .channel-host/up.log" }, h("i"), "Starting the studio hit a problem: ./studio.sh doctor says what to fix") : null;
   return h("div", { class: "crumbs" }, h("span", {}, crumbs), h("span", { class: "sp" }), starting, h("div", { class: "dots" }, dots),
     h("span", { class: "mono small" }, new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })));
 }
