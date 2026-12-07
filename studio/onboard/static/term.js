@@ -85,8 +85,9 @@ function termPanel(opts) {
     const ready = !ended && (hidden || (o.which === "claude_new" && id && Date.now() - lastChange > 4000));
     input.disabled = !ready;
     send.disabled = !ready;
-    if (MASK_CSS) input.classList.toggle("tpan-mask", hidden);
-    else input.type = hidden ? "password" : "text";
+    // always masked: whatever goes in here (a sign-in code, a key) is a secret on someone's screen
+    if (MASK_CSS) input.classList.add("tpan-mask");
+    else input.type = "password";
     input.placeholder = ended ? "Finished" : ready ? "Paste or type here, then press Enter" : "Waiting for the prompt…";
     if (hidden && ready && focusedAt !== text.length && root.isConnected) {   // once per new prompt
       focusedAt = text.length;

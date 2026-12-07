@@ -31,6 +31,8 @@ ROWS, COLS = 40, 300           # wide, so a sign-in URL is not wrapped
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\x1b[()][0-9A-Za-z]")
 PARTIAL_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*|[()])?$")
 CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+CURSOR_COL = re.compile(r"\x1b\[\d*G")
+CURSOR_FWD = re.compile(r"\x1b\[(\d*)C")
 KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")                      # API keys and setup tokens
 KEY_TAIL = re.compile(r"(?<![A-Za-z0-9_-])s(?:k(?:-(?:a(?:n(?:t(?:-[A-Za-z0-9_-]*)?)?)?)?)?)?$")
 
@@ -62,6 +64,10 @@ class Cleaner:
             m = PARTIAL_ESC.search(text)
             if m:
                 text, self.hold = text[:m.start()], text[m.start():]
+        # Claude Code places words with cursor moves (ESC[nG to column n, ESC[nC forward) instead of
+        # printing spaces: each move becomes a space, or the gap it jumps, so the words stay apart.
+        text = CURSOR_COL.sub(" ", text)
+        text = CURSOR_FWD.sub(lambda m: " " * min(int(m.group(1) or 1), 8), text)
         text = ANSI.sub("", text).replace("\r\n", "\n")
         text = re.sub(r"\r(?!\n)", "\n", text)
         text = CONTROLS.sub("", text)
@@ -207,11 +213,17 @@ class PtySession(Base):
     def write(self, data: str) -> None:
         if self.done or self.fd < 0:
             raise TermError("the terminal has ended")
-        raw = data.encode("utf-8")
+        # Enter goes on its own: a TUI (claude setup-token) reads one chunk as a paste and would take a
+        # trailing "\r" in it as part of the code instead of submitting it
+        enter = len(data) > 1 and data.endswith("\r")
+        raw = (data[:-1] if enter else data).encode("utf-8")
         with self._wlock:
             while raw:
                 n = os.write(self.fd, raw)
                 raw = raw[n:]
+            if enter:
+                time.sleep(0.2)
+                os.write(self.fd, b"\r")
 
     def stop(self) -> None:
         """SIGTERM to the command's process group first (docker passes it on to the container), then
