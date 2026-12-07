@@ -14,7 +14,7 @@ Write one script with at most {max_seconds} seconds of narration, aimed at about
 
 Rules
 - Length: the narrator reads about 2.6 words per second, so aim for about {target_seconds} times 2.6 spoken words, and never more than {max_seconds} times 2.6.
-- Lines: {min_lines} to {max_lines} lines. Each line is one or two short sentences, heard while one on-screen headline shows.
+- Lines: {min_lines} to {max_lines} lines. Each line is one or two short sentences, at most about twenty words, heard while one on-screen headline shows. Count the words before you answer; a draft over the limit is sent back.
 - Shape: one beat per line, in this order. With fewer lines than beats, two beats may share a line; never skip one. Pick the shape that fits the topic:
   A. A true story (a person, an event, a case), seven beats:
      1. Hook: a problem or a surprise that touches the viewer, in six to twelve words, the shock in its first three or four words. A concrete picture with a person or a thing in it, plus a danger, a loss, a betrayal or an impossible fact. Not a statistic on its own, not a date, a place or an unknown person's name first (a name every viewer already knows, followed at once by the shocking fact about it, is fine), no greeting, no "Did you know", no "In this video". Test: a stranger hears only this line; do they need to know what happens?
@@ -29,7 +29,7 @@ Rules
 - A viewer who has never heard of this follows every step on the first listen:
   - Words {audience} use every day; any other word is explained in the same breath ("a destroyer, a fast warship").
   - One idea per sentence. A true story is told in the present tense, in short sentences; a fragment is fine for punch ("Not a peace treaty. A ceasefire.").
-  - Every person the story needs gets a role with the name ("Vincenzo Peruggia, a museum worker"), and gets it again when they come back; every place gets where it is ("Florence, in Italy").
+  - Every person the story needs gets a role with the name ("Maria Lopez, a night nurse"), and gets it again when they come back; every place gets where it is ("Lyon, in France").
   - Never a result without its cause: say why each step happens ("because...", "so..."), why a plan is a trap, why an excuse is false.
   - These cost no extra length: fold a role, a cause or an explanation into the sentence that is already there, and cut a weaker detail to make room. The length limit above still holds.
 - Hold the answer back: the twist, the how or the why arrives late, near the end, not in the first lines.
