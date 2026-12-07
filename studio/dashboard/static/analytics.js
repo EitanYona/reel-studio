@@ -90,7 +90,7 @@
     if (!gaps.length) return null;
     return h("div", { class: "note" }, h("b", {}, "Some numbers need more access. "),
       gaps.map((a, i) => [i ? " · " : "", `${PNAME[a.platform] || a.platform} ${a.handle}: ${a.missing.unlocks}`]),
-      ". Reconnect the account in ", h("a", { href: "#/settings/connections" }, "Connections"), " once reel-studio asks for it.");
+      ". Reconnect the account in its channel's ", h("a", { href: RS.connHref(gaps[0]?.channels?.[0]) }, "Connections"), " once reel-studio asks for it.");
   }
 
   function videoTable(vids, opts = {}) {
@@ -132,7 +132,7 @@
     return h("div", { class: "tblwrap" }, h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", {}, "Posts for"), h("th", { class: "num" }, "Followers"),
         h("th", { class: "num" }, "This week"), h("th", { class: "num" }, "Account views"), h("th", {}, "Last updated"))),
-      h("tbody", {}, accounts.map((a) => h("tr", { onclick: () => { location.hash = "#/settings/connections"; } },
+      h("tbody", {}, accounts.map((a) => h("tr", { onclick: () => { location.hash = RS.connHref((a.channels || [])[0]); } },
         h("td", {}, pdot(a.platform), `${PNAME[a.platform] || a.platform} · ${a.handle}`),
         h("td", {}, (a.channels || []).map(chName).join(", ") || "—"),
         h("td", { class: "num" }, n(a.followers)),
@@ -168,7 +168,7 @@
     const fill = (...kids) => box.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
     fill(updatedLine(d), filters, needsNote(d.accounts),
       nothing ? h("div", { class: "empty" }, h("b", {}, "No numbers yet"),
-        h("p", {}, "Connect an account in ", h("a", { href: "#/settings/connections" }, "Connections"), ". Once videos are live, the studio reads their views, likes and comments every hour.")) : [
+        h("p", {}, "Connect an account in a channel's ", h("a", { href: RS.connHref() }, "Settings › Connections"), ". Once videos are live, the studio reads their views, likes and comments every hour.")) : [
         figs,
         h("h2", { class: "sub" }, "Views by posting day"), h("p", { class: "faint small", style: "margin:-4px 0 8px" }, "Today's views of the videos posted each day."),
         h("div", { class: "anbox" }, bars(d.daily || []), legend(d.daily || [])),

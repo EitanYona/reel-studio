@@ -202,13 +202,22 @@ function showCommand(a) {
     h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { navigator.clipboard?.writeText(a.command); toast("Copied."); } }, "Copy command"),
       h("button", { class: "btn primary", onclick: () => close(true) }, "Done"))));
 }
+// Accounts are set per channel (each channel's Settings › Connections). Given an account id or a channel
+// slug, the link opens the channel that uses it; otherwise the first channel.
+RS.connHref = function (key) {
+  const chans = RS.data?.channels || [];
+  let slug = chans.some((c) => c.slug === key) ? key : null;
+  if (!slug && key != null) slug = (RS.data?.accounts || []).find((a) => String(a.id) === String(key))?.channels?.map((x) => x.slug || x.channel || x)[0] || null;
+  slug = slug || chans[0]?.slug;
+  return slug ? `#/channel/${slug}/connections` : "#/settings/channels";
+};
 function openRef(ref) {
   if (!ref) return;
   const [kind, id] = ref.split(":");
   if (kind === "video") RS.openPeek?.({ video: +id });
   else if (kind === "post") RS.openPeek?.({ post: +id });
   else if (kind === "upnext") location.hash = `#/floor/upnext`;
-  else if (kind === "account") location.hash = "#/settings/connections";
+  else if (kind === "account") location.hash = RS.connHref(id);
 }
 
 // ---------- usage counts (docs/telemetry.md): only the page's shape ----------
@@ -225,8 +234,6 @@ function sidebar() {
     h("a", { class: "brand", href: "#/floor" }, h("span", { class: "r" }, "r"), h("b", {}, "reel-studio")),
     h("a", { class: on("floor"), href: "#/floor" }, icon(ICONS.floor), h("span", { class: "grow" }, "Factory floor"), needs ? h("span", { class: "flag" }, String(needs)) : null),
     h("a", { class: on("calendar"), href: "#/calendar" }, icon(ICONS.cal), h("span", { class: "grow" }, "Publishing calendar")),
-    h("a", { class: route[0] === "settings" && route[1] === "connections" ? "nav on" : "nav", href: "#/settings/connections" }, icon(ICONS.link), h("span", { class: "grow" }, "Connections"),
-      (d?.needs || []).some((n) => n.kind === "account_signed_out") ? h("span", { class: "ndot" }) : null),
     h("a", { class: on("analytics"), href: "#/analytics" }, icon(ICONS.chart), h("span", { class: "grow" }, "Analytics")),
     h("span", { class: "head" }, "Channels"),
     (d?.channels || []).map((c, i) => h("a", { class: `${route[0] === "channel" && route[1] === c.slug ? "nav on" : "nav"} chan`, href: `#/channel/${c.slug}` },
@@ -300,7 +307,7 @@ function gettingStarted(d) {
     ["Turn a line on", (d.figures?.lines_on || 0) > 0, "#/floor/lines"],
     ["Watch your first video", any("ready") || any("scheduled") || any("live"), "#/floor/table"],
     ["Book a post on the calendar", any("scheduled") || any("live"), "#/calendar"],
-    ["Connect an account", (d.needs || []).every((n) => n.kind !== "account_signed_out") && !!RS.ui.connected_once, "#/settings/connections"],
+    ["Connect an account", (d.needs || []).every((n) => n.kind !== "account_signed_out") && !!RS.ui.connected_once, RS.connHref()],
   ];
   if (steps.every((s) => s[1])) return null;
   return h("div", { class: "gs" }, h("div", { class: "row" }, h("b", {}, "Getting started"), h("span", { class: "dim small" }, `${steps.filter((s) => s[1]).length} of ${steps.length}`),
