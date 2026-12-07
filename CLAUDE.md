@@ -6,7 +6,8 @@ When this repo has not been set up yet (no `.setup-done` file, and `channels/` h
 start the setup chat right away, before anything else and without asking first:
 
 1. Run `./setup.sh --gui` in the background. It serves the chat with Rocco at http://localhost:4019
-   and opens it in the user's browser.
+   and opens it in the user's browser. Also start `scripts/claude-in-image.sh` in the background: it
+   puts Claude Code into the studio image (the onboard skill's "Claude Code inside the studio").
 2. Tell the user in one or two lines: the setup chat is open in their browser (give the link), they
    answer Rocco there, and keys go into the terminal on that page (or a Terminal window it opens), never into this chat.
 3. Stay out of the way while they answer. If they ask something, answer it here.

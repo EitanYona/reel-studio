@@ -18,6 +18,23 @@ background (it opens http://localhost:4019 in the user's browser), tell the user
 Rocco there, and stop. Follow the steps below in this conversation only when the user asks to do it
 here, or when the chat can't start (it prints why: no Python 3.9+, no browser on a remote machine).
 
+Right after starting the chat, also start `scripts/claude-in-image.sh` in the background (see
+"Claude Code inside the studio" below). Don't wait for it, and say nothing about it unless it fails.
+
+## Claude Code inside the studio
+
+The studio image setup downloads from GitHub has no Claude Code in it (it is Anthropic's program, not
+ours to ship). A studio on the Claude plan runs `claude` inside that image: the setup chat's channel
+chat, ideas, scripts. Without it they fail with "'claude' not found".
+
+- `scripts/claude-in-image.sh` waits for the Claude token and the image, then installs Claude Code
+  into the image with Anthropic's own installer (about a minute). It does nothing when Claude Code is
+  already inside or there is no Claude token. Run it in the background on every new install, in the
+  browser chat and in the steps below, as soon as setup starts.
+- `scripts/claude-in-image.sh --check` says whether it is inside.
+- If it fails, tell the user in one sentence and run it again once. If the user already saw "'claude'
+  not found" in the setup chat, run it (not in the background), then tell them to press Try again.
+
 ## Rules
 
 - Everything goes through `./studio.sh <command> --json`. Never edit files, never read `.env`,
@@ -42,6 +59,7 @@ here, or when the chat can't start (it prints why: no Python 3.9+, no browser on
    Tell the user: "In a terminal in this folder, run `claude setup-token`, then
    `./studio.sh auth claude` and paste the token there." (API key: `./studio.sh auth key`.)
    Wait until they say done, then confirm with `./studio.sh auth status --json`.
+   Then make sure `scripts/claude-in-image.sh` ran (start it now if it isn't running).
 3. **Ask, in this order**, while the stack builds:
    1. What is the channel about, and who is it for? (one answer gives niche and audience)
       Then: "What language should the narrator speak?" (suggest the one they write in). Pass it as
