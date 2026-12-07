@@ -64,7 +64,7 @@ if [ "$UI_MODE" != gui ] || [ -t 0 ]; then
   if [ "$deps" = 4 ] && [ -z "${STUDIO_REGROUPED:-}" ] && command -v sudo >/dev/null 2>&1; then
     export STUDIO_REGROUPED=1
     echo "Going on with Docker access (new terminals get it after you log out and in once)."
-    exec sudo --preserve-env=HOME,PATH,TERM,LANG,SETUP_PORT,SSH_CONNECTION,STUDIO_REGROUPED,STUDIO_LLM_TOKEN,STUDIO_TTS_KEY,STUDIO_PYTHON,STUDIO_IMAGE,STUDIO_TELEMETRY,DO_NOT_TRACK \
+    exec sudo --preserve-env=HOME,PATH,TERM,LANG,SETUP_PORT,SSH_CONNECTION,STUDIO_REGROUPED,STUDIO_LLM_TOKEN,STUDIO_TTS_KEY,STUDIO_PYTHON,STUDIO_IMAGE,STUDIO_CLAUDE_PORT,STUDIO_TELEMETRY,DO_NOT_TRACK \
       -u "$(id -un)" "$PWD/setup.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
   fi
 fi
