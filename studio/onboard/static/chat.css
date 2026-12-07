@@ -350,7 +350,7 @@ a { color: inherit; }
 .chk { display: flex; gap: 28px; justify-content: center; color: var(--mute); font-size: 13px; flex-wrap: wrap; }
 .chk b { color: var(--ok); font-weight: 500; margin-right: 6px; }
 .chk .no b { color: var(--bad); }
-.party-wrap { position: relative; overflow: hidden; flex: 1; display: grid; grid-template-columns: 1fr 320px; gap: 48px; padding: 40px 56px; background: radial-gradient(ellipse at 35% 30%, #262219 0%, #131316 60%); }
+.party-wrap { position: relative; overflow: hidden; flex: 1; display: grid; grid-template-columns: 1fr 320px; gap: 48px; padding: 40px 56px; background: radial-gradient(28% 30% at 30% 34%, rgba(248,190,42,.07), transparent); }
 .kicker { font-family: "Geist Mono", monospace; font-size: 12px; color: var(--warm); letter-spacing: .12em; margin: 6px 0 10px; }
 .built { background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
 .built div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line2); font-size: 13.5px; }
@@ -488,7 +488,7 @@ a { color: inherit; }
 .tgs > .tgb { display: block; min-width: 0; }
 
 /* congrats, as on the board: Rocco beside the title, a live dot, check badges, the first video's stages */
-.cgwrap { position: relative; overflow: hidden; flex: 1; display: flex; background: radial-gradient(ellipse at 35% 30%, #2A2210 0%, #131316 55%); }
+.cgwrap { position: relative; overflow: hidden; flex: 1; display: flex; background: radial-gradient(28% 30% at 30% 34%, rgba(248,190,42,.07), transparent); }
 .cgcol { padding: 36px 64px 28px; display: flex; flex-direction: column; gap: 22px; max-width: 860px; width: 100%; margin: 0 auto; position: relative; z-index: 1; }
 .cghead { display: flex; align-items: center; gap: 26px; }
 .cgrocco { width: 170px; height: 170px; object-fit: contain; flex: none; transform-origin: 50% 100%; animation: renter .9s both, rhop 2.4s ease-in-out 1s infinite; }
