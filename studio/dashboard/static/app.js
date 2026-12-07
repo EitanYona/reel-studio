@@ -387,8 +387,8 @@ function ideaCard(anchor, c, t, n) {
   if (t.series) return popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · a series keeps its episode order.`));
   popCard(anchor, h("h4", {}, t.topic), h("p", { class: "meta" }, `${c.name} · idea ${n + 1} in line`),
     h("div", { class: "acts" }, h("button", { class: "btn primary", onclick: () => makeNow(c, t.topic) }, "Make it now"),
-      n > 0 ? h("button", { class: "btn", onclick: async () => { await attempt(() => post("/api/topics/move", { channel: c.slug, topic: t.topic, to: 1 }), "It is made next."); refresh(); } }, "Make it next") : null,
-      h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: "Remove this idea?", text: t.topic, ok: "Remove" })) { await attempt(() => post("/api/topics/cancel", { channel: c.slug, topic: t.topic }), "Removed."); refresh(); } } }, "Remove")),
+      n > 0 ? h("button", { class: "btn", onclick: async () => { await attempt(() => post("/api/topics/move", { channel: c.slug, topic: t.topic, to: 1 }), "It is made next."); closePops(); refresh(); } }, "Make it next") : null,
+      h("button", { class: "btn", onclick: async () => { if (await confirmBox({ title: "Remove this idea?", text: t.topic, ok: "Remove" })) { await attempt(() => post("/api/topics/cancel", { channel: c.slug, topic: t.topic }), "Removed."); closePops(); refresh(); } } }, "Remove")),
     h("p", { class: "faint small" }, "Ideas can't go on the calendar: only finished videos get a time."));
 }
 // Start a video on this idea right away (./studio.sh story add), without waiting for the line's next
@@ -400,6 +400,7 @@ async function makeNow(c, topic) {
     text: `"${topic}" starts now and goes to Making.${pace ? ` It counts toward the line's pace (${pace}), so the line starts one fewer later.` : ""}` }))) return;
   const r = await attempt(() => run(["story", "add", c.slug, topic]), "Started. It's in Making now.");
   if (!r) return;
+  closePops();   // refresh() skips the redraw while a card is open: the video would not show in Making
   await refresh();
   if (c.skill && typeof agentCheck === "function") agentCheck();   // a skill line renders on agent workers
 }
