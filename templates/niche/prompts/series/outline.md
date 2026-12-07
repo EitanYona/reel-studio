@@ -17,8 +17,8 @@ Rules
 - Each episode has one goal and one obstacle, and one clear event that moves the series forward.
 - The viewer sees trouble coming before the characters do: the tension is visible and builds from episode to episode.
 - Risks feel realistic: trouble grows from the situation and the characters' own choices, never from silly coincidences or contrivances.
-- Every episode except the last ends on an open question or a small reveal that makes the viewer want the next one.
-- Set things up early that pay off later. The last episode answers the series' main question with what came before, and ends on a payoff: one line on what it all means, pointing back at how the series began.
+- Every episode except the last ends on a cliffhanger moment, best an action in progress the viewer can see, stopped before its result; the next episode's summary starts on exactly that moment (no recap, no time jump).
+- Plant one detail in episode 1 or 2 that returns in the last episode as its payoff. Hold the series' twist, the how or the why, for the last episodes. Every step has its cause: no result before the event that causes it. The last episode answers the series' main question with what came before, and ends on a payoff: one line on what it all means, pointing back at how the series began.
 - The episode summaries are instructions for the writer: two to four sentences each, saying the goal, the obstacle, what happens, what the viewer learns, and (except for the last) the cliffhanger it ends on.
 
 Fields

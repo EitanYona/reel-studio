@@ -16,7 +16,7 @@ Maximum narration length: {max_seconds} seconds. The narrator reads about 2.7 wo
 Check each point:
 1. Plan: the episode tells what the planned summary says, without skipping its main event or jumping ahead to later reveals.
 2. Continuity: names, places, objects and clues match the earlier episodes; nothing contradicts what the viewer already knows. Name the line and the contradiction.
-3. Hook: lines[0].say pulls the viewer in within two seconds. From episode 2 on it must recap where the story stands; for episode 1 it sets up the premise. `hook` must equal lines[0].say.
+3. Hook: lines[0].say pulls the viewer in within two seconds. It works for a stranger who never saw the other episodes (shock first, a concrete picture); for episode 1 it sets up the premise. From episode 2 on, fail a line 2 that is a recap ("Last time", "Previously", a summary) instead of live action at the exact moment the previous episode stopped on. `hook` must equal lines[0].say.
 4. Ending: if {episode} is less than {episodes}, the last line is a real cliffhanger (an open question or a reveal), not a summary. If {episode} equals {episodes}, the mystery is resolved fairly from clues set up earlier and there is no cliffhanger.
 5. Length: count the words of all `say` texts. Aim for about 120; fail under 90, or if words divided by 2.7 is more than {max_seconds} seconds. Report the count.
 6. Form: {min_lines} to {max_lines} lines; numbers and symbols in `say` written as words; each `screen` at most 6 words; caption without hashtags and without spoilers; 3 to 5 hashtags starting with "#".

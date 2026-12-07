@@ -12,7 +12,7 @@ Maximum narration length: {max_seconds} seconds. The narrator reads about 2.5 wo
 Check each point:
 1. Hook: lines[0].say is a problem or a surprise, strongest words first, that gives a real reason to keep watching. Fail greetings, "Did you know", "In this video", "Welcome back" or a slow setup. `hook` must equal lines[0].say. Line 2 states what the video will answer.
 2. Topic: the script answers the topic above fully, fits a channel about {niche}, and does not drift.
-3. Audience: the words, examples and depth suit {audience}.
+3. Audience and clarity: the words, examples and depth suit {audience}. Fail only what makes a first-time viewer lose the thread, naming the line: a step whose cause is never said, a person the story depends on with no role, or a word the step depends on that the line does not explain.
 4. Structure: four to six recognisable chapters, each starting with a line that names it and raising a sharper question that the chapter answers; ideas build in order; one little-known finding near the end; no line repeats an earlier one.
 5. Questions and pace: every question the script raises is answered by the end. Fail filler lines that could swap places unnoticed, teasers such as "here's where it gets crazy", and anything that sounds like the end before the last lines.
 6. Payoff: the last line is a complete sentence on what the answer means for the viewer and points back at the opening. Fail any call to action in `say` or the caption: follow, like, comment, share, subscribe, "link in bio".

@@ -99,7 +99,7 @@ def test_draft_uses_the_template_for_an_old_channel(repo, capsys):  # noqa: F811
 
 def test_template_rules():
     text = (ROOT / "templates/niche/prompts/series/bible.md").read_text()
-    for phrase in ("two to four", "cliffhanger", "one-sentence recap", "No call to action",
+    for phrase in ("two to four", "cliffhanger", "cold-open hook", "No call to action",
                    "trending", "exactly {episodes} episodes", "{reference}", "{revision}"):
         assert phrase in text, phrase
 
