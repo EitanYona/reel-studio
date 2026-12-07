@@ -516,7 +516,7 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
       return [h("div", { class: "conhead" }, h("div", {}, ...head("Connections", `${plats.length} of ${PLATS.length} platforms. Sign in once per login; that login is then ready for every channel.`)),
           h("button", { class: "btn primary", onclick: () => openConnect(null) }, "+ Connect a platform")),
         h("div", { class: "connlist" }, plats.length ? plats.flatMap(rowsFor) : h("div", { class: "conn dim" }, "Not posting anywhere. Finished videos wait unposted until you connect a platform.")),
-        h("p", { class: "sintro" }, "Logins live in Settings › Connections. Signing out a login there marks its platforms red on every channel that uses it.")];
+        h("p", { class: "sintro" }, "Each channel picks its own account per platform. If a login signs out, its platforms turn red on every channel that uses it.")];
     };
     const pauseAcct = (a) => local(() => {
       const on = a.status === "paused";
@@ -574,7 +574,7 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
         let r = null;
         try { r = await post("/api/accounts/connect", { platform: plat, channel: slug }); }
         catch (e) {
-          // first time on this platform: your own developer app is missing, so show the setup guide (as Settings › Connections does)
+          // first time on this platform: your own developer app is missing, so show the setup guide 
           if ((e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") && !again) { if (await appGuide(plat, e.data)) return signIn(true); return; }
           toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
         }
@@ -747,9 +747,11 @@ RS.channelPage = async function (slug, tab) {
 };
 
 // ---------- Settings ----------
-const TABS = [["general", "General"], ["connections", "Connections"], ["channels", "Channels"], ["notifications", "Notifications"], ["budget", "Budget"], ["workers", "Workers"]];
+const TABS = [["general", "General"], ["channels", "Channels"], ["notifications", "Notifications"], ["budget", "Budget"], ["workers", "Workers"]];
 RS.settingsPage = async function (tab) {
-  const body = tab === "connections" ? await connections() : tab === "channels" ? channelsTab() : tab === "notifications" ? await notifications()
+  // accounts belong to a channel: an old Settings › Connections link opens a channel's Connections instead
+  if (tab === "connections") { location.replace(RS.connHref()); return h("div"); }
+  const body = tab === "channels" ? channelsTab() : tab === "notifications" ? await notifications()
     : tab === "budget" ? budgetTab() : tab === "workers" ? workersTab() : generalTab();
   return h("div", {}, RS.topbarFor("Settings"), h("div", { class: "page" }, h("h1", { class: "title" }, TABS.find((t) => t[0] === tab)?.[1] || "Settings"),
     h("div", { class: "tabs" }, TABS.map(([k, w]) => h("a", { href: `#/settings/${k}`, class: tab === k ? "on" : "" }, w))), body));
@@ -902,70 +904,9 @@ function appGuide(platform, info) {
       h("a", { class: "btn", href: `${location.protocol}//${location.hostname}:4019/?mode=connect`, target: "_blank", rel: "noopener", onclick: () => close(false) }, "Set it up with Claude"),
       h("button", { class: "btn primary", autofocus: true, onclick: () => close(true) }, "I've done it, connect"))].filter(Boolean)); });
 }
-async function connections() {
-  const c = await api("/api/connections").catch((e) => ({ error: e.message }));
-  if (c.error) return h("div", { class: "alert" }, c.error);
-  const accts = c.accounts;
-  const connect = async (platform, again) => {
-    let r = null;
-    try { r = await post("/api/accounts/connect", { platform }); }
-    catch (e) {
-      if ((e.data?.kind === "no_app" || e.data?.kind === "no_tunnel") && !again) { if (await appGuide(platform, e.data)) return connect(platform, true); return; }
-      toast(e.message + (e.data?.hint ? ` · ${e.data.hint}` : ""), { err: true }); return;
-    }
-    if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window. reel-studio never sees your password."); }
-  };
-  const acctMenu = (e, a) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left - 150, r.bottom + 4, [
-    { label: "Reconnect", do: () => accountDo(a, "reconnect") },
-    { label: a.status === "paused" ? "Resume posting here" : "Pause posting here", do: () => accountDo(a, a.status === "paused" ? "resume" : "pause") },
-    { label: "Choose channels…", do: () => chooseChannels(a) }, "-",
-    { label: "Disconnect…", do: () => disconnect(a) }]); };
-  // the channel's picture comes through the dashboard (the CSP blocks other sites); the platform letters if it fails
-  const acctAv = (a) => { const txt = () => h("span", { class: "av" }, String(a.platform).slice(0, 2).toUpperCase());
-    if (!a.avatar_url || !a.id) return txt();
-    const img = h("img", { class: "av", src: `/api/accounts/${a.id}/avatar?u=${[...a.avatar_url].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`, alt: "" });
-    img.addEventListener("error", () => img.replaceWith(txt()), { once: true });
-    return img; };
-  const rows = accts === null ? h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Direct Connect isn't in this build."), h("span"), h("span"))
-    : accts.length ? accts.map((a) => h("div", { class: "acct" }, acctAv(a),
-      h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform} · Posts for ${(a.channels || []).map((x) => chName(x.slug || x.channel || x)).join(", ") || "no channel"}`)),
-      h("span", { class: `tag ${a.status === "connected" ? "green" : a.status === "paused" ? "gray" : "red"}` }, a.status === "expired" ? "signed out" : a.status),
-      h("span", { class: "row" }, a.status === "expired" ? h("button", { class: "btn sm primary", onclick: () => accountDo(a, "reconnect") }, "Reconnect") : null,
-        h("button", { class: "btn sm ghost", "aria-label": "More", onclick: (e) => acctMenu(e, a) }, "⋯"))))
-    : h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Nothing connected yet."), h("span"), h("span"));
-  const have = new Set((accts || []).map((a) => a.platform));
-  return h("div", {}, h("p", { class: "lede" }, "Social accounts your channels post to. Sign-in happens on each platform's own page; reel-studio never sees a password."),
-    accts !== null ? h("div", { class: "row", style: "margin-bottom:10px" }, ["youtube", "instagram", "facebook", "tiktok"].map((p) => h("button", { class: "btn", onclick: () => connect(p) }, `Connect ${{ youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok" }[p]}`))) : null,
-    h("h2", { class: "sub" }, `Connected${accts ? ` · ${accts.length}` : ""}`), h("div", { class: "list" }, rows),
-    c.accounts_error ? h("p", { class: "err small" }, c.accounts_error) : null,
-    c.telegram ? [h("h2", { class: "sub" }, "Telegram"), h("div", { class: "list" }, h("div", { class: "acct" }, h("span", { class: "av" }, "TG"),
-      h("span", {}, `Telegram · ${c.telegram.telegram?.chat || "not linked"}`, h("span", { class: "dim small" }, ` · ${Object.values(c.telegram.events || {}).filter(Boolean).length} kinds on`)),
-      h("span"), h("a", { class: "btn sm", href: "#/settings/notifications" }, "Settings")))] : null,
-    accts !== null && !have.has("tiktok") ? h("p", { class: "foot" }, "TikTok posts stay private until your own TikTok app passes its audit.") : null);
-}
 async function accountDo(a, what) {
   const r = await attempt(() => post(`/api/accounts/${a.id}/${what}`, {}), what === "pause" ? "Paused. Its posts wait." : what === "resume" ? "Posting there again." : null);
   if (r?.url) { window.open(r.url, "_blank", "noopener"); toast("Sign in in the new window."); }
-  RS.render();
-}
-async function chooseChannels(a) {
-  const have = new Set((a.channels || []).map((x) => x.slug || x.channel || x));
-  const picked = await dialog((box, close) => {
-    const boxes = (RS.data?.channels || []).map((c) => h("label", { style: "display:flex;gap:8px;align-items:center" }, h("input", { type: "checkbox", value: c.slug, checked: have.has(c.slug) }), c.name));
-    box.append(h("h3", {}, `Channels that post to ${a.handle}`), h("p", {}, "Ticking a channel books its waiting posts here too, from the next post on."), ...boxes,
-      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => close(null) }, "Cancel"), h("button", { class: "btn primary", onclick: () => close(boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value)) }, "Save")));
-  });
-  if (!picked) return;
-  const gone = [...have].filter((s) => !picked.includes(s));
-  if (picked.length) await attempt(() => post(`/api/accounts/${a.id}/assign`, { channels: picked, include_booked: true }));
-  for (const s of gone) await attempt(() => post(`/api/accounts/${a.id}/unassign`, { channel: s }));
-  toast("Saved."); RS.render();
-}
-async function disconnect(a) {
-  const info = await api(`/api/accounts/${a.id}`).catch(() => ({}));
-  const n = info.booked ?? 0;
-  if (!(await confirmBox({ title: `Disconnect ${a.handle}?`, text: `${n} booked post${n === 1 ? "" : "s"} stop going to ${a.platform}. Reconnecting later picks them back up.`, ok: "Disconnect", danger: true }))) return;
-  await attempt(() => post(`/api/accounts/${a.id}/disconnect`, { confirm: true }), "Disconnected.");
   RS.render();
 }
 })();
