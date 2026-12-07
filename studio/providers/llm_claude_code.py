@@ -85,7 +85,7 @@ class ClaudeCodeLLM:
         running the image's `claude`, which would only answer "not logged in"."""
         if os.path.exists("/.dockerenv") and not any(os.environ.get(v) for v in TOKEN_VARS):
             raise ProviderError("reel-studio couldn't reach Claude Code on this computer", retryable=False,
-                                hint="check that `claude` works in a Terminal here, then try again"
+                                hint="check that `claude` works in a Terminal here"
                                 " (log: .claude-bridge/server.log)")
 
     def check(self) -> str:
@@ -248,10 +248,10 @@ def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMRe
         if returncode == 127:
             raise ProviderError("Claude Code isn't installed on this computer", retryable=False,
                                 hint="install it (https://claude.com/claude-code), run `claude` in a Terminal,"
-                                " log in, then try again")
+                                " log in")
         if any(h in low for h in _AUTH_HINTS):
             raise ProviderError("Claude Code isn't signed in on this computer", retryable=False,
-                                hint="run `claude` in a Terminal and log in, then try again")
+                                hint="run `claude` in a Terminal and log in")
         # usage limits and transient errors clear up later: let the queue retry with backoff
         raise ProviderError(f"claude -p failed: {msg}", retryable=True)
 

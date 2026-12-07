@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from studio import cli, cli_idea
+from studio import cli, config
 from studio.contracts import ProviderError
 from studio.providers import llm_claude_code
 from studio.providers.llm_claude_code import ClaudeCodeLLM, parse_result
+from tests.test_cli import repo  # noqa: F401 - the CLI fixture
+from tests.test_season_bible import _make
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,22 +106,48 @@ def test_claude_unavailable_is_said_plainly(stdout, code, says):
     assert "/login" not in str(e.value) and "claude" in e.value.hint
 
 
-def test_container_without_a_bridge_never_runs_its_own_claude(monkeypatch):
+@pytest.fixture
+def bare_container(monkeypatch):
+    """Inside a container with no bridge and no token; running its `claude` fails the test."""
     for var in ("CLAUDE_BRIDGE_URL", *llm_claude_code.TOKEN_VARS):
         monkeypatch.delenv(var, raising=False)
     real = os.path.exists
     monkeypatch.setattr(llm_claude_code.os.path, "exists", lambda p: p == "/.dockerenv" or real(p))
-    monkeypatch.setattr(llm_claude_code.subprocess, "run", lambda *a, **k: pytest.fail("ran claude"))
+    for name in ("run", "Popen"):
+        monkeypatch.setattr(llm_claude_code.subprocess, name, lambda *a, **k: pytest.fail("ran claude"))
+
+
+def test_container_without_a_bridge_never_runs_its_own_claude(bare_container):
     for call in (ClaudeCodeLLM({}).complete_json, ClaudeCodeLLM({}).research_json):
         with pytest.raises(ProviderError, match="couldn't reach Claude Code"):
             call(system="s", prompt="p", schema={"type": "object"}, model="haiku", effort="low")
 
 
-def test_cli_error_has_no_class_name_or_log_level(monkeypatch, capsys):
-    def boom(*a, **k):
-        raise ProviderError("Claude Code isn't signed in on this computer", hint="run `claude` and log in")
-    monkeypatch.setattr(cli_idea.ideas, "chat", boom)
-    assert cli.main(["idea", "chat", "--turns", '[{"role":"user","text":"space"}]', "--json"]) == 1
-    out = json.loads(capsys.readouterr().out)
-    assert out == {"ok": False, "error": "Claude Code isn't signed in on this computer",
-                   "hint": "run `claude` and log in"}
+def _plain_failure(capsys, argv):
+    capsys.readouterr()
+    assert cli.main([*argv, "--json"]) == 1
+    text = capsys.readouterr().out
+    assert "ProviderError" not in text and "LOG_LEVEL" not in text
+    out = json.loads(text)
+    assert "couldn't reach Claude Code" in out["error"] and "claude" in out["hint"]
+
+
+def _use_claude_code(monkeypatch):
+    real = config.load_settings
+
+    def settings(*a, **k):
+        s = real(*a, **k)
+        return {**s, "llm": {**s["llm"], "provider": "claude-code"}}
+    monkeypatch.setattr(config, "load_settings", settings)
+
+
+# the whole way from the command to the provider, as the setup chat runs it
+def test_idea_chat_says_it_plainly(repo, capsys, monkeypatch, bare_container):  # noqa: F811
+    _use_claude_code(monkeypatch)
+    _plain_failure(capsys, ["idea", "chat", "--turns", '[{"role":"user","text":"a space channel"}]'])
+
+
+def test_season_draft_says_it_plainly(repo, capsys, monkeypatch, bare_container):  # noqa: F811
+    _make(capsys)
+    _use_claude_code(monkeypatch)
+    _plain_failure(capsys, ["season", "draft", "tales", "--premise", "a lighthouse"])
