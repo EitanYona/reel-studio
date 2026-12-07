@@ -1,5 +1,6 @@
 """scripts/python.sh: setup never picks a Python without hashlib.scrypt (macOS's own /usr/bin/python3),
 because the setup chat hashes the account password with it."""
+import hashlib
 import shlex
 import shutil
 import subprocess
@@ -7,6 +8,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from studio import channelhost
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -45,3 +48,11 @@ def test_a_python_with_scrypt_is_picked(run):
 
 def test_helpers_that_need_no_scrypt_can_still_use_it(run):
     assert run("studio_find_python any").stdout.strip() == run.stub
+
+
+def test_the_dashboard_does_not_start_the_chat_without_scrypt(monkeypatch, tmp_path):
+    monkeypatch.delattr(hashlib, "scrypt")
+    started = []
+    chat = channelhost.SetupChat(str(tmp_path), popen=lambda *a, **k: started.append(a), answers=lambda port: False)
+    got = chat.start()
+    assert not got["ok"] and "scrypt" in got["error"] and not started

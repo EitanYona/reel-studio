@@ -19,6 +19,7 @@ every request needs the token from .channel-host/token.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -199,6 +200,10 @@ class SetupChat:
         with self.lock:
             if self.answers(port):
                 return {"ok": True, "port": port, "started": False}
+            # this helper may run on a Python without scrypt (scripts/python.sh); the chat can't
+            if not hasattr(hashlib, "scrypt"):
+                return {"ok": False, "error": "the setup chat needs a Python with hashlib.scrypt",
+                        "hint": "run ./setup.sh on this computer (it offers to install one)"}
             os.makedirs(os.path.join(self.repo, ".setup-logs"), exist_ok=True)
             log = open(os.path.join(self.repo, ".setup-logs", "chat.log"), "a")
             self.popen([sys.executable, "-m", "studio.onboard", "--no-open", "--port", str(port)], cwd=self.repo,
