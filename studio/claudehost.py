@@ -104,7 +104,9 @@ def command(req: dict[str, Any], exe: str) -> list[str]:
     json.loads(req["schema"])                                   # must be JSON
     web = bool(req.get("web"))
     tools = "WebSearch,WebFetch" if web else ""
-    args = [exe, "-p", "--output-format", "json", "--tools", tools,
+    # stream-json (it carries plan usage) only when asked: a container on an older image reads plain json
+    output = ["stream-json", "--verbose"] if req.get("stream") else ["json"]
+    args = [exe, "-p", "--output-format", *output, "--tools", tools,
             *(["--allowedTools", tools] if web else []), "--strict-mcp-config", "--setting-sources", "",
             "--model", req["model"]]
     if req.get("effort"):

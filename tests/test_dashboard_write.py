@@ -340,3 +340,13 @@ def test_a_handed_direct_post_held_by_youtube_can_move_on_the_calendar(repo, con
                  " select %s, id, 'youtube', 'scheduled', '{\"publish_at\": \"x\"}' from accounts", (pid,))
     detail = calendar.post_detail(conn, channels(repo), pid)
     assert detail["can_move"] is True and detail["can_edit"] is False
+
+
+def test_plan_percent_and_off_keep_the_comments(tmp_path):
+    file = tmp_path / "studio.yaml"
+    file.write_text("limits:\n  daily_budget_usd: 100  # usd\n  plan_usage_percent:      # percent\n")
+    cli_floor.set_budget(str(file), {}, {}, plan_percent="40")
+    cli_floor.set_budget(str(file), {}, {}, daily="off")
+    text = file.read_text()
+    assert yaml.safe_load(text)["limits"] == {"daily_budget_usd": None, "plan_usage_percent": 40}
+    assert "# usd" in text and "# percent" in text

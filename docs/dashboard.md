@@ -123,6 +123,7 @@ Links: `#/floor`, `#/calendar`, `#/channel/<slug>`, `#/video/<id>`, `#/post/<id>
 | An account is signed out | Reconnect, Post without it (`account pause`) |
 | A season plan waits | Read the plan, Approve (`season approve <slug> <n>`) |
 | Spend reached the daily limit | Raise the limit (`budget set --daily N [--channel slug]`), Wait for tomorrow |
+| Plan usage reached your percent | Raise the limit (`budget set --plan-percent N`), Wait for the reset |
 | Claude hit its usage limit | Use an API key (`auth key`), Wait |
 | A line is low on ideas | Find 20 more, Add my own |
 
@@ -191,7 +192,7 @@ Parked, failed and unposted stories drop off after 7 days without a change.
 Each video shows its cover, title (from the script, else the topic), channel, series and episode, stage,
 time in the stage, go-live time and countdown, platforms, cost and any error. A click opens the video with its script and player.
 
-The top of the page shows today's LLM spend against `limits.daily_budget_usd`, and whether the workers
+The top of the page shows today's API spend against `limits.daily_budget_usd` (on a Claude subscription: the plan used, against `limits.plan_usage_percent`), and whether the workers
 and Kokoro are up, with the queue of each worker role.
 
 ## Settings (`.env`)

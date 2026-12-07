@@ -62,7 +62,7 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | Every video, by stage | `./studio.sh video list --stage making\|needs_you\|ready\|scheduled\|live\|stopped --channel <slug> --json` |
 | Reorder the idea queue | `./studio.sh topics move <slug> "<idea>" --to 1 --json` |
 | Review gate (`review.human: true`) | `./studio.sh story approve <id> --json`, `story redo <id> --notes "..."`, `story stop <id> --dry-run` then without it, `story retry <id>` |
-| Daily spend limit | `./studio.sh budget set --daily 10 [--channel <slug>] --json` |
+| When to stop making videos | API key: `./studio.sh budget set --daily 100 [--channel <slug>] --json`; Claude subscription: `./studio.sh budget set --plan-percent 40 --json` (`off` removes either) |
 | Saved calendar views | `./studio.sh view save <name> --filters '{"channel":["<slug>"]}' --json`, `view list`, `view delete <name>` |
 | A post's cover and caption | `./studio.sh post frames <post> --count 6 --json`, `post cover <post> --frame 3.5 --by claude` (or `--file img.jpg`), `post caption <post> --text "..." [--platform youtube]` (the cover until handoff, the caption until it is live) |
 | Add a video the user made by hand | `./studio.sh video add <slug> --file PATH --title "..." [--caption "..."] [--format shorts\|long] [--at next\|now\|"sat 10:30" \| --ready] --by claude --json` (`--dry-run` first; booked like any finished video, never counts toward the pace; wrong shape or length only warns; the dashboard's Add video does the same) |

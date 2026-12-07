@@ -153,7 +153,7 @@ never appear in any output.
 | [`needs list`](#needs-list) | Every case that needs a person (signed out, failed, held, limits, ideas) | stack |
 | [`video add`](#video-add) | Add a video you made yourself to a channel; it is booked like any other | stack |
 | [`video list`](#video-list) | Every video: title, channel, stage, post time, goes to, length, cost | stack |
-| [`budget set`](#budget-set) | Set the daily spend limit (all lines, or one channel) | plain |
+| [`budget set`](#budget-set) | Set when making videos stops (API dollars, or Claude plan usage) | plain |
 | [`budget report`](#budget-report) | What was spent, and what one finished video costs all in | stack |
 | [`view save`](#view-save) | Save (or replace) a named view | stack |
 | [`view list`](#view-list) | Saved views | stack |
@@ -2153,17 +2153,18 @@ Newest first. Previews are left out.
 
 ### budget set
 
-Set the daily spend limit (all lines, or one channel).
+Set when making videos stops (API dollars, or Claude plan usage).
 
-Writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in the channel's channel.yaml.
+API key: --daily writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in a channel's channel.yaml. Claude subscription: --plan-percent writes limits.plan_usage_percent (no dollar limit applies there). `off` removes a limit. Held work resumes within a minute.
 
 ```sh
-./studio.sh budget set --daily DAILY [options]
+./studio.sh budget set [options]
 ```
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
-| `--daily` | yes |  |  | US dollars a day |
+| `--daily` |  |  |  | API key: US dollars a day, or off |
+| `--plan-percent` |  |  |  | subscription: stop at this percent of your plan's usage, or off |
 | `--channel` |  |  |  | only this channel |
 
 ### budget report

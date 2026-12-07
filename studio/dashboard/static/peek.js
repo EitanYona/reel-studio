@@ -637,7 +637,7 @@ RS.channelSettings = async function (slug, c, start, mount) {   // mount: draw i
           run(["channel", on ? "on" : "off", slug]).then(() => { anyChange = true; say("Saved", "ok"); }).catch((e) => { c.enabled = !on; toast(e.message, { err: true }); show(current); });
         }), "Making videos")),
         row(fmt === "long" ? "Videos a week" : "Videos a day", "A hard limit: it never starts more.", select(f[per] ?? 1, Array.from({ length: 10 }, (_, i) => [i + 1, String(i + 1)]), (v) => { f[per] = +v; edit([`--${per.replace("_", "-")}`, v, ...fmtArgs]); }, "Pace")),
-        row("Daily limit", "US dollars a day. Scripts wait until midnight once it is reached.", h("span", { class: "row" }, h("span", { class: "dim" }, "$"), budget)),
+        row("Daily limit", "API key only: US dollars a day. Videos wait until midnight once it is reached.", h("span", { class: "row" }, h("span", { class: "dim" }, "$"), budget)),
         row("A person approves each video", "Every finished video waits in Needs you until you approve it.", toggle(S.review?.human, (on) => local(() => { S.review = { ...S.review, human: on }; edit([on ? "--human-review" : "--no-human-review"]); }), "Human review"))];
     };
 
@@ -771,6 +771,9 @@ function channelsTab() {
 }
 function budgetTab() {
   const f = RS.data?.figures || {};
+  if (f.plan) return h("div", {}, h("div", { class: "props", style: "max-width:640px" }, h("span", {}, "Claude plan"), h("span", {}, RS.planText(f.plan), " ",
+    h("button", { class: "btn sm", onclick: () => RS.setPlanLimit().then(RS.refresh) }, "Change"))),
+    h("p", { class: "foot" }, "On a Claude subscription there is no dollar limit. Same as ./studio.sh budget set --plan-percent N."));
   return h("div", {}, h("div", { class: "props", style: "max-width:640px" }, h("span", {}, "Spent today"), h("span", {}, money(f.spend_today)),
     h("span", {}, "Daily limit"), h("span", {}, f.budget_today != null ? money(f.budget_today) : "none", " ", h("button", { class: "btn sm", onclick: () => RS.setBudget().then(RS.refresh) }, "Change"))),
     h("h2", { class: "sub" }, "Per channel"), h("div", { class: "list", style: "max-width:640px" }, (RS.data?.channels || []).map((c) => h("div", { class: "acct" }, h("span"), h("span", {}, c.name, h("span", { class: "dim small" }, ` ${money(c.spend_week)} this week`)), h("span"),

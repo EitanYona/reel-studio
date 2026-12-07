@@ -47,6 +47,7 @@ class LLMResult:
     usd: float             # estimated from settings llm.prices_usd_per_mtok, 0 when unknown
     cache_read_tokens: int = 0     # part of input_tokens read from the prompt cache
     cache_write_tokens: int = 0    # part of input_tokens written to the prompt cache
+    plan: dict[str, Any] | None = None   # subscription usage the CLI reported: window -> used (0-1), resets_at
 
 
 @dataclass
@@ -60,6 +61,7 @@ class AgentResult:
     usd: float
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    plan: dict[str, Any] | None = None   # subscription usage the CLI reported: window -> used (0-1), resets_at
 
 
 @dataclass

@@ -5,7 +5,7 @@ stopping a video, the spend limit and saved calendar views (docs/dashboard.md).
   video list [--stage] [--channel] [--since]
   topics move <slug> <idea> --to N   the Up next order (1 = made next)
   story approve|redo|stop|retry <id>
-  budget set --daily USD [--channel slug]
+  budget set [--daily USD|off] [--plan-percent N|off] [--channel slug]
   budget report [--days N] [--channel slug] [--server-usd-per-day USD]
   view save|list|delete
 
@@ -296,27 +296,52 @@ def set_yaml_key(text: str, section: str, key: str, value: str) -> str:
     return "".join(lines)
 
 
+def _limit(value: Any, name: str, most: float | None = None) -> str:
+    """A limit as YAML text: a number from 0, or `off` (null: no limit)."""
+    if str(value).strip().lower() == "off":
+        return "null"
+    try:
+        n = float(value)
+    except ValueError:
+        raise CliError(f"{name} takes a number or `off`, not {value!r}") from None
+    if not (n >= 0 and n < float("inf")) or (most is not None and n > most):
+        raise CliError(f"{name} must be from 0 to {most:g}" if most else f"{name} can't be below 0")
+    return f"{n:g}"
+
+
 def set_budget(config_path: str, settings: dict[str, Any], channels: dict[str, dict[str, Any]],
-               daily: float, channel: str | None = None) -> dict[str, Any]:
-    if daily < 0:
-        raise CliError("the daily limit can't be below 0")
+               daily: float | str | None = None, channel: str | None = None,
+               plan_percent: float | str | None = None) -> dict[str, Any]:
+    if daily is None and plan_percent is None:
+        raise CliError("nothing to set", "--daily USD (API key) or --plan-percent N (Claude subscription)")
+    if channel and plan_percent is not None:
+        raise CliError("--plan-percent is for the whole account, not one channel")
+    changes: list[tuple[str, str]] = []
+    if daily is not None:
+        changes.append(("daily_usd" if channel else "daily_budget_usd", _limit(daily, "--daily")))
+    if plan_percent is not None:
+        changes.append(("plan_usage_percent", _limit(plan_percent, "--plan-percent", 100)))
     if channel:
         if channel not in channels:
             raise CliError(f"unknown channel: {channel}", f"channels: {', '.join(channels) or 'none'}")
         file = Path(channels[channel]["dir"]) / "channel.yaml"
-        section, key = "budget", "daily_usd"
+        section = "budget"
     else:
         file = Path(config_path)
-        section, key = "limits", "daily_budget_usd"
+        section = "limits"
     old = file.read_text()
-    new = set_yaml_key(old, section, key, f"{daily:g}")
+    new = old
+    for key, value in changes:
+        new = set_yaml_key(new, section, key, value)
     if new != old:
         try:
             file.write_text(new)
         except OSError as e:
             raise CliError(f"cannot write {rel(file)}: {e.strerror or e}",
                            "the stack's copy is read-only; run ./studio.sh budget set in a terminal") from None
-    return {"daily_usd": daily, "channel": channel, "file": rel(file)}
+    set_to = {k: None if v == "null" else float(v) for k, v in changes}
+    return {"daily_usd": set_to.get("daily_usd", set_to.get("daily_budget_usd")),
+            "plan_percent": set_to.get("plan_usage_percent"), "set": set_to, "channel": channel, "file": rel(file)}
 
 
 # ---------- saved views and page state ----------
@@ -448,9 +473,13 @@ def _run(args, out: Out, settings, channels, conn) -> int:
         out.set(**res)
         return 0
     if c == "budget":
-        res = set_budget(args.config, settings, channels, args.daily, args.channel)
+        res = set_budget(args.config, settings, channels, args.daily, args.channel, args.plan_percent)
         out.set(**res)
-        out.say(f"daily limit {'for ' + args.channel if args.channel else 'for all lines'}: ${args.daily:g} ({res['file']})")
+        for key, value in res.pop("set").items():
+            what = "stop at this much of your Claude plan" if key == "plan_usage_percent" else \
+                f"daily API limit {'for ' + args.channel if args.channel else 'for all lines'}"
+            shown = "off" if value is None else f"{value:g}%" if key == "plan_usage_percent" else f"${value:g}"
+            out.say(f"{what}: {shown} ({res['file']})")
         return 0
     if c == "budget_report":
         from studio import ledger
@@ -552,12 +581,15 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("id", type=int, help="story id")
     ssub.metavar = "{" + ",".join(ssub.choices) + "}"
 
-    bd = sub.add_parser("budget", help="The daily spend limit")
+    bd = sub.add_parser("budget", help="When video making stops: API dollars a day, or plan usage")
     bsub = bd.add_subparsers(dest="budget_cmd", required=True, metavar="{set,report}")
-    p = cmd(leaf(bsub, "set", cmd_floor, "Set the daily spend limit (all lines, or one channel)",
-                 "Writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in the channel's channel.yaml."),
+    p = cmd(leaf(bsub, "set", cmd_floor, "Set when making videos stops (API dollars, or Claude plan usage)",
+                 "API key: --daily writes limits.daily_budget_usd in studio.yaml, or budget.daily_usd in a channel's"
+                 " channel.yaml. Claude subscription: --plan-percent writes limits.plan_usage_percent (no dollar"
+                 " limit applies there). `off` removes a limit. Held work resumes within a minute."),
             "budget")
-    p.add_argument("--daily", type=float, required=True, help="US dollars a day")
+    p.add_argument("--daily", help="API key: US dollars a day, or off")
+    p.add_argument("--plan-percent", help="subscription: stop at this percent of your plan's usage, or off")
     p.add_argument("--channel", help="only this channel")
     p = cmd(leaf(bsub, "report", cmd_floor, "What was spent, and what one finished video costs all in",
                  "Every paid call (Claude, voice) by stage, the CPU time per step, and the cost per finished video:"
