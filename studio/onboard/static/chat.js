@@ -1579,5 +1579,13 @@ SCREENS.connected = () => {
     S.history = [];
     track("onboarding_started", { mode: MODE });
     go("channel", false);
-  } else go("account", false);
+  } else {
+    // the account is made once: after a refresh (or a second visit) go on from Hello, not sign-up again
+    let held = null;
+    try { held = await quick("account_held", {}); } catch (_) { /* ask for it, as on a new install */ }
+    if (held && held.held) {
+      if (held.email) S.ans.account = held.email;
+      go("hello", false);
+    } else go("account", false);
+  }
 })();

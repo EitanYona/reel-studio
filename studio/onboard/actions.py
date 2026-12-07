@@ -362,6 +362,33 @@ def import_now(root: Path, runner: Callable[..., Any] = subprocess.run) -> bool:
     return True
 
 
+def account_held(root: Path, runner: Callable[..., Any] = subprocess.run) -> Dict[str, Any]:
+    """Is the studio account already made? Kept in .studio-account (before `up`), saved in the running
+    studio (`up` used the file up), or setup finished. The chat opens past the account screen then,
+    so a page refresh never asks to create the account again."""
+    import json
+    from studio.dashboard import auth
+    held = root / auth.HELD
+    if held.is_file():
+        try:
+            email = json.loads(held.read_text()).get("email")
+        except (OSError, ValueError, AttributeError):
+            email = None
+        return {"ok": True, "held": True, "email": email}
+    try:
+        up = runner(["docker", "compose", "ps", "--status", "running", "-q", "orchestrator"], cwd=root,
+                    capture_output=True, text=True, timeout=20)
+        if up.returncode == 0 and up.stdout.strip():
+            done = runner(["docker", "compose", "exec", "-T", "orchestrator", "studio", "users", "list", "--json"],
+                          cwd=root, capture_output=True, text=True, timeout=60)
+            users = json.loads(done.stdout or "{}").get("users") or [] if done.returncode == 0 else []
+            if users:
+                return {"ok": True, "held": True, "email": users[0].get("email")}
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        pass
+    return {"ok": True, "held": (root / ".setup-done").is_file(), "email": None}
+
+
 def hostname(params: Dict[str, Any], key: str) -> str:
     v = re.sub(r"^https?://", "", str(params.get(key) or "").strip().lower()).rstrip("/")
     if not HOSTNAME.match(v):
@@ -525,7 +552,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "studio_address":        # where the studio opens with the account (`tunnel auto` on Cloudflare)
         return Spec(func=studio_address(root))
     if name == "account_held":
-        return Spec(func=lambda note: {"ok": True, "held": (root / ".studio-account").is_file()})
+        return Spec(func=lambda note: account_held(root))
     if name == "up":
         return Spec(studio("up", "--onboarded"))
     if name == "status":

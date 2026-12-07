@@ -411,7 +411,7 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     if name == "studio_address":
         return {"ok": True, "url": "https://studio.example.com" if CONNECT.get("tool") == "cloudflare" else None}
     if name == "account_held":
-        return {"ok": True, "held": bool(CONNECT.get("account"))}
+        return {"ok": True, "held": bool(CONNECT.get("account")), "email": CONNECT.get("account")}
     if name == "tunnel_auto":
         CONNECT["addr"] = True
         CONNECT["tool"] = p.get("tool")

@@ -280,3 +280,26 @@ def test_held_account_saved_now_when_the_stack_runs(tmp_path):
     (tmp_path / auth.HELD).write_text("{}")
     assert actions.import_now(tmp_path, runner=lambda argv, **kw: R(0, "")) is False   # stack not running
     assert (tmp_path / auth.HELD).exists()                                              # `up` imports it later
+
+
+def test_account_held_after_up(tmp_path):
+    """After `up` used .studio-account, the account is still found, so a refresh skips sign-up."""
+    import subprocess
+    from studio.onboard import actions
+
+    def stack(users):
+        def run(argv, **kw):
+            out = "abc\n" if "ps" in argv else json.dumps({"ok": True, "users": users})
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return run
+
+    def down(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    assert actions.account_held(tmp_path, down) == {"ok": True, "held": False, "email": None}
+    assert actions.account_held(tmp_path, stack([{"email": "me@example.com"}]))["email"] == "me@example.com"
+    assert actions.account_held(tmp_path, stack([]))["held"] is False
+    (tmp_path / ".setup-done").touch()
+    assert actions.account_held(tmp_path, down)["held"] is True
+    auth.hold(tmp_path, "a@example.com", PW)
+    assert actions.account_held(tmp_path, down) == {"ok": True, "held": True, "email": "a@example.com"}
