@@ -14,9 +14,11 @@ from typing import Any
 import yaml
 
 from studio.config import FORMATS, SLUG, load_channel
+from studio.ending import relocalize
+from studio.languages import is_english
 from studio.looks import LOOKS
 from studio.skills import SKILL_DIR
-from studio.voices import TELLINGS
+from studio.voices import TELLINGS, VOICES
 
 TEMPLATE = "niche"
 PLATFORMS = {"shorts": ["youtube", "tiktok", "instagram"], "long": ["youtube"]}
@@ -229,7 +231,9 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
     if series:
         data.update(series=series["series"], max_per_day=series["max_per_day"], video=series["video"])
         publish.update(slots=series["slots"], platforms=series["platforms"])
-    data.update(voice={**VOICE, "name": voice} if voice else dict(VOICE), budget={"daily_usd": 4},
+    # no voice picked: English gets the free narrator; another language has none yet (Kokoro is English only)
+    narrator = voice or (VOICE["name"] if is_english(language) else "")
+    data.update(voice={**VOICE, "name": narrator}, budget={"daily_usd": 4},
                 publish=publish, review={"max_rounds": 2})
     if series:
         data["pipeline"] = series["pipeline"]
@@ -298,9 +302,11 @@ def create_channel(settings: dict[str, Any], slug: str, *, niche: str, audience:
         prev_voice = (yaml.safe_load(old) or {}).get("voice")
         if isinstance(prev_voice, dict) and prev_voice.get("name"):
             voice = str(prev_voice["name"])
+            if voice in VOICES and not is_english(language):     # an English voice does not follow the language
+                voice = None
     prev_data = (yaml.safe_load(old) or {}) if old is not None else {}
     if ending is None and isinstance(prev_data.get("ending"), dict):     # --update keeps these
-        ending = prev_data["ending"]
+        ending = relocalize(prev_data["ending"], prev_data.get("language"), language)
     if website is None and isinstance(prev_data.get("website"), dict):
         website = prev_data["website"]
     prev_pub = prev_data.get("publish") if isinstance(prev_data.get("publish"), dict) else {}

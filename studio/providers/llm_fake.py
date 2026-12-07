@@ -135,7 +135,7 @@ class FakeLLM:
         elif "read_as" in props:           # studio/ideas.py parse
             text = prompt.split("\n\n", 1)[-1].strip()
             data = {"niche": text[:60], "audience": "curious adults", "tone": "dry", "avoid": "",
-                    "language": "en", "idea": text[:200], "read_as": ["true stories", "for grown-ups"]}
+                    "language": "he" if any("\u0590" <= c <= "\u05ff" for c in text) else "en", "idea": text[:200], "read_as": ["true stories", "for grown-ups"]}
         elif "reply" in props:             # studio/ideas.py chat
             n = prompt.count("Them:")
             data = {"reply": "Who is it for?" if n < 2 else "Here is my proposal.",

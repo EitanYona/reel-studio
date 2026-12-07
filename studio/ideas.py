@@ -165,12 +165,17 @@ def _suggestions(value: Any) -> list[str]:
     return list(out.values())[:4] if len(out) >= 2 else []
 
 
-def chat(settings: dict[str, Any], turns: Any, llm: Any = None) -> dict[str, Any]:
+def chat(settings: dict[str, Any], turns: Any, llm: Any = None, language: str | None = None) -> dict[str, Any]:
     """Stateless: the page sends every turn so far. Returns {reply, draft, suggestions}: draft is None
     until proposed; suggestions are short answers to the question (empty with a draft)."""
     turns = _turns(turns)
     convo = "\n\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns)
-    data = ask_json(settings, system=CHAT_SYSTEM, prompt=f"The conversation so far:\n\n{convo}\n\nYour turn.",
+    system = CHAT_SYSTEM
+    if language:       # chosen in setup: the proposal is for a channel in that language
+        name = language_name(language)
+        system += (f" The channel's narrator speaks {name}: write `draft` in {name} and propose a channel "
+                   f"for a {name}-speaking audience.")
+    data = ask_json(settings, system=system, prompt=f"The conversation so far:\n\n{convo}\n\nYour turn.",
                     schema=CHAT_SCHEMA, key="check", llm=llm)
     reply = str(data.get("reply") or "").strip()
     draft = str(data.get("draft") or "").strip() or None

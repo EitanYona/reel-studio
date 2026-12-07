@@ -35,7 +35,7 @@ def cmd_idea(args, out: Out) -> int:
         out.say(text)
         return 0
     try:
-        res = ideas.chat(settings, args.turns)
+        res = ideas.chat(settings, args.turns, language=args.language)
     except ValueError as e:
         raise CliError(str(e), 'e.g. --turns \'[{"role": "user", "text": "true crime for teens"}]\'') from None
     out.set(**res)
@@ -59,4 +59,5 @@ def add_parsers(sub, leaf) -> None:
              "Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, "
              "or proposes a description in `draft` (null until it does). "
              '--json: {"reply", "draft", "suggestions"} (suggestions: up to 4 short answers to the question).')
+    p.add_argument("--language", help="the narrator's language when it is already chosen: `draft` is written in it")
     p.add_argument("--turns", required=True, help='JSON list of {"role": "user"|"claude", "text": "..."}')

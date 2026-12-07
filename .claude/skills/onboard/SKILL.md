@@ -44,6 +44,9 @@ here, or when the chat can't start (it prints why: no Python 3.9+, no browser on
    Wait until they say done, then confirm with `./studio.sh auth status --json`.
 3. **Ask, in this order**, while the stack builds:
    1. What is the channel about, and who is it for? (one answer gives niche and audience)
+      Then: "What language should the narrator speak?" (suggest the one they write in). Pass it as
+      `--language` (`en`, `he`, ...). Kokoro speaks English only: for another language they connect
+      `./studio.sh auth elevenlabs` (or `auth openai`) before step 4.
    2. Format: **Shorts/Reels** (vertical 9:16, under 60 s; YouTube Shorts, Instagram, TikTok,
       Facebook), **long** (16:9, about 6 to 10 minutes; YouTube) or **both**. Say that both costs
       much more Claude usage. Default: Shorts.
@@ -54,7 +57,7 @@ here, or when the chat can't start (it prints why: no Python 3.9+, no browser on
    5. Preview first (default) or post right away?
 4. **Create the channel.** Pick a short slug from the niche (lowercase, dashes). Run
    `./studio.sh channel create <slug> --niche "..." --audience "..." --format shorts|long|both
-   --per-day N --per-week N --look NAME --json` (add `--timezone` if the user mentioned where they
+   --per-day N --per-week N --look NAME --language CODE --json` (add `--timezone` if the user mentioned where they
    live). Then `./studio.sh topics generate <slug> --count 20 --json` and show 5 of the topics in
    one line. If the user wants changes, use `./studio.sh topics add <slug> "..." --json` or
    generate again.

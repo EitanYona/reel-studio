@@ -135,7 +135,7 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | Key | Default (demo) | Meaning |
 |---|---|---|
 | `name` | `Tiny Facts` | Display name. |
-| `language` | `en` (same when absent) | Language of the script and narration. |
+| `language` | `en` (same when absent) | The narrator's language. Everything the channel makes follows it, and the voice must speak it. |
 | `niche` | none *(not in the file)* | Optional text: what the channel is about. Prompts get it as `{niche}`. |
 | `audience` | none *(not in the file)* | Optional text: who the channel is for. Prompts get it as `{audience}`. |
 | `look` | none *(not in the file)* | Optional built-in colour set: `midnight`, `ocean`, `ember`, `forest` or `paper`. Fills `video.palette`, `video.accent` and `video.text` where they are not set. See [Looks](#looks). A channel made by its own skill has `look: {colors, skill, source}` instead: see [Videos made by your own skill](#videos-made-by-your-own-skill). |
@@ -503,7 +503,8 @@ It edits only that key of `channels/<slug>/channel.yaml` (a series: `series.tell
 - Topic research searches in that language too and looks at what is trending for its audience (Israel for Hebrew); topics, reasons and the brief come back in that language.
 - The built-in renderer draws right-to-left languages (Hebrew, Arabic, Persian, Urdu) right to left: headlines laid out by libraqm (bundled with Pillow), caption words running from right to left with the highlight on the spoken word, and the progress bar filling from the right. Hebrew uses the bundled Heebo Bold (OFL, `studio/render/assets/`); Arabic-script languages use DejaVu Sans Bold. A script written in Hebrew or Arabic letters is drawn this way even when `language` is not set.
 - `RENDER_FONT_<CODE>` (for example `RENDER_FONT_HE=/path/Font-Bold.ttf`) overrides the font of one language; `RENDER_FONT` stays the font of everything else. Code that draws text (such as the caption burner) gets the font with `studio.render.fonts.font_for(language)`.
-- The voice has to speak the language too: pick a TTS voice that does.
+- The voice has to speak it. Kokoro, the free voice, speaks English only, so `channel create`, `channel edit` and `channel on` refuse it (and its voice ids) for any other language, and `doctor` fails for such a channel that is switched on (it warns for one that is off). Setup asks "What language should the narrator speak?" before topics and the sample; `channel create --voice-later` lets it save the channel before the voice step.
+- Changing `language` with `channel edit` also needs a voice that speaks it, moves a default ending line to the new language and drops the old topic research.
 
 ### Templates
 

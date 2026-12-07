@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
+from studio.ending import default_lines
 from studio.onboard import actions
 
 SCALE = 1.0          # tests set this to 0 so jobs finish at once
@@ -287,8 +288,9 @@ def _propose(params: Dict[str, Any]) -> Dict[str, Any]:
 def _parse(text: str) -> Dict[str, Any]:
     low = text.lower()
     avoid = "modern wars" if "war" in low else ""
+    language = "he" if any("\u0590" <= c <= "\u05ff" for c in text) else "en"
     return {"ok": True, "niche": "Strange true stories from history", "audience": "grown-ups who like a good yarn",
-            "tone": "dry, funny", "avoid": avoid, "language": "en", "idea": text[:600],
+            "tone": "dry, funny", "avoid": avoid, "language": language, "idea": text[:600],
             "read_as": " · ".join(x for x in ("true history stories", "for grown-ups", "dry, funny",
                                               f"avoid {avoid}" if avoid else "") if x)}
 
@@ -380,7 +382,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
                                        "mode": p.get("mode") or "voice+screen", "url": p.get("url") or ""}}
     if name == "channel_create":
         return {"ok": True, "channel": _slug_from(spec.argv), "created": "--update" not in spec.argv,
-                "enabled": False, "format": p.get("format"), "look": p.get("look") or "midnight"}
+                "enabled": False, "format": p.get("format"), "look": p.get("look") or "midnight",
+                "ending_lines": default_lines(p.get("language"))}
     if name == "research":
         return {"ok": True, "web": True, "trending": TRENDING}
     if name == "propose":

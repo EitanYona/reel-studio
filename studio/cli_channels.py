@@ -110,6 +110,14 @@ def build_formats(args) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _check_voice(settings, names: list[str], language: str) -> None:
+    provider = voices.provider(settings)
+    for name in names:
+        problem = voices.voice_problem(provider, name, language)
+        if problem:
+            raise CliError(problem, voices.voice_fix(provider))
+
+
 def cmd_channel_create(args, out: Out) -> int:
     if not config.SLUG.match(args.slug):
         raise CliError(f"bad channel slug {args.slug!r}", "lowercase letters, digits and '-', at most 40")
@@ -127,7 +135,7 @@ def cmd_channel_create(args, out: Out) -> int:
     from studio import looks
     if args.look not in looks.LOOKS:
         raise CliError(f"unknown look {args.look!r}", f"looks: {', '.join(looks.LOOKS)} (./studio.sh looks list)")
-    from studio import channelgen
+    from studio import channelgen, languages
     settings = _settings(args)
     existed = (Path(settings["channels_dir"]) / args.slug / "channel.yaml").is_file()
     from studio import skills
@@ -148,7 +156,13 @@ def cmd_channel_create(args, out: Out) -> int:
     yaml_file = Path(settings["channels_dir"]) / args.slug / "channel.yaml"
     if existed:
         prev = yaml.safe_load(yaml_file.read_text()) or {}
-    new_ending = _ending_from_flags(args, prev.get("ending") if isinstance(prev.get("ending"), dict) else None)
+    old_ending = prev.get("ending") if isinstance(prev.get("ending"), dict) else None
+    new_ending = _ending_from_flags(args, old_ending, args.language)
+    chosen = (args.voice or "").strip()
+    if chosen or not args.voice_later:      # the narrator's language is the rule: its voice must speak it
+        kept = str((prev.get("voice") or {}).get("name") or "") if isinstance(prev.get("voice"), dict) else ""
+        fallback = channelgen.VOICE["name"] if languages.is_english(args.language) else ""
+        _check_voice(settings, [chosen or kept or fallback], args.language)
     site = None
     if getattr(args, "website", None):
         from studio import website as web
@@ -174,8 +188,13 @@ def cmd_channel_create(args, out: Out) -> int:
                                          ending=new_ending, website=site)
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
+    if existed and languages.code(prev.get("language")) != languages.code(args.language):
+        from studio import topics          # the research was for the old language's audience
+        (dest / topics.RESEARCH_FILE).unlink(missing_ok=True)
     look = config.load_channel(dest / "channel.yaml").get("look")
     uses = isinstance(look, dict) and look.get("skill")
+    from studio import ending
+    out.set(ending_lines=ending.default_lines(args.language))
     out.set(channel=args.slug, path=rel(dest), formats=formats, existed=existed, enabled=False,
             skill=({"path": rel(dest / look["skill"]), "source": look.get("source"),
                     "name": skills.skill_name(dest / look["skill"])} if uses else None))
@@ -377,6 +396,9 @@ def cmd_channel(args, out: Out) -> int:
         return 0
     if args.slug not in channels:
         raise CliError(f"unknown channel: {args.slug}", "see ./studio.sh channel list")
+    if action == "on":
+        ch = channels[args.slug]
+        _check_voice(settings, voices.narrator_voices(ch), ch.get("language") or "en")
     conn.execute("update channels set enabled = %s, updated_at = now() where slug = %s",
                  (action == "on", args.slug))
     out.set(channel=args.slug, enabled=action == "on")
@@ -436,14 +458,14 @@ def ending_flags(args) -> dict[str, Any]:
             "mode": getattr(args, "ending_mode", None), "url": getattr(args, "ending_url", None)}
 
 
-def _ending_from_flags(args, old: dict[str, Any] | None) -> dict[str, Any] | None:
+def _ending_from_flags(args, old: dict[str, Any] | None, language: str | None = None) -> dict[str, Any] | None:
     """The ending the flags ask for over `old`, or None when no --ending* flag was given."""
     from studio import ending
     flags = ending_flags(args)
     if all(v is None for v in flags.values()):
         return None
     try:
-        return ending.build(flags["kind"], flags["line"], flags["mode"], flags["url"], old)
+        return ending.build(flags["kind"], flags["line"], flags["mode"], flags["url"], old, language or "en")
     except ValueError as e:
         raise CliError(str(e).replace("ending.url", "--ending-url").replace("ending.line", "--ending-line"),
                        "e.g. --ending link --ending-url https://example.com/newsletter") from None
@@ -454,7 +476,7 @@ def cmd_channel_ending(args, out: Out) -> int:
     settings = _settings(args)
     ch, _ = _channel(settings, args.slug)
     old = ch.get("ending")
-    new = _ending_from_flags(args, old)
+    new = _ending_from_flags(args, old, ch.get("language"))
     changed = False
     if new is not None:
         def change(data: dict[str, Any]) -> None:
@@ -704,6 +726,7 @@ def _per(v: int | None, flag: str) -> int | None:
 
 def cmd_channel_edit(args, out: Out) -> int:
     """Change single settings of a channel; every other key of channel.yaml stays as it is."""
+    from studio import channelgen, ending, languages, topics
     ch, _ = _channel(_settings(args), args.slug)
     if args.language is not None and not re.fullmatch(r"[a-z]{2}(-[A-Za-z]{2,4})?", args.language):
         raise CliError(f"bad --language {args.language!r}", "a language code such as en, de or pt-BR")
@@ -735,6 +758,16 @@ def cmd_channel_edit(args, out: Out) -> int:
         if v is not None and k != "idea" and not v.strip():
             raise CliError(f"--{k} must not be empty")
 
+    settings = _settings(args)
+    was = ch.get("language") or "en"
+    now = args.language or was
+    if args.language is not None or args.voice is not None:
+        provider = voices.provider(settings)
+        kept = voices.narrator_voices(ch)
+        if languages.is_english(now):                   # switching to English: an unusable voice is replaced below
+            kept = []
+        _check_voice(settings, [args.voice.strip()] if args.voice is not None else kept, now)
+
     def change(data: dict[str, Any]) -> None:
         for k, v in texts.items():
             if v is not None:
@@ -744,6 +777,13 @@ def cmd_channel_edit(args, out: Out) -> int:
                     data[k] = " ".join(v.split()) if k != "idea" else v.strip()
         if args.language is not None:
             data["language"] = args.language
+            if isinstance(data.get("ending"), dict):
+                data["ending"] = ending.relocalize(data["ending"], was, now)
+            voice = data.get("voice") if isinstance(data.get("voice"), dict) else {}
+            name = str(voice.get("name") or "")
+            if args.voice is None and languages.is_english(now) and (
+                    not name or (voices.provider(settings) == "kokoro" and name not in voices.VOICES)):
+                data["voice"] = {**voice, "name": channelgen.VOICE["name"]}
         if args.voice is not None or args.speed is not None:
             voice = data.get("voice") if isinstance(data.get("voice"), dict) else {}
             if args.voice is not None:
@@ -792,6 +832,8 @@ def cmd_channel_edit(args, out: Out) -> int:
         ch, changed = _edit(ch, change_all, "edit")
     except ValueError as e:
         raise CliError(str(e)) from None
+    if changed and languages.code(was) != languages.code(now):   # the research was for the old language's audience
+        topics.research_path(ch).unlink(missing_ok=True)
     out.set(channel=args.slug, changed=changed, settings=settings_of(ch))
     out.say(f"{args.slug}: {'saved' if changed else 'no change'}")
     return 0
@@ -1406,7 +1448,10 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--long-platforms", help="comma list for long videos (default youtube)")
     p.add_argument("--look", default="midnight", help="built-in look (./studio.sh looks list)")
     p.add_argument("--timezone", default="UTC", help="posting time zone, e.g. Europe/London")
-    p.add_argument("--language", default="en", help="language code of the narration")
+    p.add_argument("--language", default="en", help="the narrator's language (en, he, pt-BR): topics, scripts, "
+                                                    "on-screen text and captions follow it")
+    p.add_argument("--voice-later", action="store_true",
+                   help="setup: the voice is picked in a later step, so don't refuse the current one yet")
     p.add_argument("--voice", help="narrator voice: a name or id from ./studio.sh voices list "
                                    "(default: the provider's default voice)")
     p.add_argument("--update", action="store_true", help="rewrite channel.yaml of an existing channel")
@@ -1486,7 +1531,7 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("slug", help="channel")
     p.add_argument("--name"), p.add_argument("--niche"), p.add_argument("--audience")
     p.add_argument("--idea", help="the channel idea in the creator's words ('' removes it)")
-    p.add_argument("--language", help="a language code, e.g. en, he, pt-BR")
+    p.add_argument("--language", help="the narrator's language (en, he, pt-BR); the voice must speak it")
     p.add_argument("--voice", help="narrator voice id (./studio.sh voices list)")
     p.add_argument("--speed", type=float, help="narration speed, 0.5 to 2.0")
     p.add_argument("--per-day", type=int, help="videos a day (shorts, series)")

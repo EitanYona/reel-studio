@@ -17,7 +17,7 @@ const S = {
 };
 const STAGES = MODE === "connect" ? ["Go live"] : MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
   : ["Account", "Claude", "Channel", "Video", "Voice", "Story", "Go live"];
-const SCREEN_STAGE = { hello: -1, account: "Account", claude: "Claude", apikey: "Claude", channel: "Channel", plan: "Channel",
+const SCREEN_STAGE = { hello: -1, account: "Account", claude: "Claude", apikey: "Claude", channel: "Channel", language: "Channel", plan: "Channel",
   ending: "Channel", skill: "Video", skillok: "Video", voice: "Voice", kokoro: "Voice", elevenkey: "Voice",
   narrator: "Voice", story: "Story", sample: "Story", golive: "Go live", telegram: "Go live", finish: "Go live",
   congrats: 99, later: -1, connected: 99 };
@@ -151,7 +151,7 @@ function errBox(where, e, acts) {
 }
 
 // ---- state kept in this browser, so "Finish later" can pick up again (no secrets are ever in it) ----
-const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history"];
+const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history", "endingLines"];
 function save() {
   if (MODE !== "setup" || ["hello", "later", "finish", "congrats", "signin", ""].includes(S.screen)) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]])))); } catch (_) { /* private mode */ }
@@ -244,13 +244,14 @@ function summaryRows() {
   if (MODE === "setup") rows.push(["Claude", a.claude || (S.screen === "claude" || S.screen === "apikey" ? "Connecting…" : null),
     !a.claude && (S.screen === "claude" || S.screen === "apikey")]);
   rows.push(["Topic", a.niche ? a.niche.slice(0, 42) : null]);
+  if (a.languagePicked) rows.push(["Language", languageName(a.language)]);
   if (S.slug || ["plan", "ending"].includes(S.screen)) rows.push(["Plan", S.slug ? planText() : null]);
   if (a.ending) rows.push(["Ending", endingText()]);
   if (a.ending && a.ending.url && ["link", "product"].includes(a.ending.kind)) rows.push(["Link", a.ending.url.replace(/^https?:\/\//i, "")]);
   rows.push(["Video", a.skillName || (a.look ? cap(a.look) : null)]);
   rows.push(["Voice", a.voiceName || null]);
   rows.push(["Story", a.story || null]);
-  return rows.slice(0, 7);
+  return rows.slice(0, 8);
 }
 function phone(caption, opts = {}) {
   if (!caption) return el("div", { class: "phone" }, el("div", { class: "scrn empty" }, "Your first video", el("br"), "shows up here"));
@@ -410,6 +411,7 @@ function channelParams() {
 async function saveChannel(where, title) {
   const r = await work(where, title || (S.slug ? "Saving the channel" : "Making your channel"), "channel_create", channelParams());
   S.slug = r.channel || S.slug;
+  S.endingLines = r.ending_lines || S.endingLines;
   save();
   renderSide("phone");
   return r;
@@ -421,7 +423,7 @@ async function readText(where) {          // `channel parse`: the box, read as t
   S.parsed = { ...r, text };
   S.ans.niche = r.niche || text.slice(0, 280);
   S.ans.audience = r.audience || "everyone";
-  if (r.language && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(r.language)) S.ans.language = r.language;
+  if (!S.ans.languagePicked && r.language && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(r.language)) S.ans.language = r.language;
   save();
   renderSide("phone");
   return S.parsed;
@@ -772,8 +774,7 @@ SCREENS.channel = () => {
       const fresh = !(S.parsed && S.parsed.text === a.text);
       await readText(holder);
       if (fresh) { if (readAs) readAs.remove(); showReadAs(); setPrimary("Looks right", next); return; }
-      await saveChannel(holder);
-      go("plan");
+      go("language");
     } catch (e) { errBox(holder, e); setPrimary("Continue", next); }
   };
   const { holder } = screen({ q: "Tell me about your channel.", help: "Anything goes: topic, audience, tone, what to avoid.",
@@ -838,7 +839,7 @@ function openDrawer(ta) {
     const w = waitRow("Claude is thinking");
     msgs.append(w.node);
     try {
-      const r = await quick("idea_chat", { turns: drawerTurns.filter((t) => !t.error).map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
+      const r = await quick("idea_chat", { language: S.ans.languagePicked ? S.ans.language : undefined, turns: drawerTurns.filter((t) => !t.error).map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
       drawerTurns.push(r.draft ? { role: "claude", text: r.reply || "Here's a draft for your channel:", draft: r.draft } : { role: "claude", text: r.reply || "Tell me more.", suggestions: r.suggestions });
     } catch (err) {
       // Claude not connected (the fake LLM): say so with the fix. Error bubbles are never sent back as Claude turns.
@@ -857,6 +858,45 @@ function openDrawer(ta) {
   draw();
   input.focus();
 }
+
+// 3b The narrator's language: asked outright, prefilled with the guess. Everything the channel makes follows it.
+const LANGUAGES = { en: "English", he: "Hebrew", ar: "Arabic", es: "Spanish", pt: "Portuguese", fr: "French", de: "German",
+  it: "Italian", nl: "Dutch", ru: "Russian", uk: "Ukrainian", pl: "Polish", tr: "Turkish", fa: "Persian", hi: "Hindi" };
+const isEnglish = (code) => !code || code.startsWith("en");
+const languageName = (code) => LANGUAGES[String(code || "en").split("-")[0]] || code;
+function setLanguage(code) {
+  const a = S.ans;
+  if (code !== (a.language || "en")) {          // what was picked for the old language goes
+    if (!isEnglish(code) && /^[ab][fm]_/.test(a.voice || "")) { delete a.voice; delete a.voiceName; }
+    delete a.voiceWay;
+    delete a.story;
+    S.ideas = []; S.picked = []; S.sample = null;
+  }
+  a.language = code;
+}
+SCREENS.language = () => {
+  const a = S.ans;
+  const guess = (S.parsed && S.parsed.language) || "en";
+  const now = a.language || guess;
+  const top = [...new Set([guess, "en", "he", now])];
+  const pick = (code) => { setLanguage(code); save(); SCREENS.language(); };
+  const other = el("select", { class: "inp", "aria-label": "Another language", onchange: (e) => { if (e.target.value) pick(e.target.value); } },
+    el("option", { value: "" }, "Another language…"),
+    Object.entries(LANGUAGES).filter(([k]) => !top.includes(k)).map(([k, name]) => el("option", { value: k }, name)));
+  const { holder } = screen({ q: "What language should the narrator speak?",
+    help: "Topics, scripts, on-screen text, captions and hashtags all follow it.",
+    body: [el("div", { class: "opts" }, top.map((k) => el("button", { class: "opt compact" + (now === k ? " sel" : ""), type: "button",
+      "aria-pressed": String(now === k), onclick: () => pick(k) }, el("span", { class: "r" }), el("div", {}, el("b", {}, languageName(k))),
+      k === guess ? el("span", { class: "badge" }, "From what you wrote") : null))),
+    el("div", { style: "margin-top:10px" }, other),
+    isEnglish(now) ? null : el("div", { class: "tip" }, el("b", {}, "VOICE"), `The free narrator speaks English only, so ${languageName(now)} needs an ElevenLabs voice.`)],
+    primary: { label: `Use ${languageName(now)}`, fn: async () => {
+      setLanguage(now);
+      a.languagePicked = true;
+      setPrimary("Saving…", null, true);
+      try { await saveChannel(holder); go("plan"); } catch (e) { errBox(holder, e); setPrimary("Try again", () => SCREENS.language()); }
+    } } });
+};
 
 // 04 The plan: five questions folded into one card with good defaults.
 SCREENS.plan = () => {
@@ -893,10 +933,11 @@ SCREENS.ending = () => {
   const a = S.ans;
   const sug = S.site && S.site.suggested_ending;
   const series = a.format === "series";
+  const local = !isEnglish(a.language) && S.endingLines;      // the narrator's own language
   const lines = {
-    follow: series ? "Follow, part two is tomorrow." : "Follow for one more tomorrow.",
-    link: (sug && sug.kind === "link" && sug.line) || "The whole story is at my link. Link in bio.",
-    product: (sug && sug.kind === "product" && sug.line) || "Want more like this? The app is free, link in bio.",
+    follow: local ? local.follow : series ? "Follow, part two is tomorrow." : "Follow for one more tomorrow.",
+    link: (sug && sug.kind === "link" && sug.line) || (local ? local.link : "The whole story is at my link. Link in bio."),
+    product: (sug && sug.kind === "product" && sug.line) || (local ? local.product : "Want more like this? The app is free, link in bio."),
     none: "Ends on the story and loops back to the start.",
   };
   if (!a.ending) a.ending = { kind: sug ? sug.kind : "follow", mode: "voice+screen", line: "", url: (sug && sug.url) || "", own: false };
@@ -1053,14 +1094,14 @@ SCREENS.skillok = () => {
 // 07 The voice: ElevenLabs or the free narrator, with the trade-off said up front.
 SCREENS.voice = () => {
   const a = S.ans;
-  const english = !a.language || a.language.startsWith("en");
+  const english = isEnglish(a.language);
   let pick = a.voiceWay || (english ? "kokoro" : "eleven");
   if (!english) pick = "eleven";
   if (english) preloadKokoro().catch(() => { /* tried again on the voices screen */ });
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button", disabled: disabled || null,
     onclick: () => { a.voiceWay = id; SCREENS.voice(); } }, el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)),
     el("span", { class: "badge" }, badge));
-  screen({ q: "Who narrates your videos?", help: "You can change the voice later, per channel.",
+  screen({ q: "Who narrates your videos?", help: `The narrator speaks ${languageName(a.language)}. You can change the voice later, per channel.`,
     body: [el("div", { class: "opts" },
       opt("eleven", "A voice made for you, with ElevenLabs", "Describe the voice, pick from three takes. Paid, with your own ElevenLabs account.", "Any language"),
       opt("kokoro", "The free narrator", english ? "Kokoro, runs with your studio. Stock voices, English only." : "Kokoro speaks English only, and this channel isn't in English.", "Free", !english)),
@@ -1144,7 +1185,8 @@ SCREENS.elevenkey = () => {
       go("narrator");
     } catch (e) {
       if (!live(gen)) return;
-      errBox(holder, e, [["Try again in the Terminal", () => SCREENS.elevenkey()], ["Use the free narrator", () => { S.ans.voiceWay = "kokoro"; go("kokoro"); }]]);
+      errBox(holder, e, [["Try again in the Terminal", () => SCREENS.elevenkey()], isEnglish(S.ans.language)
+        ? ["Use the free narrator", () => { S.ans.voiceWay = "kokoro"; go("kokoro"); }] : ["Change the language", () => go("language")]]);
     }
   })();
 };

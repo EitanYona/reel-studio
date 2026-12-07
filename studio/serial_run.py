@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from studio import serial, workspace
+from studio import voices as voicing
 from studio.contracts import ProviderError, StageContext
 from studio.stages import fill
 
@@ -410,7 +411,7 @@ def voice_unit(rt: Runtime, unit_dir: str) -> float:
     parts, t, out_lines = [], 0.0, []
     for i, L in enumerate(lines):
         mp3 = tmp / f"raw{i:02d}.mp3"
-        words = rt.ctx.tts.synthesize(text=L["text"], voice=L["voice"] or narrator,
+        words = voicing.tts_for(rt.ctx.tts, rt.channel).synthesize(text=L["text"], voice=L["voice"] or narrator,
                                       speed=float(L["speed"] or speed), out_path=mp3)
         a = max(0.0, float(words[0]["start"]) - 0.02) if words else 0.0
         b = float(words[-1]["end"]) + 0.06 if words else None

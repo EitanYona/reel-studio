@@ -169,8 +169,7 @@ def draft(settings: dict[str, Any], channel: dict[str, Any], *, season: int, epi
     prompt = stages.fill(template(settings, channel), values(
         settings, channel, season=season, episodes=episodes, premise=premise, reference_text=reference_text,
         continuing=continuing, notes=notes, previous=previous))
-    system = stages.SYSTEM.replace("{name}", str(channel.get("name") or channel.get("slug"))).replace(
-        "{language}", str(channel.get("language") or "en"))
+    system = stages.system_prompt(channel)
     data: dict[str, Any] = {}
     for attempt in range(2):
         if progress:

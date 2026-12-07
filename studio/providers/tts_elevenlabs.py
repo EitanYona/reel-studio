@@ -8,6 +8,7 @@ ELEVENLABS_API_KEY (studio.yaml tts.elevenlabs.api_key) and is sent in the xi-ap
 from __future__ import annotations
 
 import base64
+import copy
 import binascii
 import re
 from pathlib import Path
@@ -144,6 +145,14 @@ class ElevenLabsTTS:
             if not data.get("has_more") or not token:
                 break
         return out
+
+    def for_language(self, language: str) -> "ElevenLabsTTS":
+        """When a language code is configured (ELEVENLABS_LANGUAGE), each channel sends its own."""
+        if not self.language or language == self.language:
+            return self
+        other = copy.copy(self)
+        other.language = language
+        return other
 
     def resolve(self, voice: str) -> str:
         """A voice id from an id or (case-insensitively) a voice name on the account."""

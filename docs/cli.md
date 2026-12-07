@@ -514,7 +514,8 @@ Writes channels/<slug>/ from templates/niche: channel.yaml, prompts and an empty
 | `--long-platforms` |  |  |  | comma list for long videos (default youtube) |
 | `--look` |  | `midnight` |  | built-in look (./studio.sh looks list) |
 | `--timezone` |  | `UTC` |  | posting time zone, e.g. Europe/London |
-| `--language` |  | `en` |  | language code of the narration |
+| `--language` |  | `en` |  | the narrator's language (en, he, pt-BR): topics, scripts, on-screen text and captions follow it |
+| `--voice-later` |  |  |  | setup: the voice is picked in a later step, so don't refuse the current one yet |
 | `--voice` |  |  |  | narrator voice: a name or id from ./studio.sh voices list (default: the provider's default voice) |
 | `--update` |  |  |  | rewrite channel.yaml of an existing channel |
 | `--skill` |  |  |  | make the videos with your own Claude Code skill instead of a built-in look: a folder with SKILL.md, or a git URL (URL#subdir picks one skill of several). Copied to channels/<slug>/skill/ (replaced with --update); renders run on agent workers |
@@ -659,7 +660,7 @@ Name, niche, audience, idea, language, narrator voice and speed, pace (--per-day
 | `--niche` |  |  |  |  |
 | `--audience` |  |  |  |  |
 | `--idea` |  |  |  | the channel idea in the creator's words ('' removes it) |
-| `--language` |  |  |  | a language code, e.g. en, he, pt-BR |
+| `--language` |  |  |  | the narrator's language (en, he, pt-BR); the voice must speak it |
 | `--voice` |  |  |  | narrator voice id (./studio.sh voices list) |
 | `--speed` |  |  |  | narration speed, 0.5 to 2.0 |
 | `--per-day` |  |  |  | videos a day (shorts, series) |
@@ -1627,11 +1628,12 @@ Work out a channel idea with Claude, one question at a time.
 Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, or proposes a description in `draft` (null until it does). --json: {"reply", "draft", "suggestions"} (suggestions: up to 4 short answers to the question).
 
 ```sh
-./studio.sh idea chat --turns TURNS
+./studio.sh idea chat --turns TURNS [options]
 ```
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
+| `--language` |  |  |  | the narrator's language when it is already chosen: `draft` is written in it |
 | `--turns` | yes |  |  | JSON list of {"role": "user"\|"claude", "text": "..."} |
 
 ### account list
