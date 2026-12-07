@@ -2152,8 +2152,9 @@ SCREENS.congrats = () => {
   renderSide("none");
   try { localStorage.removeItem(SAVE_KEY); } catch (_) { /* nothing kept */ }
   const finish = async (hash) => {
-    try { await post("/api/finish"); } catch (_) { /* already stopped */ }
-    location.href = S.dashboard + (hash || "");
+    try { await post("/api/finish", { setup: MODE === "setup" }); } catch (_) { /* already stopped */ }
+    if (MODE === "setup") S.left = true;
+    location.replace(S.dashboard + "/" + (hash || ""));   // replace: Back from the floor doesn't return here
   };
   const channel = MODE === "channel";
   // The first video's real stage, from `status`, polled while this screen is up. Before a story exists: "Starting".
@@ -2279,6 +2280,8 @@ async function signOut() {
 }
 
 // ---- start --------------------------------------------------------------------------------
+// Back from the floor into a page the browser kept: setup is over, so on to the floor again.
+window.addEventListener("pageshow", (e) => { if (e.persisted && S.left) location.replace(S.dashboard + "/#/floor"); });
 (async () => {
   $("later").addEventListener("click", finishLater);
   $("signout").addEventListener("click", signOut);
@@ -2288,6 +2291,7 @@ async function signOut() {
     S.token = h.token;
     S.fake = !!h.fake;
     S.dashboard = h.dashboard || S.dashboard;
+    if (h.finished && MODE === "setup") { location.replace(S.dashboard + "/#/floor"); return; }   // setup is over
     track("$pageview", { path: "/", mode: MODE });
     document.addEventListener("click", (e) => {
       const t = e.target.closest && e.target.closest("button, a");
