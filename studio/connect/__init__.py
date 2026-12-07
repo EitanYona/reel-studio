@@ -50,6 +50,19 @@ class TargetError(Exception):
         self.retryable, self.retry_at = retryable, retry_at
 
 
+# Analytics permissions on Meta and TikTok are asked at sign-in only once the owner has added them to
+# their app (`studio analytics access meta|tiktok --on`): both refuse the whole sign-in for a permission
+# the app doesn't have. Google doesn't, so YouTube always asks.
+ANALYTICS_KEYS = {"meta": "META_ANALYTICS", "tiktok": "TIKTOK_ANALYTICS"}
+
+
+def analytics_on(app: str, env: dict[str, str] | None = None) -> bool:
+    if app not in ANALYTICS_KEYS:
+        return True
+    env = os.environ if env is None else env
+    return str(env.get(ANALYTICS_KEYS[app]) or "").strip().lower() in ("1", "on", "true", "yes")
+
+
 def app_creds(app: str, env: dict[str, str] | None = None) -> tuple[str, str]:
     env = os.environ if env is None else env
     cid, secret = (str(env.get(k) or "").strip() for k in APP_KEYS[app])

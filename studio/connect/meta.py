@@ -22,6 +22,9 @@ RUPLOAD = "https://rupload.facebook.com"
 DIALOG = f"https://www.facebook.com/{VERSION}/dialog/oauth"
 SCOPES = ("pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management",
           "instagram_basic", "instagram_content_publish")
+# Analytics (owner 2026-12-07): Reel views, reach, saves, shares, watch time, drop-off. Asked only with
+# META_ANALYTICS on, since Facebook refuses the sign-in if the app lacks them.
+ANALYTICS_SCOPES = ("instagram_manage_insights", "read_insights")
 NEEDED = {"facebook": ("pages_show_list", "pages_manage_posts"),
           "instagram": ("pages_show_list", "instagram_basic", "instagram_content_publish")}
 HEX_PKCE = False
@@ -29,9 +32,11 @@ USES_PKCE = False      # Facebook Login's code exchange uses the App Secret; sta
 RATE_CODES = {4, 17, 32, 613, 80001, 80002}
 
 
-def auth_url(client_id: str, redirect: str, state: str, challenge: str, platform: str) -> str:
+def auth_url(client_id: str, redirect: str, state: str, challenge: str, platform: str,
+             analytics: bool = False) -> str:
     return DIALOG + "?" + urlencode({"client_id": client_id, "redirect_uri": redirect, "state": state,
-                                     "response_type": "code", "scope": ",".join(SCOPES)})
+                                     "response_type": "code",
+                                     "scope": ",".join(SCOPES + (ANALYTICS_SCOPES if analytics else ()))})
 
 
 def _err(r: httpx.Response) -> tuple[str, int | None]:

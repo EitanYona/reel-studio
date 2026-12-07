@@ -23,13 +23,18 @@ log = logging.getLogger(__name__)
 LOOKBACK_DAYS = 120          # posts older than this are no longer read
 EVERY_MINUTES = 59           # maybe_collect: a new run once the last one is this old (ticks are 60 s)
 YT_API = "https://www.googleapis.com/youtube/v3"
+YTA_API = "https://youtubeanalytics.googleapis.com/v2/reports"
+YTA_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+DEEP_PER_RUN = 60            # YouTube drop-off, sources and countries: read once a day per video, this many a run
 
 # What each platform needs beyond the scopes reel-studio asks for today, and what it unlocks.
 NEEDS = {
-    "instagram": ("instagram_manage_insights", "views, reach, saves and shares"),
-    "facebook": ("read_insights", "video views and reach"),
-    "tiktok": ("video.list", "views, likes, comments and shares"),
+    "youtube": (YTA_SCOPE, "average % watched, subscribers gained, drop-off, traffic sources and countries"),
+    "instagram": ("instagram_manage_insights", "views, reach, saves, shares and watch time"),
+    "facebook": ("read_insights", "views, reach, shares, watch time and drop-off"),
+    "tiktok": ("video.list", "views, likes, comments, shares and followers"),
 }
+TT_API = "https://open.tiktokapis.com/v2"
 
 
 def _now() -> datetime:
@@ -77,7 +82,72 @@ def _youtube(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict
             s = item.get("statistics", {})
             out[by_vid[item["id"]]] = {"views": _int(s.get("viewCount")), "likes": _int(s.get("likeCount")),
                                        "comments": _int(s.get("commentCount")), "raw": {"statistics": s}}
+    if YTA_SCOPE in (acc.get("scopes") or []) and out:
+        try:
+            _yt_analytics(http, h, [t for t in targets if t["id"] in out], out)
+        except Exception as e:  # noqa: BLE001 - the basic numbers still count
+            account["raw"]["analytics_error"] = str(e)[:300]
     return account, out
+
+
+def _yta(http, h: dict[str, str], **params: Any) -> list[dict[str, Any]]:
+    r = _get(http, YTA_API, {"ids": "channel==MINE", "endDate": _now().date().isoformat(), **params}, h)
+    cols = [c["name"] for c in r.get("columnHeaders") or []]
+    return [dict(zip(cols, row)) for row in r.get("rows") or []]
+
+
+def _start(t: dict[str, Any]) -> str:
+    p = t.get("posted")
+    return (p.date() if isinstance(p, datetime) else p or _now().date() - timedelta(days=LOOKBACK_DAYS)).isoformat()
+
+
+def _yt_analytics(http, h: dict[str, str], targets: list[dict[str, Any]], out: dict[int, dict[str, Any]]) -> None:
+    """YouTube Analytics (yt-analytics.readonly). Every run: average % watched, average seconds, subscribers
+    gained and minutes watched for all videos in one report. Once a day per video (kept in raw.deep and carried
+    over between runs): drop-off curve, traffic sources, top countries and age groups. YouTube's numbers here
+    run two to three days behind the view counter."""
+    by_vid = {t["remote_id"]: t for t in targets}
+    ids = list(by_vid)
+    start = min(_start(t) for t in targets)
+    for i in range(0, len(ids), 200):
+        rows = _yta(http, h, startDate=start, dimensions="video", filters="video==" + ",".join(ids[i:i + 200]),
+                    metrics="views,averageViewPercentage,averageViewDuration,subscribersGained,estimatedMinutesWatched",
+                    sort="-views", maxResults=200)
+        for r in rows:
+            t = by_vid.get(r.get("video"))
+            if t:
+                out[t["id"]]["raw"]["watch"] = {
+                    "avg_pct": r.get("averageViewPercentage"), "avg_secs": _int(r.get("averageViewDuration")),
+                    "subs_gained": _int(r.get("subscribersGained")), "minutes": _int(r.get("estimatedMinutesWatched"))}
+    today = _now().date().isoformat()
+    fresh = 0
+    for t in targets:
+        old = (t.get("today") or {}).get("deep")
+        if old and old.get("day") == today:
+            out[t["id"]]["raw"]["deep"] = old
+            continue
+        if fresh >= DEEP_PER_RUN:
+            if old:
+                out[t["id"]]["raw"]["deep"] = old
+            continue
+        fresh += 1
+        f, st = f"video=={t['remote_id']}", _start(t)
+        deep: dict[str, Any] = {"day": today}
+        reports = {
+            "retention": dict(dimensions="elapsedVideoTimeRatio", metrics="audienceWatchRatio"),
+            "sources": dict(dimensions="insightTrafficSourceType", metrics="views", sort="-views"),
+            "countries": dict(dimensions="country", metrics="views", sort="-views", maxResults=5),
+            "ages": dict(dimensions="ageGroup", metrics="viewerPercentage", sort="ageGroup"),
+        }
+        for key, q in reports.items():
+            try:
+                rows = _yta(http, h, startDate=st, filters=f, **q)
+            except Exception as e:  # noqa: BLE001 - one report's trouble leaves the others
+                deep.setdefault("errors", {})[key] = str(e)[:200]
+                continue
+            dim, met = q["dimensions"], q["metrics"]
+            deep[key] = [[r.get(dim), round(r[met], 4) if isinstance(r.get(met), float) else r.get(met)] for r in rows]
+        out[t["id"]]["raw"]["deep"] = deep
 
 
 def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
@@ -86,6 +156,7 @@ def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, di
     me = _get(http, f"{GRAPH}/{acc['remote_id']}", {"fields": "followers_count,media_count", "access_token": tok})
     account = {"followers": _int(me.get("followers_count")), "videos": _int(me.get("media_count")), "raw": me}
     insights = NEEDS["instagram"][0] in (acc.get("scopes") or [])
+    learned: dict[str, list[str]] = {}
     out: dict[int, dict[str, Any]] = {}
     for t in targets:
         try:
@@ -96,12 +167,15 @@ def _instagram(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, di
         row = {"likes": _int(m.get("like_count")), "comments": _int(m.get("comments_count")), "raw": {"media": m}}
         if insights:
             try:
-                ins = _get(http, f"{GRAPH}/{t['remote_id']}/insights",
-                           {"metric": "views,reach,saved,shares", "access_token": tok})
-                vals = {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
+                vals = _metrics(http, f"{GRAPH}/{t['remote_id']}/insights", tok,
+                                ["views", "reach", "saved", "shares", "ig_reels_avg_watch_time",
+                                 "ig_reels_video_view_total_time"], learned)
                 row.update(views=_int(vals.get("views")), reach=_int(vals.get("reach")),
                            saves=_int(vals.get("saved")), shares=_int(vals.get("shares")))
                 row["raw"]["insights"] = vals
+                if vals.get("ig_reels_avg_watch_time") is not None:   # milliseconds
+                    row["raw"]["watch"] = {"avg_secs": round(vals["ig_reels_avg_watch_time"] / 1000, 1),
+                                           "minutes": _int((vals.get("ig_reels_video_view_total_time") or 0) / 60000)}
             except Exception as e:  # noqa: BLE001
                 row["raw"]["insights_error"] = str(e)[:300]
         out[t["id"]] = row
@@ -114,6 +188,7 @@ def _facebook(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dic
     me = _get(http, f"{GRAPH}/{page}", {"fields": "followers_count,fan_count", "access_token": tok})
     account = {"followers": _int(me.get("followers_count") or me.get("fan_count")), "raw": me}
     insights = NEEDS["facebook"][0] in (acc.get("scopes") or [])
+    learned: dict[str, list[str]] = {}
     out: dict[int, dict[str, Any]] = {}
     for t in targets:
         try:
@@ -127,26 +202,132 @@ def _facebook(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dic
                "raw": {"video": v}}
         if insights:
             try:
-                ins = _get(http, f"{GRAPH}/{t['remote_id']}/video_insights",
-                           {"metric": "total_video_views,total_video_impressions_unique", "access_token": tok})
-                vals = {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
-                row.update(views=_int(vals.get("total_video_views")),
-                           reach=_int(vals.get("total_video_impressions_unique")))
-                row["raw"]["insights"] = vals
+                vals = _metrics(http, f"{GRAPH}/{t['remote_id']}/video_insights", tok,
+                                ["blue_reels_play_count", "fb_reels_total_plays", "total_video_views",
+                                 "post_impressions_unique", "total_video_impressions_unique",
+                                 "post_video_avg_time_watched", "total_video_avg_time_watched",
+                                 "post_video_view_time", "post_video_followers", "post_video_social_actions",
+                                 "post_video_retention_graph", "total_video_retention_graph"], learned)
+                social = vals.get("post_video_social_actions") or {}
+                row.update(views=_int(_first(vals, "blue_reels_play_count", "fb_reels_total_plays", "total_video_views")),
+                           reach=_int(_first(vals, "post_impressions_unique", "total_video_impressions_unique")),
+                           shares=_int(social.get("SHARE")) if isinstance(social, dict) else None)
+                graph = _first(vals, "post_video_retention_graph", "total_video_retention_graph")
+                row["raw"]["insights"] = {k: v for k, v in vals.items() if not k.endswith("retention_graph")}
+                avg = _first(vals, "post_video_avg_time_watched", "total_video_avg_time_watched")
+                if avg is not None or vals.get("post_video_followers") is not None:
+                    row["raw"]["watch"] = {"avg_secs": round(avg / 1000, 1) if avg is not None else None,
+                                           "subs_gained": _int(vals.get("post_video_followers")),
+                                           "minutes": _int((vals.get("post_video_view_time") or 0) / 60000) or None}
+                curve = _curve(graph)
+                if curve:
+                    row["raw"]["deep"] = {"day": _now().date().isoformat(), "retention": curve}
             except Exception as e:  # noqa: BLE001
                 row["raw"]["insights_error"] = str(e)[:300]
         out[t["id"]] = row
     return account, out
 
 
-READERS = {"youtube": _youtube, "instagram": _instagram, "facebook": _facebook}
+def _first(vals: dict[str, Any], *keys: str) -> Any:
+    return next((vals[k] for k in keys if vals.get(k) is not None), None)
+
+
+def _curve(graph: Any) -> list[list[float]] | None:
+    """Facebook's retention graph ({"0": 1.0, ..., "40": 0.2}, share still watching at each 1/40 of the
+    video) as [[ratio, share], ...] like YouTube's."""
+    if isinstance(graph, dict) and graph:
+        pts = sorted((int(k), float(v)) for k, v in graph.items() if str(k).isdigit() and v is not None)
+        last = max(k for k, _ in pts) or 1
+        return [[round(k / last, 4), round(v, 4)] for k, v in pts]
+    return None
+
+
+def _metrics(http, url: str, tok: str, names: list[str], learned: dict[str, list[str]]) -> dict[str, Any]:
+    """Meta insights in one call. If Meta refuses the set (a metric this media type or API version doesn't
+    have), each metric on its own once, and the ones it accepted go in `learned` for the account's other
+    videos in this run, so a refused metric costs extra calls on the first video only."""
+    def ask(ms: list[str]) -> dict[str, Any]:
+        ins = _get(http, url, {"metric": ",".join(ms), "access_token": tok})
+        return {d["name"]: (d.get("values") or [{}])[0].get("value") for d in ins.get("data", [])}
+    key = ",".join(names)
+    try:
+        return ask(learned.get(key) or names)
+    except Exception:  # noqa: BLE001
+        out: dict[str, Any] = {}
+        ok, errors = [], []
+        for m in names:
+            try:
+                out.update(ask([m]))
+                ok.append(m)
+            except Exception as e:  # noqa: BLE001
+                errors.append(str(e))
+        if not out:
+            raise RuntimeError(errors[0] if errors else "no insights")
+        learned[key] = ok
+        return out
+
+
+_TT_VIDEO = __import__("re").compile(r"/video/(\d+)")
+
+
+def _tiktok(http, acc, secret, targets) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+    """TikTok Display API: followers (user.info.stats) and each video's views, likes, comments and shares
+    (video.list). Videos are found by the id in the post's TikTok address."""
+    tok = secret["access_token"]
+    h = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8"}
+    scopes = acc.get("scopes") or []
+
+    def call(method: str, path: str, **kw: Any) -> dict[str, Any]:
+        from studio.connect import AccountExpired, TargetError
+        r = http.request(method, f"{TT_API}{path}", headers=h, **kw)
+        try:
+            body = r.json()
+        except ValueError:
+            raise TargetError(f"TikTok {path}: {r.status_code}") from None
+        e = body.get("error") or {}
+        code = e.get("code", "ok") if isinstance(e, dict) else "ok"
+        if r.status_code == 401 or code == "access_token_invalid":
+            raise AccountExpired(e.get("message", "") if isinstance(e, dict) else "")
+        if r.status_code >= 400 or code != "ok":
+            raise TargetError(f"TikTok {path}: {code}: {e.get('message', '') if isinstance(e, dict) else ''}")
+        return body.get("data") or {}
+
+    account: dict[str, Any] = {"raw": {}}
+    if "user.info.stats" in scopes:
+        u = call("GET", "/user/info/", params={"fields": "follower_count,likes_count,video_count"}).get("user") or {}
+        account.update(followers=_int(u.get("follower_count")), videos=_int(u.get("video_count")), raw={"user": u})
+    out: dict[int, dict[str, Any]] = {}
+    if "video.list" not in scopes:
+        return account, out
+    by_vid: dict[str, int] = {}
+    for t in targets:
+        m = _TT_VIDEO.search(t.get("url") or "")
+        if m:
+            by_vid[m.group(1)] = t["id"]
+    ids = list(by_vid)
+    for i in range(0, len(ids), 20):
+        d = call("POST", "/video/query/", params={"fields": "id,view_count,like_count,comment_count,share_count,duration"},
+                 json={"filters": {"video_ids": ids[i:i + 20]}})
+        for v in d.get("videos") or []:
+            tid = by_vid.get(str(v.get("id")))
+            if tid:
+                out[tid] = {"views": _int(v.get("view_count")), "likes": _int(v.get("like_count")),
+                            "comments": _int(v.get("comment_count")), "shares": _int(v.get("share_count")),
+                            "raw": {"video": v}}
+    return account, out
+
+
+READERS = {"youtube": _youtube, "instagram": _instagram, "facebook": _facebook, "tiktok": _tiktok}
 
 
 def missing(acc: dict[str, Any]) -> dict[str, str] | None:
     """What this account's access can't read yet: {scope, unlocks}, or None."""
     need = NEEDS.get(acc["platform"])
     if need and need[0] not in (acc.get("scopes") or []):
-        return {"scope": need[0], "unlocks": need[1]}
+        # ready: the sign-in asks for it now, so reconnecting unlocks it (Meta/TikTok: analytics access on)
+        from studio.connect import APP_OF, analytics_on
+        return {"scope": need[0].rsplit("/", 1)[-1], "unlocks": need[1],
+                "ready": analytics_on(APP_OF.get(acc["platform"], acc["platform"]))}
     return None
 
 
@@ -182,10 +363,12 @@ def collect(conn: psycopg.Connection, store=None, http=None, env: dict[str, str]
                 report.append(item)
                 continue
             targets = conn.execute(
-                "select t.id, t.remote_id from post_targets t join posts p on p.id = t.post_id"
+                "select t.id, t.remote_id, t.url, coalesce(p.posted_at, p.slot_at, t.updated_at) as posted, s.raw as today"
+                " from post_targets t join posts p on p.id = t.post_id"
+                " left join target_stats s on s.target_id = t.id and s.day = %s"
                 " where t.account_id = %s and t.status = 'live' and t.remote_id is not null"
                 " and coalesce(p.posted_at, p.slot_at, t.updated_at) >= %s",
-                (acc["id"], now - timedelta(days=LOOKBACK_DAYS))).fetchall()
+                (day, acc["id"], now - timedelta(days=LOOKBACK_DAYS))).fetchall()
             try:
                 secret = A.fresh_secret(conn, store, http, acc, env, now)
                 a, per = reader(http, acc, secret, targets)
@@ -217,6 +400,10 @@ def collect(conn: psycopg.Connection, store=None, http=None, env: dict[str, str]
                     (tid, day, s.get("views"), s.get("likes"), s.get("comments"), s.get("shares"), s.get("saves"),
                      s.get("reach"), Jsonb(s.get("raw") or {})))
             item.update(ok=True, posts=len(per))
+            problems = [e for e in [raw.get("analytics_error")] if e]
+            problems += sorted({e for st in per.values() for e in ((st.get("raw") or {}).get("deep") or {}).get("errors", {}).values()})
+            if problems:  # e.g. the YouTube Analytics API is not turned on in the Google project
+                item["analytics_errors"] = problems[:3]
             total += len(per)
             report.append(item)
     finally:
@@ -395,7 +582,7 @@ def post_stats(conn: psycopg.Connection, post_id: int) -> dict[str, Any]:
                       " where t.post_id = %s order by t.platform", (post_id,)).fetchall()
     out = []
     for t in ts:
-        hist = conn.execute("select day, taken, views, likes, comments, shares, saves, reach from target_stats"
+        hist = conn.execute("select day, taken, views, likes, comments, shares, saves, reach, raw from target_stats"
                             " where target_id = %s order by day", (t["id"],)).fetchall()
         avg = conn.execute(
             f"select round(avg(l.views)) as v from ({LATEST}) l join post_targets x on x.id = l.target_id"
@@ -407,6 +594,8 @@ def post_stats(conn: psycopg.Connection, post_id: int) -> dict[str, Any]:
                     "read": last["day"].isoformat() if last else None,
                     "updated": last["taken"].isoformat() if last else None,
                     "typical_views": int(avg) if avg is not None else None,
+                    "watch": (last.get("raw") or {}).get("watch") if last else None,
+                    "deep": (last.get("raw") or {}).get("deep") if last else None,
                     "history": [{"day": h["day"].isoformat(), "views": h["views"], "likes": h["likes"],
                                  "comments": h["comments"]} for h in hist],
                     "missing": missing({"platform": t["aplat"], "scopes": t["scopes"]})})

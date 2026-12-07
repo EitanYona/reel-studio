@@ -18,13 +18,18 @@ from studio.connect import AccountExpired, ConnectError, TargetError
 AUTH = "https://www.tiktok.com/v2/auth/authorize/"
 API = "https://open.tiktokapis.com/v2"
 SCOPES = ("user.info.basic", "video.publish")
+# Analytics (owner 2026-12-07): views, likes, comments, shares per video and followers. Asked only with
+# TIKTOK_ANALYTICS on, since TikTok refuses a sign-in for a scope the app doesn't have.
+ANALYTICS_SCOPES = ("video.list", "user.info.stats")
 HEX_PKCE = True        # the desktop Login Kit doc: hex of SHA-256, not base64url (checked 2026-12-05)
 MIN_CHUNK, CHUNK = 5 * 1024 * 1024, 10 * 1024 * 1024
 RETRY_CODES = {"rate_limit_exceeded", "internal_error"}
 
 
-def auth_url(client_id: str, redirect: str, state: str, challenge: str, platform: str) -> str:
-    return AUTH + "?" + urlencode({"client_key": client_id, "response_type": "code", "scope": ",".join(SCOPES),
+def auth_url(client_id: str, redirect: str, state: str, challenge: str, platform: str,
+             analytics: bool = False) -> str:
+    scopes = SCOPES + (ANALYTICS_SCOPES if analytics else ())
+    return AUTH + "?" + urlencode({"client_key": client_id, "response_type": "code", "scope": ",".join(scopes),
                                    "redirect_uri": redirect, "state": state, "code_challenge": challenge,
                                    "code_challenge_method": "S256"})
 

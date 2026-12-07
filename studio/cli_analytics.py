@@ -66,9 +66,36 @@ def cmd_analytics_show(args, out: Out) -> int:
     return 0
 
 
+PERMS = {"meta": "instagram_manage_insights, read_insights", "tiktok": "video.list, user.info.stats"}
+
+
+def cmd_analytics_access(args, out: Out) -> int:
+    """Whether the Meta or TikTok sign-in asks for the analytics permissions. Turn it on only after adding
+    them to that developer app: both platforms refuse the whole sign-in for a permission the app lacks."""
+    from pathlib import Path
+    from studio import envfile
+    from studio.connect import ANALYTICS_KEYS, analytics_on
+    path = Path(args.env_file)
+    env = envfile.read(path) if path.exists() else {}
+    key = ANALYTICS_KEYS[args.app]
+    if args.on or args.off:
+        envfile.set_keys(path, {key: "1" if args.on else "0"})
+        env[key] = "1" if args.on else "0"
+    on = analytics_on(args.app, env)
+    out.set(app=args.app, on=on, permissions=PERMS[args.app].split(", "),
+            changed=bool(args.on or args.off))
+    out.say(f"{args.app}: analytics permissions {'asked' if on else 'not asked'} at sign-in ({PERMS[args.app]})")
+    if args.on or args.off:
+        out.say("restart so the stack reads it: ./studio.sh up; then reconnect each account in its channel's Connections")
+    elif not on:
+        out.say(f"add {PERMS[args.app]} to your {args.app} app first (docs/providers/direct.md), then: "
+                f"./studio.sh analytics access {args.app} --on")
+    return 0
+
+
 def add_parsers(sub, leaf) -> None:
     an = sub.add_parser("analytics", help="Views, likes and followers from the connected accounts")
-    asub = an.add_subparsers(dest="analytics_cmd", required=True, metavar="{collect,show}")
+    asub = an.add_subparsers(dest="analytics_cmd", required=True, metavar="{collect,show,access}")
     p = leaf(asub, "collect", cmd_analytics_collect, "Read every connected account and its live posts now",
              "Saves today's reading (the orchestrator does this every hour by itself). --json: "
              "{accounts: [{id, platform, handle, ok, posts, error?, missing?: {scope, unlocks}}], posts}")
@@ -81,3 +108,12 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("--platform", choices=("youtube", "instagram", "facebook", "tiktok"), help="only this platform")
     p.add_argument("--post", type=int, help="one post's numbers per platform and per day")
     p.add_argument("--limit", type=int, default=20, help="videos listed in the text output")
+    p = leaf(asub, "access", cmd_analytics_access, "Ask Meta or TikTok for the analytics permissions at sign-in",
+             "Off by default: Facebook and TikTok refuse the whole sign-in if the app lacks a permission, so add "
+             "them to the app first (docs/providers/direct.md), turn it on, restart, reconnect. YouTube always asks. "
+             "--json: {app, on, permissions, changed}")
+    p.add_argument("app", choices=("meta", "tiktok"))
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--on", action="store_true", help="ask for them from now on")
+    g.add_argument("--off", action="store_true", help="stop asking")
+    p.add_argument("--env-file", default=".env", help="the .env file to update")

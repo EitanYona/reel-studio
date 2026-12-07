@@ -77,7 +77,7 @@ By hand:
 ## YouTube
 
 1. [console.cloud.google.com](https://console.cloud.google.com): create a project, enable **YouTube
-   Data API v3**.
+   Data API v3** and **YouTube Analytics API**.
 2. OAuth consent screen: External, add yourself as a test user, then **Publish app** ("In
    production"). While it says "Testing", Google ends the sign-in after 7 days. You'll see an
    "unverified app" warning when you sign in; that's your own app, continue.
@@ -85,7 +85,10 @@ By hand:
    `https://<your-address>/oauth/youtube/callback`. Copy the client id and secret.
 4. `./studio.sh auth youtube-app` and paste them.
 
-Scopes: `youtube.upload` (upload and thumbnails) and `youtube.readonly` (to list your channels).
+Scopes: `youtube.upload` (upload and thumbnails), `youtube.readonly` (to list your channels and read
+view counts) and `yt-analytics.readonly` (Analytics: average % watched, subscribers gained, where viewers
+drop off, traffic sources, countries and ages per video). An account connected before 2026-12-07 lacks the
+last one: it still posts, and Analytics asks to reconnect it.
 Each project has 100 uploads a day (`videos.insert` has its own quota bucket since 2026-06-01).
 
 ## Meta
@@ -101,7 +104,12 @@ One app and one sign-in serve both Facebook Pages and Instagram.
    manage. A personal account can't post through the API.
 
 Permissions asked: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
-`business_management`, `instagram_basic`, `instagram_content_publish`. Leave them all ticked.
+`business_management`, `instagram_basic`, `instagram_content_publish`, and for Analytics
+`instagram_manage_insights` and `read_insights` (optional, since 2026-12-07: Reel views, reach, saves, shares,
+watch time and Facebook's drop-off curve). Leave them all ticked. If the app doesn't list the two
+insights permissions yet, add them to its use cases (App dashboard → Use cases → Customize → Permissions)
+or Facebook refuses the sign-in. reel-studio asks for them only after
+`./studio.sh analytics access meta --on` (then `./studio.sh up` and reconnect each account).
 
 The sign-in gives a long-lived user token (about 60 days) and from it a Page token that doesn't
 expire. Plan on Meta asking you to sign in again about every 60 days: `account list` shows the date.
@@ -110,7 +118,10 @@ expire. Plan on Meta asking you to sign in again about every 60 days: `account l
 
 1. [developers.tiktok.com](https://developers.tiktok.com): create an app, add **Login Kit** (platform:
    Web) and **Content Posting API** with **Direct Post** on.
-2. Login Kit → Web → Redirect URI: `https://<your-address>/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`.
+2. Login Kit → Web → Redirect URI: `https://<your-address>/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`,
+   and for Analytics `video.list` and `user.info.stats` (add them under Scopes; TikTok refuses a sign-in
+   that asks for a scope the app doesn't have). reel-studio asks for them only after
+   `./studio.sh analytics access tiktok --on` (then `./studio.sh up` and reconnect).
 3. Copy the Client key and Client secret. `./studio.sh auth tiktok-app`.
 
 **Until TikTok audits your app, every post is private (`SELF_ONLY`)** and your TikTok account must
