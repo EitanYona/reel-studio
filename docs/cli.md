@@ -1624,7 +1624,7 @@ One Claude call; nothing is written. --json: {"text"}.
 
 Work out a channel idea with Claude, one question at a time.
 
-Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, or proposes a description in `draft` (null until it does). --json: {"reply", "draft"}.
+Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, or proposes a description in `draft` (null until it does). --json: {"reply", "draft", "suggestions"} (suggestions: up to 4 short answers to the question).
 
 ```sh
 ./studio.sh idea chat --turns TURNS

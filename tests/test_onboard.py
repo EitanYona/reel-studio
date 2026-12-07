@@ -529,6 +529,7 @@ def test_fake_answers_follow_the_contracts():
     assert r("idea_refine", text="abc", style="shorter")["text"]
     chat = [{"role": "claude", "text": "Q"}, {"role": "user", "text": "a"}]
     assert r("idea_chat", turns=chat)["draft"] is None
+    assert 2 <= len(r("idea_chat", turns=chat)["suggestions"]) <= 4
     assert r("idea_chat", turns=chat + [{"role": "claude", "text": "Q"}, {"role": "user", "text": "b"},
                                         {"role": "claude", "text": "Q"}, {"role": "user", "text": "c"}])["draft"]
     w = r("channel_website", slug="sh", url="strangehistory.co")
