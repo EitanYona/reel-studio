@@ -2192,8 +2192,8 @@ SCREENS.congrats = () => {
       channel ? el("button", { class: "ghost", type: "button", onclick: async (e) => {
         e.target.disabled = true;
         try { await quick("channel_on", { slug: S.slug }); e.target.textContent = "✓ It's on"; } catch (err) { e.target.disabled = false; e.target.textContent = cap(err.error || "That didn't work"); }
-      } }, "Switch it on now") : el("button", { class: "ghost", type: "button", onclick: () => finish("#floor") }, "Watch it being made"),
-      el("button", { class: "go cgbig", type: "button", id: "primary", onclick: () => finish(channel ? "" : "") }, channel ? "Back to the floor" : "Open the dashboard", el("kbd", {}, "↵"))));
+      } }, "Switch it on now") : el("button", { class: "ghost", type: "button", onclick: () => finish("#/floor") }, "Watch it being made"),
+      el("button", { class: "go cgbig", type: "button", id: "primary", onclick: () => finish("#/floor") }, channel ? "Back to the floor" : "Go to the Factory floor", el("kbd", {}, "↵"))));
   const col = el("div", { class: "cgcol" }, hero, making, foot);
   const wrap = el("div", { class: "cgwrap" }, confetti("40%", "40%"), col);
   $("main").style.padding = "0";
