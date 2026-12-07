@@ -67,6 +67,20 @@ def _room(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
     return max(0, room), why
 
 
+def _adopt_sample(conn: psycopg.Connection, story_id: int, channel: dict[str, Any], view: dict[str, Any],
+                  topic: str, settings: dict[str, Any]) -> bool:
+    """pipeline.adopt_sample, never failing the start: a sample that can't be used is written fresh."""
+    try:
+        from studio import topics
+        if topics.kept_sample(channel, topic) is None:
+            return False
+        from studio.providers import make_storage
+        return pipeline.adopt_sample(conn, story_id, channel, view, topic, make_storage(settings))
+    except Exception:                      # noqa: BLE001 - the script stage writes one instead
+        log.exception("story %s: the setup sample could not be used", story_id)
+        return False
+
+
 def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any], fmt: str | None,
           settings: dict[str, Any], channels: dict[str, dict[str, Any]]) -> list[int]:
     slug = channel["slug"]
@@ -95,6 +109,8 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
         log.info("channel %s: started story %s: %s", name, story_id, topic)
         if (src := pipeline.adopt_script(conn, story_id, slug, topic, fmt)) is not None:
             log.info("story %s: uses the script previewed in story %s", story_id, src)
+        elif _adopt_sample(conn, story_id, channel, view, topic, settings):
+            log.info("story %s: starts from the sample approved in setup", story_id)
         pipeline.advance(conn, story_id, channels, settings)
     if len(started) < want:
         log.info("channel %s: out of topics (the refill adds more)", name)

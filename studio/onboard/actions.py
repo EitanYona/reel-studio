@@ -684,7 +684,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "research":
         return Spec(studio("topics", "research", slug(p)))
     if name == "propose":
-        count = choice(p, "count", {1, 3, 4, 7})
+        count = choice(p, "count", {1, 2, 3, 4, 7})
         argv = ["topics", "propose", slug(p), "--count", str(count)]
         if p.get("add"):
             argv.append("--add")
@@ -717,6 +717,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             if change:
                 argv.append(f"--change={change}")
         return Spec(studio(*argv), parse=sample_rows)
+    if name == "sample_keep":           # "Looks good" on the sample: the first video starts from it
+        return Spec(studio("topics", "keep-sample", slug(p)))
     if name == "channel_on":
         return Spec(studio("channel", "on", slug(p)))
     # -- go live (12): accounts connected directly

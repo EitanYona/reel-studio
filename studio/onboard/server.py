@@ -40,6 +40,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -193,6 +194,7 @@ class App:
         self.image_job: Optional[Job] = None
         self.init_job: Optional[Job] = None
         self.init_spec: "Optional[actions.Spec]" = None
+        self.claude_job: Optional[Job] = None
         self.stop = threading.Event()
         if fake_mode:       # an account of its own, in a throwaway folder: nothing real is read or written
             self.gate = signin.Gate(Path(tempfile.mkdtemp(prefix="reel-setup-")), lambda: None)
@@ -232,6 +234,21 @@ class App:
         env = dict(os.environ, STUDIO_NO_TTY="1")
         self.image_job = Job(actions.Spec(["bash", "scripts/image.sh", "prefetch"]), env, "get_image")
 
+    def install_claude_early(self) -> None:
+        """Claude Code is installed the moment setup starts, while the user signs in: the welcome screen
+        and the Claude step then find it there (or join this install) instead of waiting for it."""
+        if self.fake or shutil.which("claude"):
+            return
+        env = dict(os.environ, STUDIO_NO_TTY="1")
+        self.claude_job = Job(actions.install_deps("claude"), env, "install_claude")
+
+    def _early_claude(self, name: str) -> "Optional[Job]":
+        """The early install, while it runs or once it worked, for the steps that would install it again."""
+        job = self.claude_job
+        if job is None or name not in ("install_claude", "install_deps"):
+            return None
+        return job if job.thread.is_alive() or job.ok else None
+
     def _stands_on(self, name: str, spec: "actions.Spec", env: Dict[str, str]) -> List[Job]:
         """Commands that run in the studio image wait for the download; all but `init` also wait for
         `init`, which the chat no longer waits for. A failed `init` is tried again."""
@@ -247,12 +264,17 @@ class App:
 
     def start(self, name: str, params: Dict[str, Any]) -> str:
         spec = actions.build(name, params, ROOT)          # ValueError for anything not allowed
+        actions.local_bin_on_path()                       # finds a `claude` the early install just put there
+        early = self._early_claude(name)
         if self.fake:
             spec = actions.Spec(func=fake.job(name, params if isinstance(params, dict) else {}, spec))
         env = dict(os.environ)
         env.update(spec.env)
         env["STUDIO_NO_TTY"] = "1"
-        job = Job(spec, env, name, self.fake, self._stands_on(name, spec, env))
+        if early is not None and name == "install_claude":
+            job = early                                   # the same install, not a second one
+        else:                                             # install_deps: Docker after it (the script skips claude)
+            job = Job(spec, env, name, self.fake, ([early] if early else []) + self._stands_on(name, spec, env))
         if name == "init":
             self.init_job, self.init_spec = job, spec
         jid = secrets.token_hex(6)
@@ -462,6 +484,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if not app.fake:
         app.prefetch()
+        app.install_claude_early()
     if app.fake:
         print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
     print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)

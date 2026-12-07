@@ -143,6 +143,63 @@ def generate(settings: dict[str, Any], channel: dict[str, Any], count: int, llm=
 
 RESEARCH_FILE = "research.md"
 SAMPLE_FILE = "sample-script.md"
+# The last sample as data. Setup marks it kept when the creator approves it, and the channel's first
+# video of that same topic starts from it instead of writing its script again (pipeline.adopt_sample).
+SAMPLE_JSON = "sample-script.json"
+
+
+def _sample_json(channel: dict[str, Any]) -> Path:
+    return path(channel).parent / SAMPLE_JSON
+
+
+def save_sample(channel: dict[str, Any], topic: str, result: dict[str, Any]) -> Path:
+    """Write the sample just made (not kept yet: a new sample replaces an approved one)."""
+    import json
+    p = _sample_json(channel)
+    p.write_text(json.dumps({"topic": clean(topic), "script": result.get("script"),
+                             "outline": result.get("outline"), "kept": False}, ensure_ascii=False, indent=1))
+    return p
+
+
+def keep_sample(channel: dict[str, Any]) -> dict[str, Any]:
+    """Mark the last sample approved, so the first video of its topic uses it. ValueError: no sample."""
+    import json
+    import time
+    p = _sample_json(channel)
+    try:
+        data = json.loads(p.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError("this channel has no sample script to keep") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("script"), dict) or data.get("used_by"):
+        raise ValueError("this channel has no sample script to keep")
+    data.update(kept=True, kept_at=int(time.time()))
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    return data
+
+
+def kept_sample(channel: dict[str, Any], topic: str) -> dict[str, Any] | None:
+    """The approved, unused sample of `topic`, else None."""
+    import json
+    try:
+        data = json.loads(_sample_json(channel).read_text())
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or not data.get("kept") or data.get("used_by")
+            or not isinstance(data.get("script"), dict) or _key(data.get("topic") or "") != _key(topic)):
+        return None
+    return data
+
+
+def sample_used(channel: dict[str, Any], story_id: int) -> None:
+    """The sample went into a video: it is used once only."""
+    import json
+    p = _sample_json(channel)
+    try:
+        data = json.loads(p.read_text())
+        data["used_by"] = story_id
+        p.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    except (OSError, ValueError, TypeError):
+        pass
 
 # The sample also names each line's beat, so setup can show the script as a breakdown table.
 BEAT_NOTE = (

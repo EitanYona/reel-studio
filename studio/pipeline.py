@@ -107,6 +107,48 @@ def adopt_script(conn: psycopg.Connection, story_id: int, channel: str, topic: s
     return row["id"]
 
 
+def adopt_sample(conn: psycopg.Connection, story_id: int, channel: dict[str, Any], view: dict[str, Any],
+                 topic: str, storage) -> bool:
+    """A new story of the topic whose sample the creator approved in setup starts from that sample: its
+    outline (when the pipeline has one) and script are saved as the story's artifacts, so the next stage
+    is the review. Used once. False when there is no such sample or the pipeline doesn't fit it."""
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from psycopg.types.json import Jsonb
+
+    from studio import topics
+    kept = topics.kept_sample(channel, topic)
+    if kept is None:
+        return False
+    entries = view.get("pipeline") or []
+    lead = writing_steps(entries)
+    kinds = [artifact_kind(e) for e in lead]
+    want = {"script": kept["script"]}
+    if kept.get("outline"):
+        want["outline"] = kept["outline"]
+    first = [k for k in kinds if k in ("outline", "script")]
+    if "script" not in first or any(k not in want for k in first) or kinds[:len(first)] != first:
+        return False                       # an outline the sample lacks, no script stage, or another step first
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in first:                 # in pipeline order: each newer than the one before
+            name = f"{kind}.json"
+            local = Path(tmp) / name
+            local.write_text(json.dumps(want[kind], ensure_ascii=False, indent=1))
+            prefix = f"stories/{story_id}/{kind}/1/"
+            storage.put(prefix + name, local)
+            meta = ({"title": want[kind].get("title"), "lines": len(want[kind].get("lines") or []),
+                     "rewrite": False, "from_sample": True} if kind == "script"
+                    else {"series_title": want[kind].get("series_title"), "from_sample": True})
+            conn.execute("insert into artifacts (story_id, kind, key_prefix, files, meta, version, created_at)"
+                         " values (%s, %s, %s, %s, %s, 1, clock_timestamp())"
+                         " on conflict (story_id, kind) do nothing",
+                         (story_id, kind, prefix, Jsonb([name]), Jsonb(meta)))
+    topics.sample_used(channel, story_id)
+    return True
+
+
 def story_channel(channels: dict[str, dict[str, Any]], story: dict[str, Any]) -> dict[str, Any] | None:
     """The config this story runs with: its channel's view for the story's format. A preview story
     gets the view without publish stages, so it cannot post whichever process runs it.

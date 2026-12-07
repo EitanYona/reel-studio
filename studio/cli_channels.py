@@ -1035,6 +1035,7 @@ def cmd_topics(args, out: Out) -> int:
         text = topics.sample_text(topic, result)
         path = topics.path(ch).parent / topics.SAMPLE_FILE
         path.write_text(text)
+        topics.save_sample(ch, topic, result)
         rows = topics.sample_rows(result, ch.get("language"))
         checks = topics.sample_checks(rows)
         out.set(channel=ch["slug"], file=rel(path), **result, rows=rows, checks=checks,
@@ -1043,6 +1044,14 @@ def cmd_topics(args, out: Out) -> int:
         out.say(f"checks: hook {checks['hook_s']} s, rehooks at {checks['rehooks'] or '-'},"
                 f" longest gap {checks['longest_gap_s']} s, ending {checks['ending']}"
                 f" -> {'ok' if checks['ok'] else 'needs work'}")
+        return 0
+    if args.topics_cmd == "keep-sample":
+        try:
+            kept = topics.keep_sample(ch)
+        except ValueError as e:
+            raise CliError(str(e), f"./studio.sh topics sample {ch['slug']} \"<topic>\" writes one") from e
+        out.set(channel=ch["slug"], topic=kept["topic"], kept=True)
+        out.say(f"kept: the first video of \"{kept['topic']}\" starts from this sample")
         return 0
     if args.topics_cmd in ("cancel", "restore"):
         from studio import refill
@@ -1655,6 +1664,11 @@ def add_parsers(sub, leaf) -> None:
     p.add_argument("topic", nargs="+", help="topic text")
     p.add_argument("--script", help='the sample as it is now, edited or not, as JSON: {"title", "lines": [{"say", "screen", ...}]}')
     p.add_argument("--change", help="what Claude should change in --script (it keeps the rest)")
+    p = leaf(tsub, "keep-sample", cmd_topics, "Approve the last sample: the first video of its topic uses it",
+             "Marks the sample `topics sample` wrote last as approved. When the channel starts a video of the "
+             "same topic, that video starts from this script (it is still reviewed) instead of writing a new "
+             "one. Used once; a new sample replaces it.")
+    p.add_argument("channel", help="channel")
 
     sp = sub.add_parser("season", help="Season bibles of a series channel (written, read, approved)",
                         description="A series channel is made season by season. Each season has a bible "
