@@ -21,7 +21,9 @@ GRAPH = f"https://graph.facebook.com/{VERSION}"
 RUPLOAD = "https://rupload.facebook.com"
 DIALOG = f"https://www.facebook.com/{VERSION}/dialog/oauth"
 SCOPES = ("pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management",
-          "instagram_basic", "instagram_content_publish")
+          "instagram_basic", "instagram_content_publish",
+          # Analytics (owner 2026-12-07): Reel views, reach, saves, shares and watch time; optional, posting works without
+          "instagram_manage_insights", "read_insights")
 NEEDED = {"facebook": ("pages_show_list", "pages_manage_posts"),
           "instagram": ("pages_show_list", "instagram_basic", "instagram_content_publish")}
 HEX_PKCE = False

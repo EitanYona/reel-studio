@@ -104,7 +104,11 @@ One app and one sign-in serve both Facebook Pages and Instagram.
    manage. A personal account can't post through the API.
 
 Permissions asked: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
-`business_management`, `instagram_basic`, `instagram_content_publish`. Leave them all ticked.
+`business_management`, `instagram_basic`, `instagram_content_publish`, and for Analytics
+`instagram_manage_insights` and `read_insights` (since 2026-12-07: Reel views, reach, saves, shares,
+watch time and Facebook's drop-off curve). Leave them all ticked. If the app doesn't list the two
+insights permissions yet, add them to its use cases (App dashboard → Use cases → Customize → Permissions)
+or Facebook refuses the sign-in.
 
 The sign-in gives a long-lived user token (about 60 days) and from it a Page token that doesn't
 expire. Plan on Meta asking you to sign in again about every 60 days: `account list` shows the date.
@@ -113,7 +117,9 @@ expire. Plan on Meta asking you to sign in again about every 60 days: `account l
 
 1. [developers.tiktok.com](https://developers.tiktok.com): create an app, add **Login Kit** (platform:
    Web) and **Content Posting API** with **Direct Post** on.
-2. Login Kit → Web → Redirect URI: `https://<your-address>/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`.
+2. Login Kit → Web → Redirect URI: `https://<your-address>/oauth/tiktok/callback`. Scopes: `user.info.basic`, `video.publish`,
+   and for Analytics `video.list` and `user.info.stats` (add them under Scopes; TikTok refuses a sign-in
+   that asks for a scope the app doesn't have).
 3. Copy the Client key and Client secret. `./studio.sh auth tiktok-app`.
 
 **Until TikTok audits your app, every post is private (`SELF_ONLY`)** and your TikTok account must

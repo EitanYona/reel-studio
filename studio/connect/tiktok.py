@@ -17,7 +17,9 @@ from studio.connect import AccountExpired, ConnectError, TargetError
 
 AUTH = "https://www.tiktok.com/v2/auth/authorize/"
 API = "https://open.tiktokapis.com/v2"
-SCOPES = ("user.info.basic", "video.publish")
+# video.list and user.info.stats (owner 2026-12-07): views, likes, comments, shares per video and followers, for
+# Analytics; optional, posting works without them. Add both products/scopes to the TikTok app first.
+SCOPES = ("user.info.basic", "video.publish", "video.list", "user.info.stats")
 HEX_PKCE = True        # the desktop Login Kit doc: hex of SHA-256, not base64url (checked 2026-12-05)
 MIN_CHUNK, CHUNK = 5 * 1024 * 1024, 10 * 1024 * 1024
 RETRY_CODES = {"rate_limit_exceeded", "internal_error"}

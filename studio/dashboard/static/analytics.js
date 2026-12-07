@@ -235,11 +235,13 @@
             p.shares != null ? cell("Shares", p.shares) : null, p.saves != null ? cell("Saves", p.saves) : null)
             : h("p", { class: "dim small" }, "Not read yet: the studio reads it within the hour."),
           vs != null ? h("p", { class: `small ${vs >= 1 ? "up" : "dim"}` }, `${vs >= 1 ? `${vs.toFixed(1)}×` : `${Math.round(vs * 100)}% of`} the channel's typical ${PNAME[p.platform]} video (${n(p.typical_views)} views)`) : null,
-          p.watch ? h("div", { class: "perfnums" }, h("div", {}, h("span", {}, "Avg % watched"), h("b", {}, p.watch.avg_pct != null ? `${Math.round(p.watch.avg_pct)}%` : "—")),
-            h("div", {}, h("span", {}, "Avg watch time"), h("b", {}, p.watch.avg_secs != null ? `${p.watch.avg_secs}s` : "—")),
-            cell("Subscribers gained", p.watch.subs_gained), cell("Minutes watched", p.watch.minutes)) : null,
+          p.watch ? h("div", { class: "perfnums" },
+            p.watch.avg_pct != null ? h("div", {}, h("span", {}, "Avg % watched"), h("b", {}, `${Math.round(p.watch.avg_pct)}%`)) : null,
+            p.watch.avg_secs != null ? h("div", {}, h("span", {}, "Avg watch time"), h("b", {}, `${p.watch.avg_secs}s`)) : null,
+            p.watch.subs_gained != null ? cell(p.platform === "youtube" ? "Subscribers gained" : "Followers gained", p.watch.subs_gained) : null,
+            p.watch.minutes != null ? cell("Minutes watched", p.watch.minutes) : null) : null,
           p.deep ? deepBlock(p.deep) : null,
-          p.watch || p.deep ? h("p", { class: "faint small" }, "YouTube Analytics runs two to three days behind the view count.") : null,
+          p.platform === "youtube" && (p.watch || p.deep) ? h("p", { class: "faint small" }, "YouTube Analytics runs two to three days behind the view count.") : null,
           p.missing ? h("p", { class: "faint small" }, `${p.missing.unlocks} need ${p.missing.scope}: ${p.missing.ready ? "reconnect the account in its channel's Connections to unlock them." : "reconnect the account once reel-studio asks for it."}`) : null);
       }));
     }).catch((e) => box.replaceChildren(h("span", { class: "err small" }, e.message)));
