@@ -389,21 +389,8 @@ async function voiceFile(id) {           // the preloaded sample, or one made no
 // ---- background start of the studio ---------------------------------------------------------
 function startUp() {
   if (S.upJob || MODE !== "setup") return;
-  startJob("up", {}).then((id) => {
-    S.upJob = id;
-    return waitJob(id).catch((e) => { if (S.upJob === id) { S.upJob = null; upFailed(e); } });
-  }).catch((e) => { S.upJob = null; upFailed(e); });
+  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
 }
-// A failed background start is said at once, on whatever screen is up (the last step shows its own).
-function upFailed(e) {
-  clearUpFailed();
-  if (S.screen === "finish") return;
-  const box = errBox(document.body, { error: `The studio didn't start: ${(e && (e.error || e.message)) || "no reason given"}`,
-    hint: (e && e.hint) || "You can go on; it is tried again at the last step." },
-    [["Try again", startUp], ["Close", () => {}]]);
-  box.classList.add("upfail");
-}
-function clearUpFailed() { document.querySelectorAll(".upfail").forEach((n) => n.remove()); }
 async function init(llm) {
   if (S.initDone === llm) return;
   await quick("init", { llm });
@@ -805,7 +792,18 @@ function closeDrawer() { $("drawer-root").replaceChildren(); }
 function openDrawer(ta) {
   drawerTurns = drawerTurns || [{ role: "claude", text: OPENER, suggestions: OPENER_REPLIES }];
   const msgs = el("div", { class: "msgs", "aria-live": "polite" });
-  const input = el("input", { class: "inp", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude" });
+  // A one-line box that wraps and grows with its text (up to the CSS max-height), in either direction.
+  const fit = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;   // + the border
+    input.style.overflowY = input.scrollHeight > input.clientHeight ? "auto" : "hidden";
+  };
+  const input = el("textarea", { class: "inp", rows: 1, dir: "auto", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude", oninput: fit,
+    onkeydown: (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;   // 229: Safari ending an IME word
+      e.preventDefault();
+      input.form.requestSubmit();
+    } });
   const draw = () => {
     msgs.replaceChildren(...drawerTurns.map((t) => t.draft ? el("div", { class: "draft" }, el("div", {}, t.text), el("div", { style: "margin-top:6px" }, t.draft),
       el("div", { class: "acts" }, el("button", { class: "go", type: "button", onclick: () => {
@@ -814,8 +812,8 @@ function openDrawer(ta) {
         S.parsed = null;
         closeDrawer();
         SCREENS.channel();
-      } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; input.focus(); } }, "Make it darker")))
-      : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null }, t.text)));
+      } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; fit(); input.focus(); } }, "Make it darker")))
+      : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null, dir: "auto" }, t.text)));
     // One-click answers, only under the latest question.
     const last = drawerTurns[drawerTurns.length - 1];
     const replies = (Array.isArray(last.suggestions) ? last.suggestions : []).filter((s) => typeof s === "string" && s.trim());
@@ -828,6 +826,7 @@ function openDrawer(ta) {
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
+    fit();
     say(text);
   };
   const say = async (text) => {
@@ -1688,7 +1687,6 @@ SCREENS.finish = () => {
           if (S.upJob) { try { await work(holder, "Finishing the first start", null, null, { job: S.upJob }); } catch (_) { /* started again below */ } }
           S.upJob = null; S.upStale = false;
         }
-        clearUpFailed();
         if (!S.upJob) S.upJob = await startJob("up", {});
         try { await work(holder, "Starting the studio", null, null, { job: S.upJob, sub: "Building and starting the services." }); } catch (e) { S.upJob = null; throw e; }
         await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
