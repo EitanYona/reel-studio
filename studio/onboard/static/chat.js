@@ -185,6 +185,8 @@ function go(name, push = true) {
   S.screen = name;
   S.gen += 1;                         // a screen's background loops stop when the screen changes
   $("main").removeAttribute("style");
+  $("main").classList.remove("still");  // a new screen plays its entrance
+  S.entered = name;
   stopAudio();
   closeDrawer();
   rail(name);
@@ -202,6 +204,11 @@ const live = (gen) => gen === S.gen;
 function screen({ who, q, help, body, primary, secondary, backTo = true, side = "phone", solo = false }) {
   $("body").classList.toggle("solo", solo);
   const main = $("main");
+  // Redrawing the screen that is already up (an option click) must not replay the entrance:
+  // every child is new, so the .main fade-in would run again and the whole column would flash.
+  main.classList.toggle("still", S.drawn === S.screen && S.entered !== S.screen);
+  S.drawn = S.screen;
+  S.entered = null;
   const kids = [];
   if (who !== false) kids.push(el("div", { class: "who" }, el("img", { src: "/static/rocco-wave.png", alt: "" }),
     typeof who === "string" || who === undefined ? el("span", {}, who || "Rocco") : who));

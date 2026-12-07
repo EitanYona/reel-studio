@@ -36,6 +36,7 @@ a { color: inherit; }
 .body.solo .main { max-width: none; }
 .main > * { animation: rise .5s ease-out both; }
 .main > *:nth-child(2) { animation-delay: .06s; } .main > *:nth-child(3) { animation-delay: .12s; }
+.main.still > * { animation: none; }
 .main > *:nth-child(4) { animation-delay: .18s; } .main > *:nth-child(5) { animation-delay: .24s; }
 .who { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .who img { width: 36px; height: 36px; object-fit: contain; }
