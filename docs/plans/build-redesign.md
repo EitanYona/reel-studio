@@ -34,7 +34,7 @@ Still open:
 - `post retry` / `post skip` (Needs-you buttons say "no command yet").
 - `budget set`, `channel slots|posting` from the dashboard: compose mounts `studio.yaml` and
   `channels/` read-only, so the page shows the terminal command instead.
-- Postiz: covers and per-platform captions are stored locally, not pushed to Postiz.
+- The old scheduler: covers and per-platform captions are stored locally, not pushed to the old scheduler.
 - The schedule skill sits in `docs/plans/schedule-skill/`; move it to `.claude/skills/schedule/`.
 
 Decisions this plan builds on (made while designing):
@@ -45,7 +45,7 @@ Decisions this plan builds on (made while designing):
 
 - The user's own Claude Code video skill comes first; built-in looks are the fallback.
 - Narrator: free Kokoro, or a voice designed for the user with ElevenLabs (their own account).
-- Publishing becomes our own: direct connections to YouTube, Instagram, Facebook and TikTok. Postiz goes.
+- Publishing becomes our own: direct connections to YouTube, Instagram, Facebook and TikTok. The old scheduler goes.
 - A channel is a series or standalone videos.
 - Every video ends with a call to action set once per channel.
 - A website can be added so Rocco learns what the channel promotes.
@@ -73,18 +73,18 @@ phase is needed to ship an earlier one.
 | **5b. Updates on Telegram** | Step 12b: three switches (🎬 video made, ✅ posted, ⚠️ needs you), QR code + `t.me` deep link, the page waits for Start; `notify` commands; Telegram row in Settings. Uses the events that exist today (`produced`, `uploaded`, `problem`); ✅ moves to "really live" in phase 8 and ⚠️ to the Needs-you cases in phase 7 | 1 | S |
 | **6. Dashboard reskin + Factory floor tabs (read-only)** | New shell (sidebar: Factory floor, Publishing calendar, Connections, Channels), Lines board, Needs you, Up next, Table, top figures, log, Rocco says, first-visit welcome and Getting started list | 0 | M |
 | **7. Dashboard actions** | Every button on Floor/FloorTabs/Clicks that changes something: approve, redo, retry render, skip, stop, reorder ideas, add idea, find more, turn line on, raise budget | 6 | M |
-| **8. Our own scheduler** | Post time and platforms become ours (`posts` + `post_targets`), a `poster` loop that posts at the slot, Postiz kept as one backend that is told "post now". Hold-for-me, Ready no slot, move, unschedule, post now, book, fill free slots. **Every one of these is a `./studio.sh post …` command with `--json` first, so the user's Claude Code can run the schedule by talking to the studio (§2.8)** | 0 | L |
+| **8. Our own scheduler** | Post time and platforms become ours (`posts` + `post_targets`), a `poster` loop that posts at the slot, the old scheduler kept as one backend that is told "post now". Hold-for-me, Ready no slot, move, unschedule, post now, book, fill free slots. **Every one of these is a `./studio.sh post …` command with `--json` first, so the user's Claude Code can run the schedule by talking to the studio (§2.8)** | 0 | L |
 | **9. Publishing calendar + post side peek** | Month/Week/Day, filters, saved views, drag to move, free slots, "+ N more", day card, post peek with player, caption per platform, cover picker | 8 | L |
 | **10. Direct Connect: YouTube** | OAuth on Google's page, channel picker, upload, thumbnail, scheduled publish; Connections page and the 6-step connect flow | 8 | M |
 | **11. Direct Connect: Facebook Pages + Instagram** | Meta OAuth, Page and IG account pickers, Reels publishing, covers, 60-day reconnect | 10 (shared connect flow) | L |
 | **12. Direct Connect: TikTok** | Content Posting API, creator info, privacy rules, audit | 10 | M |
-| **13. Postiz removal** | Postiz backend off by default, then deleted; migration of `publish.platforms` | 10 to 12 | S |
+| **13. The old scheduler removal** | The old scheduler backend off by default, then deleted; migration of `publish.platforms` | 10 to 12 | S |
 | **14. Adding another channel** | "+ New channel" opens the setup chat in channel mode: no Claude, keys or Docker steps; Go live shows the accounts already connected, ticked | 1, 10 | S |
 | **15. Phone list view** | The calendar as a day list under 600 px | 9 | S |
 
 Phases 1 to 5b need no new outside integration beyond the Telegram Bot API that `notify_telegram.py` already uses, and can ship as one release ("the new setup"). Phases
 6 and 7 are the second release. Phase 8 is the hinge: once our database owns post times, the calendar
-and every Direct Connect platform plug into it one at a time, and Postiz can stay as a backend until the
+and every Direct Connect platform plug into it one at a time, and the old scheduler can stay as a backend until the
 last platform lands.
 
 ---
@@ -120,7 +120,7 @@ pty.
 | 10 First story (series) | `propose`, `season_draft` | Three cards from research + "Three others" + write your own | `topics propose --count 3` (exists) |
 | 10b First videos (standalone) | `propose`, `topics_add` | Tick several, "More ideas", "Queued 3 videos, 1 day" | `topics propose`, `topics add` (exist) |
 | 11/11b The sample | `topics sample` + `sample_rows` (beat, say, screen, time) | Each line tagged with its job, timeline bar, checks panel (hook under 4 s, rehooks, longest gap, ending type, story model) | `topics sample --json` returns `role` per line (`hook`, `picture`, `who`, `rehook`, `how`, `turn`, `cliffhanger`, `payoff`, `loop`) and a `checks` object computed in Python from the line timings, so the screen does no story logic |
-| 12 Go live | Postiz steps (`postiz_bundled`, `postiz_own`) | Account rows with Connect per platform (opens the connect flow, §2.7); "Skip for now" | `account connect <platform> --json` (phase 10+). Until then this step shows Postiz as today |
+| 12 Go live | The old scheduler steps | Account rows with Connect per platform (opens the connect flow, §2.7); "Skip for now" | `account connect <platform> --json` (phase 10+). Until then this step shows the old scheduler as today |
 | 12b Updates on Telegram | `auth telegram` asks for a BotFather token **and** a chat id typed by hand; `notify.events` already has `produced`, `uploaded`, `problem`; `providers/notify_telegram.py` sends text and video | Optional screen after Go live: three On/Off switches, a QR code and an "Open Telegram" link, "Waiting for Start…", a preview of the three messages; Skip / Continue. No chat id to copy | `notify telegram link --start --json` → `{url, expires_at}` (the page draws the QR locally from `url`); `notify telegram link --wait --json` long-polls until the matching `/start` and saves the chat id; `notify events --made on --posted on --problem on --json`; `notify test --json`. The bot token question is open (§3.12, Open question 15) |
 | 13 Congrats | `done` step | Confetti burst from behind Rocco every 5 s, "What you built", the next three moments (now, in ~12 min, first post) | `status --json` gives the first story's ETA and first slot |
 | 14 First visit | none | Welcome banner once; episode one moving through Script, Voice, Video, Your review; Getting started (1 of 4); Coming up | dashboard (phase 6); first-visit flag in `ui_state` |
@@ -133,7 +133,7 @@ Rocco poses: the redrawn PNGs are already in the working tree (`studio/onboard/s
 
 Today: `studio/dashboard/` (port 4020) is a **view-only** page: top bar, the Lines grid (Up next,
 Making, Ready, Scheduled, Posted 24 h), factory log, video drawer with the timeline, script and
-player. Data comes from `status.overview()`; Postiz status from `dashboard/postiz.py`.
+player. Data comes from `status.overview()`.
 
 | Part | Exists | New | Backend/CLI |
 |---|---|---|---|
@@ -146,7 +146,7 @@ player. Data comes from `status.overview()`; Postiz status from `dashboard/posti
 | Table tab | none | Every video: title, channel, stage, post time, goes to, length, cost; filters and sort; row opens the side peek | `video list --json --stage --channel --since` (new; reads the same queries as `status`) |
 | Card on click (Clicks board) | Drawer | Small card next to the item with Open; Read the script, Stop making it (says money spent), Book / Other time / Hold for a ready video | `story stop <id> --json` returns `spent_usd`; `post book` (phase 8) |
 | Log | Exists | Each line opens its subject (video, post, account, budget) | events carry `ref_kind`, `ref_id` |
-| Status dots | workers, Kokoro, Postiz | "Postiz" becomes "Publisher"; a red dot opens a card with the cause and `./studio.sh doctor` | `doctor --json` (exists) |
+| Status dots | workers, Kokoro, the old scheduler | "The old scheduler" becomes "Publisher"; a red dot opens a card with the cause and `./studio.sh doctor` | `doctor --json` (exists) |
 
 New pipeline gate for "Held for your review": a channel setting `review.human: true` adds an
 `approve` stage after render. The stage waits (job status `waiting`) until `story approve <id>` or
@@ -155,7 +155,7 @@ New pipeline gate for "Held for your review": a channel setting `review.human: t
 ### 2.3 Publishing calendar (`Main.dc.html`, `Clicks.dc.html`, `Phone.dc.html`)
 
 Today: nothing. Slots are computed in `studio/slots.py`, a post row is written by the `publish` stage
-(`stages.publish` → `_take_slot` → `Publisher.publish`), and Postiz holds the schedule.
+(`stages.publish` → `_take_slot` → `Publisher.publish`), and the old scheduler holds the schedule.
 
 | Part | New | Backend/CLI |
 |---|---|---|
@@ -173,7 +173,7 @@ Today: nothing. Slots are computed in `studio/slots.py`, a post row is written b
 | Failed post card | Platform's error word for word, Retry (only if it can work), Skip; Reconnect when the account is signed out | `post retry <id> --platform ig`, `post skip <id> --platform ig` |
 | Right-click menu | Open, Move to (M), Post now, Watch, Copy link, Unschedule | `post now <id>` (asks first in the UI), `post unschedule <id>` (back to Ready, video kept) |
 | Phone | Day list view | same data |
-| Sync line | "Synced with Postiz 1 min ago" → "Publisher · last post 10:30" | `publish status --json` |
+| Sync line | "Synced with the old scheduler 1 min ago" → "Publisher · last post 10:30" | `publish status --json` |
 
 ### 2.4 Post side peek (`PostPanel.dc.html`)
 
@@ -201,7 +201,7 @@ Today: nothing. Slots are computed in `studio/slots.py`, a post row is written b
 
 | Part | New | Backend/CLI |
 |---|---|---|
-| Settings tabs | General, Connections, Channels, Notifications, Budget, Engine, Postiz (goes in phase 13), Workers | read-only views of `studio.yaml` and `auth status` first; edits through the existing commands |
+| Settings tabs | General, Connections, Channels, Notifications, Budget, Engine, the old scheduler (goes in phase 13), Workers | read-only views of `studio.yaml` and `auth status` first; edits through the existing commands |
 | Connected list | Avatar, handle, platform, "Posts for" channels, state tag, Reconnect, ⋯ | `account list --json` |
 | ⋯ menu | Reconnect, Pause posting here, Choose channels…, Disconnect… | `account reconnect <id>`, `account pause <id>`, `account assign <id> <slug>…`, `account disconnect <id>` (UI confirms with the number of booked posts; the only red button) |
 | Telegram row | "Telegram · @name · 3 kinds on", with Relink, the three switches, Send a test, Unlink. The Notifications settings tab shows the same switches | `notify status --json` (linked, chat name, events; never the token), `notify telegram link`, `notify events`, `notify test`, `notify telegram unlink` |
@@ -377,10 +377,10 @@ product decision in Open question 1.
 The cover picker stores both `cover.jpg` and `frame_s`, so each platform gets what it accepts, and the
 panel says what each one will show.
 
-### 3.11 Postiz (until phase 13)
+### 3.11 The old scheduler (until phase 13)
 
-`providers/publish_postiz.py` stays as one backend behind the new scheduler: at the slot the
-`poster` calls it with "post now", so the calendar, moves and covers work the same while Postiz still
+The old scheduler's backend stays as one backend behind the new scheduler: at the slot the
+`poster` calls it with "post now", so the calendar, moves and covers work the same while the old scheduler still
 holds the platform connections.
 
 ### 3.12 Telegram (Bot API): phase 5b
@@ -530,7 +530,7 @@ publish:
   auto: true                    # phase 8: false = Hold for me
   days: [mon, tue, wed, thu, fri, sat]   # phase 9: days the channel posts (absent = every day)
   slots: ["10:30", "14:00", "17:00"]
-  # platforms: replaced by channel_accounts in phase 10; still read for the Postiz backend until 13
+  # platforms: replaced by channel_accounts in phase 10; still read for the old scheduler backend until 13
 review:
   human: false                  # phase 7: hold each video for "Watch and approve"
 look:
@@ -558,7 +558,7 @@ Telegram (phase 5b), all written by `notify` / `auth telegram`, never by hand:
   so the phone and the Needs-you tab always say the same thing.
 
 
-- `publish.provider`: `postiz` | `direct` | `none` (phase 8; `direct` default from phase 13).
+- `publish.provider`: `direct` | `none` (phase 8; `direct` default from phase 13).
 - `.env`: `ACCOUNTS_KEY`; per-platform app credentials if users bring their own app
   (`YOUTUBE_CLIENT_ID/SECRET`, `META_APP_ID/SECRET`, `TIKTOK_CLIENT_KEY/SECRET`), all set through
   `./studio.sh auth youtube-app` and friends, never by hand.
@@ -575,14 +575,14 @@ The owner accepted these risks on 2026-12-05.
 
 | Risk | Why it matters | Mitigation |
 |---|---|---|
-| **The machine must be awake at post time** | Postiz runs its own scheduler. With Direct Connect, Instagram, Facebook Reels and TikTok have no "post later" for our uploads, so our `poster` loop must be running at the slot. A sleeping laptop misses posts | YouTube: upload hours early as private with `publishAt`, so it goes out even if the Mac sleeps. Others: post late on wake (status "posted 2 h late"), `caffeinate`-style keep-awake while posts are due in the next hour, and a clear line in `doctor`. Long term: an optional tiny always-on poster (VPS/NAS) — `docs/multi-machine.md` already has the pattern |
-| **App review and audits** | Shared apps need Google verification, Meta App Review + Business Verification, and a TikTok audit, and Meta and TikTok also need a server that holds the app secret (§3.6). Unaudited TikTok apps post private-only | Decide the app model first (Open question 1). YouTube first (no lock to private since 2026-11-02); keep Postiz as the fallback per platform until its Direct Connect works |
+| **The machine must be awake at post time** | The old scheduler runs its own schedule. With Direct Connect, Instagram, Facebook Reels and TikTok have no "post later" for our uploads, so our `poster` loop must be running at the slot. A sleeping laptop misses posts | YouTube: upload hours early as private with `publishAt`, so it goes out even if the Mac sleeps. Others: post late on wake (status "posted 2 h late"), `caffeinate`-style keep-awake while posts are due in the next hour, and a clear line in `doctor`. Long term: an optional tiny always-on poster (VPS/NAS) — `docs/multi-machine.md` already has the pattern |
+| **App review and audits** | Shared apps need Google verification, Meta App Review + Business Verification, and a TikTok audit, and Meta and TikTok also need a server that holds the app secret (§3.6). Unaudited TikTok apps post private-only | Decide the app model first (Open question 1). YouTube first (no lock to private since 2026-11-02); keep the old scheduler as the fallback per platform until its Direct Connect works |
 | **Claude sign-in and Anthropic's terms** | Anthropic's terms say apps must not "collect, store, or intermediate" Claude.ai credentials; signing in to the unmodified `claude` binary is allowed. Today `claude_login` captures the `setup-token` and `.env` stores it | **Decided:** phase 1 removes the token capture. The user signs in to Claude Code on the host themselves; the stack runs `claude -p` there through the agent worker and never reads a token. The API key path stays |
 | **OAuth redirects to localhost** | Google and TikTok allow loopback redirects; Meta may require HTTPS (*unverified*) | Loopback for Google and TikTok. For Meta, test `http://localhost` first; if refused, a hosted redirect page that only bounces `code` + `state` back to `http://127.0.0.1:<port>/oauth/callback` (it never sees tokens if the exchange happens locally with PKCE). Details per platform in §3 |
 | **Client secrets in an open-source repo** | A shipped secret is public the moment it is pushed | Bring-your-own app, or a broker that holds the secret (Open question 1). Never commit a secret; gitleaks already runs |
 | **Dashboard goes from view-only to read-write** | Today the page has no login and does nothing; buttons that post or disconnect make it a target (DNS rebinding, CSRF from another tab) | Copy the setup server's guard: listen on 127.0.0.1, refuse non-localhost `Host`, a per-run token on every POST, `SameSite=Strict`. Update `docs/dashboard.md` |
 | **Token expiry** | Meta user tokens last about 60 days; TikTok access tokens 2 h and refresh tokens 180 days, rotated on each use; Google refresh tokens die in 7 days while the app is in "Testing" | `accounts.expires_at`, a refresh job, a yellow banner a week before, posts wait in `waiting_account` instead of failing |
-| **Postiz users** | Existing installs post through Postiz today | Keep the Postiz backend through phase 12; `migrate` maps `publish.platforms` to a "connect these accounts" checklist; remove in 13 |
+| **The old scheduler users** | Existing installs post through the old scheduler today | Keep the old scheduler backend through phase 12; `migrate` maps `publish.platforms` to a "connect these accounts" checklist; remove in 13 |
 | **The "follows the folder" promise** | Skills are copied today; linking means a broken edit in the user's folder breaks the next render | Link + a pre-render `skill check`; on failure, render with the last good copy and say so in Needs you |
 | **Cost surprises** | ElevenLabs voice design and narration bill the user's ElevenLabs account; Claude spend shows in "Spend today" but ElevenLabs credits don't | Show "uses ElevenLabs credits" on every button that spends them; log character counts in `costs` with `provider='elevenlabs'` |
 | **Scope** | Phases 8 to 12 are most of the work, and each platform has its own edge cases (IG personal accounts, FB Page roles, TikTok privacy options) | Ship phases 1 to 7 first; they don't touch publishing |
@@ -595,7 +595,7 @@ The owner accepted these risks on 2026-12-05.
    **TikTok (owner, 2026-12-05): fine as it is.** Until the user's own app passes TikTok's audit, posts
    are private-only (or sent to the TikTok app as a draft for the user to post). The connect screen
    says so plainly.
-2. **Keep Postiz as a fallback after phase 13, or delete it?** Recommendation: keep the backend one
+2. **Keep the old scheduler as a fallback after phase 13, or delete it?** Recommendation: keep the backend one
    release behind a flag, then delete.
 3. **Skill updates: link or copy?** The design says edits to the skill folder reach the next video;
    the code copies. Link (`--skill-link`), or change the wording to "Update with one click"?

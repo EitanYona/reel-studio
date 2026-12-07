@@ -225,10 +225,7 @@ class App:
         return waits
 
     def start(self, name: str, params: Dict[str, Any]) -> str:
-        if self.fake and name == "postiz_start":
-            spec = actions.Spec()                         # real check needs postiz.env, which fake never writes
-        else:
-            spec = actions.build(name, params, ROOT)      # ValueError for anything not allowed
+        spec = actions.build(name, params, ROOT)          # ValueError for anything not allowed
         if self.fake:
             spec = actions.Spec(func=fake.job(name, params if isinstance(params, dict) else {}, spec))
         env = dict(os.environ)

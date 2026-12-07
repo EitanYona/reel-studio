@@ -62,7 +62,7 @@ Besides the sign-in, the page protects its writes:
 ## On your own domain (login with email and password)
 
 To open the dashboard from anywhere, put it on the address of your Cloudflare tunnel (the one sign-ins
-already use, say `https://studio.yourdomain.com`). There it asks for an email and password, like Postiz;
+already use, say `https://studio.yourdomain.com`). There it asks for an email and password;
 `http://localhost:4020` on this computer asks for the same sign-in. In Claude Code, `/dashboard-domain`
 walks you through all of it.
 
@@ -96,7 +96,7 @@ How it is kept safe: passwords are stored as scrypt hashes, sessions and the log
 | **Publishing calendar** | Month, Week and Day; By status; Table; Ready, no slot. Filters (channel, type, platform, status, when, search) and saved views (`view save`). Free posting times show as free slots. Drag a post to another day or slot to move it (`post move`), with Undo in the toast; the menu on each post has Open, Move… (a dialog with the next free times), Post now, Unschedule and Copy links; press M on a focused post to move it. **Fill free slots** books Ready videos into free times (`post fill`, dry run first). Banners say when publishing is off or a platform is signed out. |
 | **Side peek** | Click a post or a video. Properties, the player, the timeline of each step, the script. For a post: pick a cover from frames of the video or upload one (`post frames`, `post cover`), write the caption, one for every platform or one each (`post caption`), and Move, Post now, Unschedule. Esc closes it, ↑/↓ steps to the next one, "Open as full page" gives it its own link. |
 | **Channel page** | `#/channel/<slug>`: on or off, the accounts it posts to, posting times (`channel slots`), auto or hold (`channel posting`), review, daily limit. Controls whose command is missing in this build are disabled with a note. |
-| **Settings** | General, Connections (connect, pause, reconnect or disconnect accounts; Postiz; Telegram), Channels, Notifications, Budget, Workers. |
+| **Settings** | General, Connections (connect, pause, reconnect or disconnect accounts; Telegram), Channels, Notifications, Budget, Workers. |
 | **Phone** | Under 600 px the calendar is a list by day and the sidebar becomes a top bar. |
 
 The first visit shows a short welcome and a Getting started list (turn a line on, watch your first video,
@@ -149,7 +149,6 @@ the cover is fixed. What each platform allows:
 | Facebook | description and title; delete removes the Reel |
 | Instagram | caption (a new container is made); delete drops the container |
 | TikTok | nothing once sent: change it in the TikTok app |
-| Postiz | caption and settings are sent again; delete removes the whole Postiz post |
 
 `post show --json` gives the same under `release` (`studio/release.py`).
 
@@ -175,31 +174,18 @@ Worked out from the tables on every refresh, the same way the pipeline does it. 
 |---|---|
 | **Up next** | Topics in the channel's `topics.txt`, then the ones the stack added itself, in order, that have no story yet (per format, like the orchestrator). The first 10 per channel, how many are left, and why nothing is starting right now: channel off, out of topics, "2 of 2 already in production", the day's limit, or "daily budget reached, starts tomorrow". Series made from season bibles are not listed: topics never start their episodes. |
 | **In production** | Story `active` with no video yet. Shows the stage (e.g. script → review → voice → render), whether the job is running, queued, retrying or waiting and why, and the review round. |
-| **Ready** | The video exists but has no Postiz post yet: waiting for a free slot, or publishing is off (`PUBLISH_PROVIDER=none`). |
-| **Scheduled** | Posted to Postiz and not published yet (Postiz still shows it queued). Countdown and platforms. |
-| **Live** | At least one platform is published in Postiz. Posts of the last 24 hours. |
-| **Needs attention** | A story `parked` or `failed` (with its note); a platform Postiz marked as failed (with Postiz's error); a post Postiz no longer has; a post still queued more than 15 minutes after its slot; a channel with less than about 2 days of topics left, or none; jobs of one role ready for more than 10 minutes with no worker taking them. |
+| **Ready** | The video exists but has not been posted yet: waiting for a free slot, or publishing is off (`PUBLISH_PROVIDER=none`). |
+| **Scheduled** | Booked into a slot and not published yet. Countdown and platforms. |
+| **Live** | Published on at least one platform. Posts of the last 24 hours. |
+| **Needs attention** | A story `parked` or `failed` (with its note); a platform where the post failed (with the platform's error); a post still queued more than 15 minutes after its slot; a channel with less than about 2 days of topics left, or none; jobs of one role ready for more than 10 minutes with no worker taking them. |
 
 Parked, failed and unposted stories drop off after 7 days without a change.
 
 Each video shows its cover, title (from the script, else the topic), channel, series and episode, stage,
 time in the stage, go-live time and countdown, platforms, cost and any error. A click opens the video with its script and player.
 
-The top of the page shows today's LLM spend against `limits.daily_budget_usd`, and whether the workers,
-Kokoro and Postiz are up, with the queue of each worker role.
-
-## The Postiz check
-
-`posts.ref` holds the Postiz post ids, one per platform. The dashboard asks Postiz for those posts and shows each
-platform on its own: queued, published (with the link when Postiz has it) or failed (with Postiz's error).
-
-- **Read-only.** One `GET /public/v1/posts` with the same `POSTIZ_URL` and `POSTIZ_API_KEY` as the publish worker. Nothing is ever sent.
-- **Rate limit.** Postiz's public API allows few requests an hour (30 by default). So it is one request for the whole
-  date range, never one per post, cached and repeated at most every `DASHBOARD_POSTIZ_REFRESH` seconds (default 300),
-  however often the page refreshes. The page shows when Postiz was last checked.
-- **When Postiz is down** or the key is wrong, the page keeps working and shows "status unavailable" next to the
-  times. A post whose slot has passed then counts as Live.
-- With `PUBLISH_PROVIDER=none` or `fake` the check is skipped.
+The top of the page shows today's LLM spend against `limits.daily_budget_usd`, and whether the workers
+and Kokoro are up, with the queue of each worker role.
 
 ## Settings (`.env`)
 
@@ -209,7 +195,6 @@ platform on its own: queued, published (with the link when Postiz has it) or fai
 | `DASHBOARD_PORT` | `4020` | Port on the host. |
 | `DASHBOARD_HOSTS` | (none) | More Host names the page answers to, comma-separated (your own tunnel or proxy). |
 | `DASHBOARD_PUBLIC_URL` | (none) | The dashboard's public address (`tunnel dashboard`). Every page there asks for the login. |
-| `DASHBOARD_POSTIZ_REFRESH` | `300` | Seconds between Postiz checks (at least 60). |
 
 Run `docker compose up -d dashboard` after a change. Outside Docker: `studio dashboard [--host 0.0.0.0] [--port 4020]`.
 
@@ -219,5 +204,4 @@ Made 2026-12-02:
 
 1. Phase 1 was view-only. Since the redesign (2026-12) the page is read-write, behind the sign-in, the local Host check and a per-run token (see Security).
 2. No users and no passwords in phase 1. It binds to `127.0.0.1:4020`; anything wider is the user's own choice and risk.
-3. The real post state comes from Postiz in phase 1, within its rate limit.
-4. Up next is shown, using the orchestrator's own rules, so the first rows are what starts next.
+3. Up next is shown, using the orchestrator's own rules, so the first rows are what starts next.

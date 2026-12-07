@@ -120,7 +120,7 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
 <section class="band"><div class="wrap">
   <div class="lede">
     <div><h1>Publishing calendar, redone</h1>
-    <p class="dim" style="margin-top:8px">Week is the default and each day is a clock. Drag any post that isn't out yet; click one to edit it like in Postiz. Try it below (sample week).</p></div>
+    <p class="dim" style="margin-top:8px">Week is the default and each day is a clock. Drag any post that isn't out yet; click one to edit it. Try it below (sample week).</p></div>
     <div class="small dim">Plan for approval · 6 Dec 2026 · nothing built yet</div>
   </div>
 
@@ -181,7 +181,7 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
         <tr><td class="k" data-l="Post">Scheduled</td><td data-l="Drag?" class="y">Yes</td><td data-l="Does">New time (<code>post move</code>), Undo toast</td></tr>
         <tr><td class="k" data-l="Post">Failed</td><td data-l="Drag?" class="y">Yes</td><td data-l="Does">Retries at the new time</td></tr>
         <tr><td class="k" data-l="Post">Handed · YouTube</td><td data-l="Drag?" class="m">Yes, if still private</td><td data-l="Does">Changes publishAt on YouTube (new)</td></tr>
-        <tr><td class="k" data-l="Post">Handed · Postiz</td><td data-l="Drag?" class="m">Yes, before its time</td><td data-l="Does">Updates the Postiz post's date (new)</td></tr>
+        <tr><td class="k" data-l="Post">Handed · the old scheduler</td><td data-l="Drag?" class="m">Yes, before its time</td><td data-l="Does">Updates the old scheduler post's date (new)</td></tr>
         <tr><td class="k" data-l="Post">Handed · IG / FB / TikTok direct</td><td data-l="Drag?" class="n">No</td><td data-l="Does">Already uploaded; card shakes, says why</td></tr>
         <tr><td class="k" data-l="Post">Live</td><td data-l="Drag?" class="n">No</td><td data-l="Does">Fixed; "Duplicate" to post it again</td></tr>
       </tbody>
@@ -222,7 +222,7 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
 
   <h3 style="margin-top:26px">What can change, before and after handoff</h3>
   <div class="scroll"><table>
-    <thead><tr><th>Field</th><th>Scheduled</th><th>Handed, YouTube</th><th>Handed, Postiz</th><th>Handed, IG/FB/TT</th><th>Live</th></tr></thead>
+    <thead><tr><th>Field</th><th>Scheduled</th><th>Handed, YouTube</th><th>Handed, the old scheduler</th><th>Handed, IG/FB/TT</th><th>Live</th></tr></thead>
     <tbody>
       <tr><td>Date and time</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td><td class="n">—</td></tr>
       <tr><td>Caption</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="n">—</td><td class="m">YT only</td></tr>
@@ -232,13 +232,13 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
       <tr><td>Delete</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="m">our copy only</td><td class="m">our copy only</td></tr>
     </tbody>
   </table></div>
-  <p class="small dim">"?" is to confirm in the Postiz API when building. Locked fields stay visible, greyed, with one line saying why.</p>
+  <p class="small dim">"?" is to confirm in the old scheduler API when building. Locked fields stay visible, greyed, with one line saying why.</p>
 </div></section>
 
 <section class="band" ><div class="wrap">
-  <h2>Postiz has it, we don't (yet)</h2>
+  <h2>The old scheduler has it, we don't (yet)</h2>
   <div class="scroll"><table class="stack">
-    <thead><tr><th>Postiz feature</th><th>Us today</th><th>Plan</th></tr></thead>
+    <thead><tr><th>The old scheduler feature</th><th>Us today</th><th>Plan</th></tr></thead>
     <tbody id="gaps"></tbody>
   </table></div>
 </div></section>
@@ -253,7 +253,7 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
       <tr><td class="k" data-l="Action">See the week, a day, a crowded hour</td><td data-l="Cmd"><code>post list --since mon --until sun --free</code> · add <code>--at "thu 18:00"</code></td><td data-l="Status" class="m">Have · add --at</td></tr>
       <tr><td class="k" data-l="Action">Open one post</td><td data-l="Cmd"><code>post show 12</code> (adds settings, platforms, what's locked and why)</td><td data-l="Status" class="m">Have · extend</td></tr>
       <tr><td class="k" data-l="Action">Drag to a new time</td><td data-l="Cmd"><code>post move 12 --to "thu 18:05"</code></td><td data-l="Status" class="y">Have</td></tr>
-      <tr><td class="k" data-l="Action">Drag a handed YouTube / Postiz post</td><td data-l="Cmd"><code>post move</code> on handed posts (updates publishAt / Postiz date)</td><td data-l="Status" class="n">New</td></tr>
+      <tr><td class="k" data-l="Action">Drag a handed YouTube / the old scheduler post</td><td data-l="Cmd"><code>post move</code> on handed posts (updates publishAt / the old scheduler date)</td><td data-l="Status" class="n">New</td></tr>
       <tr><td class="k" data-l="Action">Drop on a taken time</td><td data-l="Cmd"><code>post swap 12 15</code></td><td data-l="Status" class="n">New</td></tr>
       <tr><td class="k" data-l="Action">Move many at once</td><td data-l="Cmd"><code>post shift --day thu --by 2h [--channel x]</code></td><td data-l="Status" class="n">New</td></tr>
       <tr><td class="k" data-l="Action">Drag from Ready tray / Fill</td><td data-l="Cmd"><code>post book 20 --to "sat 12:30"</code> · <code>post fill</code></td><td data-l="Status" class="y">Have</td></tr>
@@ -399,7 +399,7 @@ const G=[
 ["Duplicate","None","Build now: copies to Ready"],
 ["Delete (all or one platform)","Unschedule only","Build now: delete our copy, and the platform's if not live"],
 ["Post now","post now --yes","Already have; add to panel"],
-["Reschedule after handoff","Refused","Build now for YouTube (publishAt) and Postiz; IG/FB/TT stay locked"],
+["Reschedule after handoff","Refused","Build now for YouTube (publishAt) and the old scheduler; IG/FB/TT stay locked"],
 ["Statistics on hover","None","Later"],
 ["Drafts that hold a slot","Ready tray","Skip: Ready tray does this"],
 ["Repeat post every N days","None","Skip: our videos post once"],
@@ -407,7 +407,7 @@ const G=[
 ["First comment / thread","None","Later: pinned first comment on YouTube"],
 ["Public preview link with comments","None","Skip for now"],
 ["Signatures, short links, sets, customers","Channel ending line","Skip"]];
-document.getElementById("gaps").innerHTML=G.map(([a,b,c])=>`<tr><td data-l="Postiz" class="k">${a}</td><td data-l="Us today">${b}</td><td data-l="Plan" class="${c.startsWith("Build")||c.startsWith("Already")?"y":c.startsWith("Later")?"m":"dim"}">${c}</td></tr>`).join("");
+document.getElementById("gaps").innerHTML=G.map(([a,b,c])=>`<tr><td data-l="The old scheduler" class="k">${a}</td><td data-l="Us today">${b}</td><td data-l="Plan" class="${c.startsWith("Build")||c.startsWith("Already")?"y":c.startsWith("Later")?"m":"dim"}">${c}</td></tr>`).join("");
 drawWeek();drawDay();edit(P[7]);
 }
 </script>

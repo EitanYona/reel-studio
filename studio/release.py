@@ -1,7 +1,7 @@
 """After the upload, before it goes live (owner 2026-12-06).
 
-A post handed to the publisher used to be fixed. Like Postiz, which keeps a queued post editable until
-its time (text, settings and delete), a post here stays changeable while a platform still holds it:
+A post handed to the publisher used to be fixed. Now it stays changeable until its time (text,
+settings and delete) while a platform still holds it:
 its caption, title and settings are sent again to every platform that has it, and delete takes it off
 each of them. What each platform allows:
 
@@ -10,7 +10,6 @@ each of them. What each platform allows:
   Facebook, held             description and title; delete removes the Reel
   Instagram, container made  caption (a new container is made); delete drops the container
   TikTok, sent               nothing: TikTok has no edit or delete for apps
-  Postiz, queued             caption and settings (sent again to Postiz); delete removes it there
 
 Once a post is live, it is changed on the platform itself."""
 from __future__ import annotations
@@ -73,7 +72,7 @@ def window(conn, row: dict[str, Any], now: datetime | None = None) -> dict[str, 
             return {**base, "open": True, "why": None}
         why = next((t["why"] for t in targets if t["why"]), "every platform has it already")
         return {**base, "open": False, "why": why}
-    if any(k in str(row.get("provider") or "").lower() for k in ("postiz", "fake")):
+    if any(k in str(row.get("provider") or "").lower() for k in ("fake",)):
         return {**base, "open": True, "why": None}
     return {**base, "open": False, "why": "handed to the publisher: change it on the platform"}
 

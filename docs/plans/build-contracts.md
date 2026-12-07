@@ -32,7 +32,7 @@ separate files; this page fixes everything they share. Written 2026-12-05.
   ```
   Ports: WP1 55441, WP2 55442, WP3 55443, WP4 55444, WP5 55445. Run your own tests plus any existing
   test file that covers code you changed. Don't touch the user's running stack
-  (`reel-studio-*` containers, Postiz) and don't run `./studio.sh up/down`.
+  (`reel-studio-*` containers, the old scheduler) and don't run `./studio.sh up/down`.
 - **No live calls** to YouTube, Meta, TikTok, Telegram, Anthropic or ElevenLabs in tests: use
   `httpx.MockTransport` or the existing fakes.
 - **Migrations** are add-only, `if not exists` (see `tests/test_migrations.py`). Numbers: 009 = WP5,
@@ -144,4 +144,4 @@ fine).
 Instagram Reels via resumable upload, container built early, `media_publish` at the slot, cover by
 `thumb_offset` (or `cover_url` when S3 storage gives a public URL); TikTok Direct Post via
 `creator_info` + FILE_UPLOAD, `video_cover_timestamp_ms`. Per-platform results go in `post_targets`.
-Postiz stays selectable (`publish.provider: postiz`) until the owner removes it.
+The old scheduler stays selectable until the owner removes it.

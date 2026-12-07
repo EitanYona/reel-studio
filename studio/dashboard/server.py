@@ -14,7 +14,7 @@ Reads (GET):
   /api/posts/<id>             one post for the side peek
   /api/channels/<slug>        the channel page
   /api/telegram {"step"}      Telegram setup through the channel helper (token, start, wait, unlink)
-  /api/connections            accounts (WP5 `account list`), Postiz, Telegram (`notify status`)
+  /api/connections            accounts (WP5 `account list`), Telegram (`notify status`)
   /api/views, /api/ui         saved views, what the page remembers (first visit, Getting started)
   /media/<id>/final.mp4|cover.jpg|voice.mp3|frames/<t>.jpg   (Range requests, so players can seek)
   /healthz                    "ok"
@@ -62,7 +62,6 @@ import httpx
 
 from studio import config, db
 from studio.dashboard import auth, status
-from studio.dashboard.postiz import PostizStatus
 
 log = logging.getLogger("studio.dashboard")
 
@@ -134,16 +133,15 @@ def public_ok(host: str) -> bool:
 
 class App:
     """What every request shares: settings, channels (re-read every few seconds, so channel
-    and topic edits show without a restart), storage, the script cache, the Postiz cache and the
+    and topic edits show without a restart), storage, the script cache and the
     per-run write token."""
 
-    def __init__(self, settings: dict[str, Any], postiz_refresh: float = 300.0, config_path: str | None = None):
+    def __init__(self, settings: dict[str, Any], config_path: str | None = None):
         from studio.providers import make_storage
         self.settings = settings
         self.config_path = config_path or os.environ.get("STUDIO_CONFIG") or "studio.yaml"
         self.storage = make_storage(settings)
         self.scripts = status.Scripts(self.storage)
-        self.postiz = PostizStatus(settings, refresh=postiz_refresh)
         self.token = secrets.token_hex(16)
         self._channels: dict[str, dict[str, Any]] = {}
         self._channels_at = 0.0
@@ -824,7 +822,7 @@ def make_handler(app: App):
             if path in LISTS:   # the floor, calendar and analytics list the channels in use
                 channels = status.shown(conn, channels)
             if path == "/api/status":
-                data = status.overview(conn, app.settings, channels, app.scripts, app.postiz, kokoro=app.kokoro())
+                data = status.overview(conn, app.settings, channels, app.scripts, kokoro=app.kokoro())
                 items = needs.needs(conn, app.settings, channels)
                 data["needs"] = items
                 data["figures"] = status.figures(data, len(items))
@@ -845,7 +843,7 @@ def make_handler(app: App):
                 return {"videos": cli_floor.videos(conn, channels, stage=q.get("stage") or None,
                                                    channel=q.get("channel") or None, since=since)}
             if m := VIDEO.match(path):
-                return status.video(conn, app.settings, channels, app.scripts, app.postiz, int(m.group(1)))
+                return status.video(conn, app.settings, channels, app.scripts, int(m.group(1)))
             if path == "/api/analytics":
                 from studio import analytics
                 try:
@@ -951,8 +949,7 @@ def make_handler(app: App):
                             "accounts": app.has_command("account list")}}
 
         def _connections(self) -> dict[str, Any]:
-            out: dict[str, Any] = {"accounts": None, "postiz": app.postiz.snapshot(None, None), "telegram": None}
-            out["postiz"] = {k: out["postiz"].get(k) for k in ("enabled", "ok", "checked_at", "error")}
+            out: dict[str, Any] = {"accounts": None, "telegram": None}
             if app.has_command("account list"):
                 res = app.run_cli(["account", "list"])
                 out["accounts"] = res.get("accounts") if res.get("ok") else []
@@ -1100,8 +1097,7 @@ def _serve_callbacks(host: str, port: int) -> ThreadingHTTPServer | None:
 
 def serve(settings: dict[str, Any], host: str = "0.0.0.0", port: int = 4020) -> None:
     from studio import health
-    refresh = float(os.environ.get("DASHBOARD_POSTIZ_REFRESH") or 300)
-    app = App(settings, postiz_refresh=max(60.0, refresh))
+    app = App(settings)
     health.start(settings)
     server = ThreadingHTTPServer((host, port), make_handler(app))
     server.daemon_threads = True

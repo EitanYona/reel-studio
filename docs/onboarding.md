@@ -23,7 +23,7 @@ makes `setup.sh` use the terminal.
 
 | Screen | What you do | What runs |
 |---|---|---|
-| 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address, like Postiz. An account made earlier is shown with **Continue** after a refresh or a restart (only its email is sent to the page). When the running studio already has an account (made in the dashboard), it offers to keep it instead of making another. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved at once when the studio runs, else by `up` as soon as the stack starts, before its checks (`users import`), then the file is deleted; `users list` finds an account that already exists |
+| 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address. An account made earlier is shown with **Continue** after a refresh or a restart (only its email is sent to the page). When the running studio already has an account (made in the dashboard), it offers to keep it instead of making another. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved at once when the studio runs, else by `up` as soon as the stack starts, before its checks (`users import`), then the file is deleted; `users list` finds an account that already exists |
 | Sign in | Instead of every screen when the studio has an account and this browser has no session (none yet, **Sign out**, or 24 hours passed). Creating the account signs you in. [dashboard.md#signing-in](dashboard.md#signing-in) | `POST /api/login`, `/api/logout` |
 | 01b Hello | Rocco says hi; three checks under the button. A missing Docker or Claude Code is installed (or a stopped Docker started) right there, without asking; if that fails, the command to run by hand is shown | `detect` (and `auth status` when `.env` exists); `scripts/install-deps.sh docker claude` when something is missing ([what it does](install.md#what-setup-installs); `./setup.sh` already runs it in the terminal before the chat opens) |
 | 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page shows the command to run (with its full path; on a server, ssh in first), offers to open a Terminal where it can (macOS), and checks again every 15 s |
@@ -38,7 +38,7 @@ makes `setup.sh` use the terminal.
 | 09 Make the narrator | Describe it, hear three takes (three more if you like), keep one | `voices design`, `voices save`, `channel create --update --voice …` |
 | 10 / 10b First story | Series: pick one of three stories (or write your own). Standalone: tick several ideas | `topics propose`, `topics add`, `season draft` (series) |
 | 11 / 11b The sample | Episode one line by line, each line's job (hook, rehook, cliffhanger or payoff + loop, ...), a timeline and the checks. **Change something** makes every line editable in place: save your own words as they are, or tell Claude one change and it keeps the other lines. A series can still rewrite the whole season | `topics sample --json` (`rows[].role`, `checks`), `topics sample --script … [--change …]` for the edits, `season approve` (series), `season revise` for a whole new season |
-| 12 Go live | Connect YouTube, Instagram, Facebook, TikTok, or skip | `account list`, `account connect <platform> --channel <slug>`, `account pick`, `account assign`. Without direct publishing: the built-in Postiz (`publish connect --bundled`) or your own (`publish connect --url`, `auth postiz`) |
+| 12 Go live | Connect YouTube, Instagram, Facebook, TikTok, or skip | `account list`, `account connect <platform> --channel <slug>`, `account pick`, `account assign` |
 | 12b Telegram | Optional: three switches (video made, posted, needs you), a bot of your own from @BotFather, then scan the QR code and press Start | `notify status`, `auth telegram` (hidden prompt), `notify telegram link --start`, `notify telegram link --wait`, `notify events` |
 | 13 Congrats | Confetti; what you built and what happens next | `up --onboarded`, `channel on`, `status` |
 
@@ -72,8 +72,8 @@ to the dashboard.
 - Each run makes a new token; every POST must carry it (`X-Setup-Token`).
 - The page can only start a fixed list of actions (`studio/onboard/actions.py`), each checked before
   it builds a fixed command line; nothing from the page reaches a shell.
-- **Keys are never typed in the page.** The Anthropic, ElevenLabs, Postiz and Telegram bot keys are asked
-  by `./studio.sh auth key` / `auth elevenlabs` / `auth postiz` / `auth telegram` with their own hidden
+- **Keys are never typed in the page.** The Anthropic, ElevenLabs and Telegram bot keys are asked
+  by `./studio.sh auth key` / `auth elevenlabs` / `auth telegram` with their own hidden
   prompt, in the Terminal that runs `./setup.sh` (the page brings it to the front), or, with no terminal
   attached (macOS), in a new Terminal window; the page only waits until the key is saved (15 minutes at most).
 - **The account's password is typed in the page** (it is your studio login, like any sign-up page), sent

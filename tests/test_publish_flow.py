@@ -91,7 +91,7 @@ def test_slot_race_unique(conn, tmp_path):
 
 def test_retried_publish_posts_once(conn, tmp_path):
     from studio.worker import drive_story
-    pub = StubPublisher(fail=[ProviderError("postiz 503")])
+    pub = StubPublisher(fail=[ProviderError("publisher 503")])
     channels = channel_with_publish(tmp_path)
     prov = prov_with(tmp_path, pub)
     story = drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov)

@@ -59,7 +59,6 @@ Esc (or the left arrow) goes back one question, in the menus and in the typed an
 | 2 | Voice | English: Kokoro, bundled and free (default), ElevenLabs, or OpenAI-compatible TTS. Any other language: ElevenLabs (default) or OpenAI-compatible TTS, because Kokoro speaks English only. ElevenLabs connects like Claude: setup opens the ElevenLabs key page in your browser, you sign in, create a key and click Copy, and setup picks it up from the clipboard by itself, saves it and clears the clipboard (Enter lets you paste it instead; ElevenLabs bills the voice minutes to your account). OpenAI-compatible asks for a base URL and a key | `init --tts kokoro\|elevenlabs\|openai`, then `auth elevenlabs` or `auth openai` (through `--from-env`). See [providers/tts.md](providers/tts.md). |
 | 3 | Database | bundled Postgres (default), your own | `init` (or `init --database-url URL`) |
 | 4 | Connect Claude | sign in with the browser (automatic) or paste a token; for an API key, paste it | `auth claude` or `auth key` (through `--from-env`, never on the command line) |
-| 5 | Post videos through Postiz? | If yes: run Postiz on this machine too? Then the Postiz API key, which you can add later. | `publish connect [--bundled]`, then `auth postiz` |
 | 6 | Store videos in an S3 bucket? | If yes: endpoint, bucket, region, access key id, secret key | `auth s3` |
 | 7 | Telegram message when a video is ready? | If yes: chat id, bot token | `auth telegram --chat-id ID` |
 | 8 | Start reel-studio now? | yes (default), no | `./studio.sh up` in the background (builds, starts, waits for `doctor`) |
@@ -76,9 +75,9 @@ Esc (or the left arrow) goes back one question, in the menus and in the typed an
 | 17 | Which topic should Claude write a sample script for? | one of the 3 (a series skips it: the sample is episode one of the season) | `topics sample` |
 | 18 | Start making videos now? | yes (default), no | `channel on <name>` |
 
-Questions 5 to 7 are optional, and `--yes` skips them.
+Questions 6 and 7 are optional, and `--yes` skips them.
 
-Questions 9 to 15 are asked while the stack starts in the background, so you don't wait for it. The time zone comes from this computer, and the channel's ID (its folder, `channels/<id>/`) is made from question 10. When the stack is up, setup creates the channel (`channel create`) and Claude searches the web for what is trending in the niche now (`topics research`, usually a few minutes): news and stories from the last thirty days, what is taking off on YouTube Shorts, TikTok and Reels, rising searches, busy Reddit threads, coming anniversaries, each with its date and link. It also notes what gets watched and what is overdone. Setup shows the top three trends. It writes `channels/<id>/research.md`. With a Claude subscription the research uses Claude Code's WebSearch and WebFetch tools; with an API key, Anthropic's web search tool. If it fails or takes longer than four minutes, the brief is written from Claude's own knowledge. From that research Claude proposes 3 topics, at least two of them riding a current trend, each with one line on why it works (question 16; `topics propose`). You keep them, swap one, or ask for 3 others. Then setup adds 7 more from the same research, so the channel starts with 10 topics. From then on the stack keeps 10 unused topics in the bank: when it runs low, Claude looks up what is trending again (research less than three days old is reused) and adds new ideas ([configuration.md](configuration.md), `topic_bank`). Then Claude writes a sample script for one of them (`topics sample`, saved as `channels/<id>/sample-script.md`) with the channel's own writer prompt. Every video is written that way: a hook that opens on a problem or a surprise, one concrete picture, the turn, and a payoff that loops back to the start, with no call to action. A series is made season by season, and each season has a bible first: the premise, the cast (names, looks, what each wants), the places, the season's rules, and arcs of about five episodes with every episode's beats and cliffhanger. When the characters talk, the bible also gives each of them a voice of their own, different from the narrator's, and every line of an episode says who speaks it. Claude writes it from the idea you pick, the research and, if you choose one, a reference bible: one of your seasons, or any bible file, whose cast, world, tone and structure it builds on. The bible opens in another window (`channels/<id>/seasons/01/bible.md`). You approve it, tell Claude what to change, or ask for another one. No episode is made before it is approved, and the episodes then follow it in order. When a season ends you get a message, and `./studio.sh season draft <id> --continue` writes the next season from the last one. Question 18 follows. On yes it runs `channel on` and the first video starts right away. Without Postiz, finished videos are kept and you fetch them with `./studio.sh export`. `--yes` skips the channel questions; make a channel by hand as in [First video](#first-video). Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
+Questions 9 to 15 are asked while the stack starts in the background, so you don't wait for it. The time zone comes from this computer, and the channel's ID (its folder, `channels/<id>/`) is made from question 10. When the stack is up, setup creates the channel (`channel create`) and Claude searches the web for what is trending in the niche now (`topics research`, usually a few minutes): news and stories from the last thirty days, what is taking off on YouTube Shorts, TikTok and Reels, rising searches, busy Reddit threads, coming anniversaries, each with its date and link. It also notes what gets watched and what is overdone. Setup shows the top three trends. It writes `channels/<id>/research.md`. With a Claude subscription the research uses Claude Code's WebSearch and WebFetch tools; with an API key, Anthropic's web search tool. If it fails or takes longer than four minutes, the brief is written from Claude's own knowledge. From that research Claude proposes 3 topics, at least two of them riding a current trend, each with one line on why it works (question 16; `topics propose`). You keep them, swap one, or ask for 3 others. Then setup adds 7 more from the same research, so the channel starts with 10 topics. From then on the stack keeps 10 unused topics in the bank: when it runs low, Claude looks up what is trending again (research less than three days old is reused) and adds new ideas ([configuration.md](configuration.md), `topic_bank`). Then Claude writes a sample script for one of them (`topics sample`, saved as `channels/<id>/sample-script.md`) with the channel's own writer prompt. Every video is written that way: a hook that opens on a problem or a surprise, one concrete picture, the turn, and a payoff that loops back to the start, with no call to action. A series is made season by season, and each season has a bible first: the premise, the cast (names, looks, what each wants), the places, the season's rules, and arcs of about five episodes with every episode's beats and cliffhanger. When the characters talk, the bible also gives each of them a voice of their own, different from the narrator's, and every line of an episode says who speaks it. Claude writes it from the idea you pick, the research and, if you choose one, a reference bible: one of your seasons, or any bible file, whose cast, world, tone and structure it builds on. The bible opens in another window (`channels/<id>/seasons/01/bible.md`). You approve it, tell Claude what to change, or ask for another one. No episode is made before it is approved, and the episodes then follow it in order. When a season ends you get a message, and `./studio.sh season draft <id> --continue` writes the next season from the last one. Question 18 follows. On yes it runs `channel on` and the first video starts right away. Without a publisher, finished videos are kept and you fetch them with `./studio.sh export`. `--yes` skips the channel questions; make a channel by hand as in [First video](#first-video). Email notifications are not asked about: set the `SMTP_*` values in `.env` by hand ([providers/notifications.md](providers/notifications.md)).
 
 You can also skip `setup.sh` and run the same steps yourself:
 
@@ -100,15 +99,14 @@ claude setup-token
 
 ### What is generated and what you paste
 
-| Generated by `./studio.sh init` / `publish connect --bundled` | Pasted by you (`./studio.sh auth ...`) |
+| Generated by `./studio.sh init` | Pasted by you (`./studio.sh auth ...`) |
 |---|---|
 | `POSTGRES_PASSWORD` (48 random hex characters) | `CLAUDE_CODE_OAUTH_TOKEN` (`auth claude`) or `ANTHROPIC_API_KEY` (`auth key`) |
 | `DATABASE_URL` for the bundled Postgres | `DATABASE_URL`, if you use your own Postgres (`init --database-url`) |
 | `COMPOSE_PROFILES`, `LLM_PROVIDER`, `TTS_PROVIDER`, `PUBLISH_PROVIDER` | The OpenAI-compatible TTS key and base URL (`auth openai`) |
-| `postiz.env`: `POSTIZ_JWT_SECRET`, `POSTIZ_DB_PASSWORD`, `POSTIZ_PUBLIC_URL` | `POSTIZ_API_KEY`, and `POSTIZ_URL` when Postiz runs somewhere else (`auth postiz`) |
-| `POSTIZ_URL=http://host.docker.internal:4007/api` when Postiz runs on this machine | `S3_*` (`auth s3`) and `TELEGRAM_*` (`auth telegram`) |
+| | `S3_*` (`auth s3`) and `TELEGRAM_*` (`auth telegram`) |
 
-`.env` and `postiz.env` are written with mode `600`, so only you can read them. Neither file is committed to git. `./studio.sh auth status` shows which secrets are set (never their values).
+`.env` is written with mode `600`, so only you can read it. It is not committed to git. `./studio.sh auth status` shows which secrets are set (never their values).
 
 ### Options
 
@@ -117,10 +115,10 @@ claude setup-token
 | `--llm claude-code\|anthropic\|fake` | Skips the Claude question. |
 | `--tts kokoro\|elevenlabs\|openai\|fake` | Skips the voice question. |
 | `--language CODE` | The videos' language (`en`, `he`, ...); skips the language question. With `--yes` the default is `en`. |
-| `--publish none\|fake\|postiz` | Sets `PUBLISH_PROVIDER`. The default is `none`. |
+| `--publish none\|fake` | Sets `PUBLISH_PROVIDER`. The default is `none`. |
 | `--database-url URL` | Uses your own Postgres and skips the database question. |
 | `--yes`, `-y` | Accepts every default and skips the optional questions. Without `--llm`, the default is `claude-code`, so it still needs a token from `STUDIO_LLM_TOKEN` or from a paste. |
-| `--services` | Asks only the optional questions (Postiz, S3, Telegram) and keeps the rest of `.env`. |
+| `--services` | Asks only the optional questions (S3, Telegram) and keeps the rest of `.env`. |
 | `--no-start` | Writes `.env` without starting the stack. |
 | `--force` | Replaces the provider choices in an existing `.env` (the database password and pasted keys are kept). |
 
@@ -170,7 +168,7 @@ Channel and topic changes need no restart. To try the demo instead: `./studio.sh
 |---|---|
 | Videos, audio and scripts | The `studio-data` volume, under `stories/<id>/<kind>/<version>/`. A finished video is `stories/<id>/video/<version>/final.mp4`, with `cover.jpg` next to it. With `STORAGE_PROVIDER=s3` the same keys are in the bucket, under `S3_PREFIX`. |
 | Stories, jobs, posts, costs | Postgres (the `postgres-data` volume when you use the bundled database) |
-| Secrets | `.env`, and `postiz.env` if you use it |
+| Secrets | `.env` |
 | Settings | `studio.yaml`, `channels/` and `templates/`, mounted read-only |
 
 To copy the finished videos to the host:
@@ -181,7 +179,7 @@ docker compose cp orchestrator:/data/stories ./out
 
 ## `./studio.sh`
 
-`./studio.sh <command>` runs any `studio` command in the reel-studio image; [cli.md](cli.md) lists them all. Commands that need no database (`init`, `auth`, `help`, `looks`, `channel create|new|templates|show`, `topics add|list`, `publish connect`) run with a plain `docker run` as your user, with the repo mounted, so they work before `.env` exists and write files on the host. `topics generate|research|propose|sample` and `export` run in the stack's environment as your user, with `channels/` and `previews/` writable. Everything else runs like `docker compose run --rm orchestrator <command>`. `up`, `down` and `detect` run on the host. The image is built first if it is missing.
+`./studio.sh <command>` runs any `studio` command in the reel-studio image; [cli.md](cli.md) lists them all. Commands that need no database (`init`, `auth`, `help`, `looks`, `channel create|new|templates|show`, `topics add|list`) run with a plain `docker run` as your user, with the repo mounted, so they work before `.env` exists and write files on the host. `topics generate|research|propose|sample` and `export` run in the stack's environment as your user, with `channels/` and `previews/` writable. Everything else runs like `docker compose run --rm orchestrator <command>`. `up`, `down` and `detect` run on the host. The image is built first if it is missing.
 
 ```sh
 ./studio.sh status
@@ -203,7 +201,6 @@ docker compose cp orchestrator:/data/stories ./out
 | `FAIL  tts: kokoro unreachable at http://kokoro:8880: ...` | Kokoro is still loading. Wait until `docker compose ps kokoro` shows `healthy`. See also [providers/tts.md](providers/tts.md). |
 | `WARN  memory: 0.6 GB free of 7.7 GB in Docker`, or a story fails with `voice: kokoro unreachable at http://kokoro:8880: Server disconnected without sending a response.` | Docker ran out of memory and the kernel killed Kokoro in the middle of a line (`docker inspect` shows a restart, `OOMKilled` stays false because the whole Docker VM was short). Each stack runs its own Kokoro of about 1 GB, plus about 0.6 GB while it speaks. Stop stacks you do not need (`docker compose ls`) or give Docker more memory, then retry the story. |
 | `FAIL  storage: ...` (`bucket ... does not exist`, `access denied`, `no S3 credentials`) | See [providers/s3.md](providers/s3.md). |
-| `FAIL  publish: postiz url is not set` / `postiz api key is not set` / `postiz unreachable at ...` | See [providers/postiz.md](providers/postiz.md). |
 | `FAIL  notify: telegram not configured: ...` / `email not configured: ...` | See [providers/notifications.md](providers/notifications.md). |
 | `FAIL  font: RENDER_FONT points to a missing file: ...` | Remove `RENDER_FONT` from `.env` to use the font in the image. |
 | `FAIL  ffmpeg: ffmpeg/ffprobe not on PATH` | This happens only outside Docker. Install ffmpeg. |

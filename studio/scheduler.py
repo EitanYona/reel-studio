@@ -252,7 +252,7 @@ def summary(r: dict[str, Any], tz: ZoneInfo | None = None) -> dict[str, Any]:
 def _need_changeable(row: dict[str, Any]) -> None:
     if row["status"] == "handed":
         raise SchedulerError(f"post {row['id']} ({row['title']}) was already handed to the publisher",
-                             "change it in the publisher (Postiz) now")
+                             "change it on the platform now")
     if row["status"] not in CHANGEABLE:
         raise SchedulerError(f"post {row['id']} is {row['status']} and can't be changed")
 

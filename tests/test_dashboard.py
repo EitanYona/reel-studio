@@ -1,18 +1,16 @@
-"""Dashboard: the status buckets, the Postiz status cache and the read-only HTTP server.
-Bucket and server tests need Postgres (TEST_DATABASE_URL); the Postiz cache tests do not."""
+"""Dashboard: the status buckets and the read-only HTTP server.
+Bucket and server tests need Postgres (TEST_DATABASE_URL)."""
 import http.client
 import json
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
-import httpx
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from studio.dashboard import status
-from studio.dashboard.postiz import PostizStatus
 from studio.providers.storage_local import LocalStorage
 from tests.test_queue import URL, conn  # noqa: F401 - fixture
 
@@ -21,16 +19,6 @@ PIPELINE = [{"stage": s} for s in ("script", "review", "voice", "render", "publi
 
 
 # ---------- helpers ----------
-
-class FakePostiz:
-    def __init__(self, posts=None, ok=True, enabled=True):
-        self.posts, self.ok, self.enabled, self.calls = posts or {}, ok, enabled, []
-
-    def snapshot(self, start, end):
-        self.calls.append((start, end))
-        return {"enabled": self.enabled, "ok": self.ok, "checked_at": None,
-                "error": None if self.ok else "down", "posts": self.posts}
-
 
 def make_channel(tmp_path, slug="demo", topics=("A", "B", "C", "D"), enabled=True, **extra):
     folder = tmp_path / "channels" / slug
@@ -68,7 +56,7 @@ def add_video(conn, sid):
 def add_post(conn, sid, slot, ref, plats=("instagram",), posted_at=None, channel="demo"):
     integs = [{"platform": p, "id": f"i-{p}", "name": f"{p} account"} for p in plats]
     conn.execute("insert into posts (story_id, channel, slot_at, provider, ref, detail, posted_at)"
-                 " values (%s, %s, %s, 'postiz', %s, %s, %s)",
+                 " values (%s, %s, %s, 'direct', %s, %s, %s)",
                  (sid, channel, slot, ref, Jsonb({"integrations": integs}), posted_at))
 
 
@@ -80,9 +68,9 @@ def add_job(conn, sid, stage, role="llm", status="queued", attempts=0, last_erro
                   datetime.now(timezone.utc) if locked else None))
 
 
-def run_overview(conn, tmp_path, channels, postiz=None, settings=None, now=None):
+def run_overview(conn, tmp_path, channels, settings=None, now=None):
     scripts = status.Scripts(LocalStorage(tmp_path / "data"))
-    return status.overview(conn, settings or {"limits": {}}, channels, scripts, postiz or FakePostiz(),
+    return status.overview(conn, settings or {"limits": {}}, channels, scripts,
                            now=now or datetime.now(timezone.utc))
 
 
@@ -148,72 +136,20 @@ def test_ready_and_not_posted(db, tmp_path):
 
 
 @needs_db
-def test_scheduled_live_failed_late(db, tmp_path):
-    ch = {"demo": make_channel(tmp_path)}
-    now = NOW()
-    sched = add_story(db, "A", status="done")
-    add_video(db, sched)
-    add_post(db, sched, now + timedelta(hours=2), "p1")
-    live = add_story(db, "B", status="done")
-    add_video(db, live)
-    add_post(db, live, now - timedelta(hours=1), "p2")
-    failed = add_story(db, "C", status="done")
-    add_video(db, failed)
-    add_post(db, failed, now - timedelta(hours=2), "p3")
-    late = add_story(db, "D", status="done")
-    add_video(db, late)
-    add_post(db, late, now - timedelta(minutes=30), "p4")
-    postiz = FakePostiz({"p1": {"state": "queued"},
-                         "p2": {"state": "published", "url": "https://ig/p2", "platform": "instagram"},
-                         "p3": {"state": "failed", "error": "token expired"},
-                         "p4": {"state": "queued"}})
-
-    out = run_overview(db, tmp_path, ch, postiz=postiz, now=now)
-    assert ids(out["scheduled"]) == [late, sched]            # sorted by slot
-    assert ids(out["live"]) == [live]
-    assert out["live"][0]["platforms"][0]["url"] == "https://ig/p2"
-    assert out["live"][0]["platforms"][0]["label"] == "IG"
-    assert ids(out["attention"], "post_failed") == [failed]
-    assert out["attention"][ids(out["attention"]).index(failed)]["reason"] == "token expired"
-    assert failed not in ids(out["live"]) and failed not in ids(out["scheduled"])
-    assert ids(out["attention"], "post_late") == [late]
-    start, end = postiz.calls[0]
-    assert start < end and start <= now - timedelta(hours=2) and end >= now + timedelta(hours=2)
-
-
-@needs_db
-def test_postiz_down_slot_passed_is_live(db, tmp_path):
+def test_handed_slot_passed_is_live(db, tmp_path):
     ch = {"demo": make_channel(tmp_path)}
     now = NOW()
     passed = add_story(db, "A", status="done")
     add_post(db, passed, now - timedelta(hours=1), "p1")
     ahead = add_story(db, "B", status="done")
     add_post(db, ahead, now + timedelta(hours=1), "p2")
-    out = run_overview(db, tmp_path, ch, postiz=FakePostiz(ok=False), now=now)
-    assert ids(out["live"]) == [passed] and ids(out["scheduled"]) == [ahead]
+    late = add_story(db, "C", status="done")
+    add_post(db, late, now + timedelta(hours=3), "p3")
+    out = run_overview(db, tmp_path, ch, now=now)
+    assert ids(out["live"]) == [passed] and ids(out["scheduled"]) == [ahead, late]   # sorted by slot
     assert out["live"][0]["platforms"][0]["state"] == "unknown"
+    assert out["live"][0]["platforms"][0]["label"] == "IG"
     assert not [a for a in out["attention"] if a["id"]]
-    assert {"name": "Postiz", "state": "down", "note": "status unavailable"} in out["services"]
-
-
-@needs_db
-def test_postiz_missing_only_when_checked_after_scheduling(db, tmp_path):
-    ch = {"demo": make_channel(tmp_path)}
-    now = NOW()
-    old = add_story(db, "A", status="done")
-    add_post(db, old, now + timedelta(hours=1), "gone", posted_at=now - timedelta(hours=1))
-    fresh = add_story(db, "B", status="done")
-    add_post(db, fresh, now + timedelta(hours=3), "new", posted_at=now)
-
-    class Snap(FakePostiz):
-        def snapshot(self, start, end):
-            return dict(super().snapshot(start, end), checked=now - timedelta(minutes=5),
-                        range=(now - timedelta(days=1), now + timedelta(days=1)))
-
-    out = run_overview(db, tmp_path, ch, postiz=Snap({}), now=now)
-    assert ids(out["attention"], "post_missing") == [old]
-    assert ids(out["scheduled"]) == [fresh]
-    assert out["scheduled"][0]["platforms"][0]["state"] == "unknown"
 
 
 @needs_db
@@ -305,7 +241,6 @@ def test_stalled_queue_and_services(db, tmp_path):
     svc = {s["name"]: s for s in out["services"]}
     assert svc["Voice"] == {"name": "Voice", "state": "warn", "note": "1 queued"}
     assert svc["Script & review"]["state"] == "ok" and "Agent" not in svc
-    assert "Postiz" in svc and svc["Postiz"]["state"] == "ok"   # fake: enabled and ok
 
 
 @needs_db
@@ -329,19 +264,18 @@ def test_script_title_and_video_detail(db, tmp_path):
                                                         "hashtags": ["space", "#mars"]}))
     add_video(db, sid)
     add_post(db, sid, now + timedelta(hours=1), "p1,p2", plats=("instagram", "youtube"))
-    postiz = FakePostiz({"p1": {"state": "queued"}, "p2": {"state": "failed", "error": "quota"}})
     scripts = status.Scripts(LocalStorage(tmp_path / "data"))
 
-    out = status.overview(db, {"limits": {}}, ch, scripts, postiz, now=now)
+    out = status.overview(db, {"limits": {}}, ch, scripts, now=now)
     assert out["scheduled"][0]["title"] == "Nice title"
     assert [p["label"] for p in out["scheduled"][0]["platforms"]] == ["IG", "YT"]
 
-    v = status.video(db, {}, ch, scripts, postiz, sid, now=now)
-    assert v["bucket"] == "attention" and v["title"] == "Nice title"
+    v = status.video(db, {}, ch, scripts, sid, now=now)
+    assert v["bucket"] == "scheduled" and v["title"] == "Nice title"
     assert v["caption"] == "Hi\n\n#space #mars"
     assert v["video"] == f"/media/{sid}/final.mp4" and v["seconds"] == 30
     assert [s["state"] for s in v["steps"]][:1] == ["done"]
-    assert status.video(db, {}, ch, scripts, postiz, 999999) is None
+    assert status.video(db, {}, ch, scripts, 999999) is None
     assert status.media_key(db, sid, "final.mp4") == f"stories/{sid}/video/1/final.mp4"
     assert status.media_key(db, sid, "script.json") is None
 
@@ -417,94 +351,6 @@ def test_factory_log(db, tmp_path):
     assert log[1]["error"] == "kokoro died" and log[2]["error"] is None
 
 
-def test_postiz_never_asked_is_not_down():
-    snap = {"enabled": True, "ok": None}
-    from studio.dashboard.status import _services
-
-    class NoRows:
-        def execute(self, *a, **k):
-            return []
-    services, stalled = _services(NoRows(), {}, NOW(), snap, None)
-    assert {s["name"]: s["state"] for s in services}["Postiz"] == "ok" and not stalled
-
-
-# ---------- Postiz status cache ----------
-
-POSTIZ_SETTINGS = {"publish": {"provider": "postiz", "postiz": {"url": "http://postiz.test/api",
-                                                               "api_key": "k"}}}
-
-
-class Clock:
-    def __init__(self):
-        self.t = 1000.0
-
-    def __call__(self):
-        return self.t
-
-
-def postiz_client(handler):
-    return httpx.Client(transport=httpx.MockTransport(handler))
-
-
-def test_postiz_one_request_per_window_and_state_mapping():
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(200, json={"posts": [
-            {"id": "a", "state": "QUEUE", "integration": {"providerIdentifier": "tiktok", "name": "TT acc"}},
-            {"id": "b", "state": "PUBLISHED", "releaseURL": "https://x/b"},
-            {"id": "c", "state": "ERROR", "error": {"message": "boom"}},
-            {"id": "d", "state": "DRAFT"}, {"state": "QUEUE"}]})
-
-    clock = Clock()
-    pz = PostizStatus(POSTIZ_SETTINGS, refresh=300, client=postiz_client(handler), clock=clock)
-    now = NOW()
-    assert pz.snapshot(None, None)["ok"] is None and not seen   # nothing scheduled: no request
-    for _ in range(5):
-        snap = pz.snapshot(now, now + timedelta(hours=3))
-    assert len(seen) == 1
-    req = seen[0]
-    assert req.url.path == "/api/public/v1/posts" and req.headers["Authorization"] == "k"
-    assert set(req.url.params) >= {"startDate", "endDate"}
-    assert req.url.params["startDate"].endswith(".000Z") and req.url.params["startDate"] < req.url.params["endDate"]
-    assert snap["ok"] is True and snap["error"] is None and snap["checked_at"]
-    posts = snap["posts"]
-    assert posts["a"] == {"state": "queued", "error": None, "url": None, "platform": "tiktok", "account": "TT acc"}
-    assert posts["b"]["state"] == "published" and posts["b"]["url"] == "https://x/b"
-    assert posts["c"]["state"] == "failed" and posts["c"]["error"] == "boom"
-    assert posts["d"]["state"] == "draft" and len(posts) == 4
-    clock.t += 301
-    pz.snapshot(now, now)
-    assert len(seen) == 2
-
-
-def test_postiz_failure_keeps_last_posts():
-    answers = [httpx.Response(200, json=[{"id": "a", "state": "PUBLISHED"}]),
-               httpx.Response(500, text="oops")]
-
-    def handler(req):
-        return answers.pop(0)
-
-    clock = Clock()
-    pz = PostizStatus(POSTIZ_SETTINGS, refresh=60, client=postiz_client(handler), clock=clock)
-    now = NOW()
-    assert pz.snapshot(now, now)["ok"] is True
-    clock.t += 61
-    snap = pz.snapshot(now, now)
-    assert snap["ok"] is False and "500" in snap["error"] and snap["posts"]["a"]["state"] == "published"
-    assert pz.snapshot(now, now)["ok"] is False      # waits the window before asking again
-    assert not answers
-
-
-def test_postiz_disabled():
-    for settings in ({"publish": {"provider": "none"}},
-                     {"publish": {"provider": "postiz", "postiz": {"url": "", "api_key": "k"}}}, {}):
-        pz = PostizStatus(settings, client=postiz_client(lambda r: pytest.fail("no request")))
-        snap = pz.snapshot(NOW(), NOW())
-        assert snap["enabled"] is False and snap["posts"] == {}
-
-
 # ---------- read-only connection ----------
 
 @needs_db
@@ -572,7 +418,7 @@ def test_server(server, db, tmp_path):
     code, hdrs, data = get(port, "/api/status")
     out = json.loads(data)
     assert code == 200 and hdrs["Cache-Control"] == "no-store"
-    assert ids(out["ready"]) == [sid] and out["postiz"]["enabled"] is False
+    assert ids(out["ready"]) == [sid]
 
     assert get(port, "/api/videos/999999")[0] == 404
     code, _, data = get(port, f"/api/videos/{sid}")

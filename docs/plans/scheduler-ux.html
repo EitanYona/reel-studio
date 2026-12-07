@@ -71,7 +71,7 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vert
 <div>
 <h1>Publishing calendar and channel connections</h1>
 <p class="lede">The user connects YouTube, Instagram and Facebook once. Every finished video drops onto a calendar in its channel's next free slot and goes out to the platforms that channel posts to. They can drag it, edit the caption or post it now.</p>
-<p>What's there today: Postiz already posts videos into slot times set in <code>channel.yaml</code>. But accounts are connected inside Postiz itself, and the dashboard can only be viewed. This plan brings both into reel-studio's own UI.</p>
+<p>What's there today: the old scheduler already posts videos into slot times set in <code>channel.yaml</code>. But accounts are connected inside the old scheduler itself, and the dashboard can only be viewed. This plan brings both into reel-studio's own UI.</p>
 <div class="nav"><a href="#flow">Flow</a><a href="#connect">Connections</a><a href="#dest">Channel destinations</a><a href="#calendar">Calendar</a><a href="#panel">Post panel</a><a href="#states">States</a><a href="#phases">Phases</a><a href="#open">Open questions</a></div>
 </div>
 <div class="frame" aria-label="Calendar mock-up">
@@ -186,10 +186,10 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vert
 <tbody>
 <tr><td>No account connected</td><td>The calendar still works and fills slots. A banner says "Videos are planned but won't post until you connect an account", with a Connect button</td></tr>
 <tr><td>Account expired</td><td>A yellow banner and a yellow pill on Connections. Affected cards get a yellow dot. Reconnecting retries them on their own</td></tr>
-<tr><td>Post failed on one platform</td><td>A red dot on the card, and Postiz's error in the panel with Retry and "Skip this platform"</td></tr>
+<tr><td>Post failed on one platform</td><td>A red dot on the card, and the old scheduler's error in the panel with Retry and "Skip this platform"</td></tr>
 <tr><td>Slot taken while dragging</td><td>A swap preview: the other card ghosts into the old slot</td></tr>
 <tr><td>Every slot full for days_ahead</td><td>The video waits in the Ready tray with the note "Next free slot Thu 10:30"</td></tr>
-<tr><td>Postiz down</td><td>The existing top-bar health dot. The calendar shows the last known state and greys out every action</td></tr>
+<tr><td>The old scheduler down</td><td>The existing top-bar health dot. The calendar shows the last known state and greys out every action</td></tr>
 <tr><td>Phone</td><td>List view, with the panel full screen. Drag is replaced by a "Move to…" time picker</td></tr>
 </tbody></table></div>
 </div></section>
@@ -197,9 +197,9 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vert
 <section class="band" id="phases"><div class="wrap">
 <h2>Build order</h2>
 <div class="phase">
-<div class="step"><b>Phase 1</b><strong>Connections</strong><span>Connect, reconnect and disconnect YT, IG and FB through Postiz. Health shown in the top bar.</span></div>
+<div class="step"><b>Phase 1</b><strong>Connections</strong><span>Connect, reconnect and disconnect YT, IG and FB through the old scheduler. Health shown in the top bar.</span></div>
 <div class="step"><b>Phase 2</b><strong>Destinations</strong><span>The Publishing tab per channel, writing <code>channel.yaml</code>. Add Facebook to <code>platforms</code>.</span></div>
-<div class="step"><b>Phase 3</b><strong>Calendar, read-only</strong><span>Week, Month and List from the <code>posts</code> table plus Postiz status. Free slots from <code>slots.py</code>.</span></div>
+<div class="step"><b>Phase 3</b><strong>Calendar, read-only</strong><span>Week, Month and List from the <code>posts</code> table plus the old scheduler status. Free slots from <code>slots.py</code>.</span></div>
 <div class="step"><b>Phase 4</b><strong>Calendar actions</strong><span>Drag, caption edits, post now, unschedule, the Ready tray and Hold-for-me.</span></div>
 </div>
 <p class="mute" style="margin-top:14px">Every phase from 1 on needs write actions on a dashboard that has no login. Those POSTs reuse today's same-origin and <code>X-Studio</code> guard, and the dashboard stays on localhost.</p>
@@ -207,11 +207,11 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vert
 
 <section class="band" id="open" style="background:var(--panel)"><div class="wrap">
 <h2>Decisions for the owner</h2>
-<div class="rec"><b>Recommended: Postiz stays the engine, and the user never sees it.</b> Postiz already handles the platform sign-ins, the uploads and the retries. Building our own YouTube, Meta and Google sign-in apps means app review and verification for each, which takes weeks. Our UI calls Postiz behind the scenes.</div>
+<div class="rec"><b>Recommended: The old scheduler stays the engine, and the user never sees it.</b> The old scheduler already handles the platform sign-ins, the uploads and the retries. Building our own YouTube, Meta and Google sign-in apps means app review and verification for each, which takes weeks. Our UI calls the old scheduler behind the scenes.</div>
 <ul class="notes">
 <li>Who is "the user"? One person on their own install (what today's no-login dashboard assumes), or several people sharing one stack? That changes whether we need logins.</li>
 <li>Should the default stay <b>Schedule automatically</b>, with Hold-for-me as the exception?</li>
-<li>Keep TikTok out of the first release, or add it in Phase 1? Postiz supports it.</li>
+<li>Keep TikTok out of the first release, or add it in Phase 1? The old scheduler supports it.</li>
 </ul>
 </div></section>
 

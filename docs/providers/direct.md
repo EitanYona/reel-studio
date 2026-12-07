@@ -1,7 +1,7 @@
-# Direct Connect: posting to YouTube, Facebook, Instagram and TikTok without Postiz
+# Direct Connect: posting to YouTube, Facebook, Instagram and TikTok
 
 `publish.provider: direct` (`PUBLISH_PROVIDER=direct`) posts through accounts reel-studio connects
-itself. Postiz stays selectable (`postiz`).
+itself.
 
 reel-studio runs on your machine and has no server of its own, so **you register your own developer
 app on each platform** and give reel-studio its id and secret. That takes about ten minutes per

@@ -1,5 +1,5 @@
 """Direct Connect: reel-studio signs in to YouTube, Facebook Pages, Instagram and TikTok itself and
-posts there without Postiz (docs/providers/direct.md).
+posts there itself (docs/providers/direct.md).
 
 Each user brings their own developer app per platform (`./studio.sh auth youtube-app`, `meta-app`,
 `tiktok-app`). Sign-in runs through the dashboard's /oauth/<app>/callback (or a pasted redirect URL),

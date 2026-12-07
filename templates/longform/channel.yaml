@@ -23,7 +23,7 @@ video:
 budget:
   daily_usd: 4               # longer scripts cost more per story
 
-# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). YouTube only: the other
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/direct.md). YouTube only: the other
 # platforms expect vertical video.
 publish:
   timezone: UTC

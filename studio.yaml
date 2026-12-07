@@ -49,12 +49,9 @@ tts:
     language: ${ELEVENLABS_LANGUAGE:-}   # optional ISO 639-1 code sent with each request, e.g. he
     voice: ${ELEVENLABS_VOICE:-}         # voice id used when a channel has no voice.name
 
-publish:                   # docs/providers/postiz.md; slots and platforms are per channel
-  provider: ${PUBLISH_PROVIDER:-none}    # none (videos stay in storage) | postiz | fake (logs only)
+publish:                   # docs/providers/direct.md; slots and platforms are per channel
+  provider: ${PUBLISH_PROVIDER:-none}    # none (videos stay in storage) | direct | fake (logs only)
   max_attempts: 8          # a posting-service outage retries for about an hour before the story fails
-  postiz:
-    url: ${POSTIZ_URL:-}                 # backend URL incl. /api, e.g. http://host.docker.internal:4007/api
-    api_key: ${POSTIZ_API_KEY:-}
 
 notify:                    # docs/providers/notifications.md
   providers: ${NOTIFY_PROVIDERS:-}       # comma list: telegram, email (empty = no messages)

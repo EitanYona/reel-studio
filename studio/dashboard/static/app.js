@@ -242,10 +242,10 @@ function sidebar() {
 function topbar(crumbs) {
   const d = RS.data;
   const dots = (d?.services || []).map((s) => {
-    const name = s.name === "Postiz" ? "Publisher" : s.name, bad = s.state === "down", warn = s.state === "warn";
+    const name = s.name, bad = s.state === "down", warn = s.state === "warn";
     return h("button", { class: `sdot${bad ? " bad" : warn ? " warn" : ""}`, onclick: (e) => popCard(e.currentTarget,
-      h("h4", {}, bad && s.name === "Postiz" ? "Postiz isn't answering" : `${name} · ${bad ? "not working" : warn ? "stuck" : "working"}`),
-      h("p", { class: "meta" }, bad && s.name === "Postiz" ? "Nothing is lost: posts wait and try again." : s.note),
+      h("h4", {}, `${name} · ${bad ? "not working" : warn ? "stuck" : "working"}`),
+      h("p", { class: "meta" }, s.note),
       bad || warn ? [h("p", { class: "mono small" }, "./studio.sh doctor"),
         h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { navigator.clipboard?.writeText("./studio.sh doctor"); toast("Copied."); } }, "Copy command"),
           h("button", { class: "btn", onclick: () => { closePops(); refresh(); } }, "Check again"))] : null) }, h("i"), name);
@@ -300,7 +300,7 @@ function gettingStarted(d) {
     ["Turn a line on", (d.figures?.lines_on || 0) > 0, "#/floor/lines"],
     ["Watch your first video", any("ready") || any("scheduled") || any("live"), "#/floor/table"],
     ["Book a post on the calendar", any("scheduled") || any("live"), "#/calendar"],
-    ["Connect an account", !!d.postiz?.enabled || (d.needs || []).every((n) => n.kind !== "account_signed_out") && !!RS.ui.connected_once, "#/settings/connections"],
+    ["Connect an account", (d.needs || []).every((n) => n.kind !== "account_signed_out") && !!RS.ui.connected_once, "#/settings/connections"],
   ];
   if (steps.every((s) => s[1])) return null;
   return h("div", { class: "gs" }, h("div", { class: "row" }, h("b", {}, "Getting started"), h("span", { class: "dim small" }, `${steps.filter((s) => s[1]).length} of ${steps.length}`),

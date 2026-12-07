@@ -132,13 +132,11 @@ def test_platforms_and_settings_reach_the_publisher(conn, tmp_path):
 
 def test_provider_settings_speak_each_publisher():
     yt = {"title": "T", "privacy": "private", "tags": ["a"], "made_for_kids": True}
-    assert post_edit.provider_settings("youtube", yt, "postiz") == {
-        "title": "T", "type": "private", "tags": [{"value": "a", "label": "a"}], "selfDeclaredMadeForKids": "yes"}
+    assert post_edit.provider_settings("youtube", yt, "direct") == {
+        "title": "T", "privacy": "private", "tags": ["a"], "made_for_kids": True}
     tt = {"privacy": "friends", "comments": False, "duet": True}
     assert post_edit.provider_settings("tiktok", tt, "direct") == {
         "privacy_level": "MUTUAL_FOLLOW_FRIENDS", "disable_comment": True, "disable_duet": False}
-    assert post_edit.provider_settings("tiktok", tt, "postiz") == {
-        "privacy_level": "MUTUAL_FOLLOW_FRIENDS", "comment": False, "duet": True}
 
 
 def test_cli_round_trip(conn, tmp_path, monkeypatch, capsys):

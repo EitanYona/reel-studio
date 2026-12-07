@@ -20,7 +20,6 @@ Dockerfile
 compose*.yaml
 compose*.yml
 .DS_Store
-postiz.env
 .claude-bridge
 .studio-account*
 .studio-signin*

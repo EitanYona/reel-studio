@@ -5,7 +5,7 @@
 | Postgres | Stories, jobs, artifacts index, posts (slots), costs, channel on/off | `pg_dump` (below) |
 | `studio-data` volume | Scripts, audio, videos, covers (`local` storage) | `tar` of the volume (below) |
 | S3 bucket | The same files (`s3` storage) | The bucket's own versioning or replication |
-| `.env`, `postiz.env` | Secrets | A password manager |
+| `.env` | Secrets | A password manager |
 | `studio.yaml`, `channels/`, `templates/` | Config | git |
 
 Kokoro keeps no state; its model is part of its image. Back up the database and the files together: the database only indexes the files, so a database without them points at videos that no longer exist.
@@ -70,9 +70,9 @@ docker volume ls | grep studio-data
 
 With `STORAGE_PROVIDER=s3`, the files are in the bucket instead. Turn on the bucket's versioning or replication (R2, S3 and MinIO all offer them), or copy the bucket with your provider's tools.
 
-## Secrets: `.env` and `postiz.env`
+## Secrets: `.env`
 
-These files hold the database password, your Claude token or API key, and the S3, Postiz, Telegram and SMTP credentials. Keep a copy in a password manager. Do not store them next to the dumps: anyone who has both has your data and your keys.
+This file holds the database password, your Claude token or API key, and the S3, Telegram and SMTP credentials. Keep a copy in a password manager. Do not store them next to the dumps: anyone who has both has your data and your keys.
 
 If you lose `.env`, run `./setup.sh` again and paste the tokens again. The bundled Postgres keeps the password it was created with, so either put the old `POSTGRES_PASSWORD` back, or restore the dump into a fresh volume.
 
@@ -86,15 +86,6 @@ If `DATABASE_URL` points at a managed Postgres (Supabase, Neon, RDS, ...), use t
 
 ```sh
 docker run --rm postgres:16-alpine pg_dump -Fc "postgresql://user:pass@host:5432/db" > backup.dump
-```
-
-## Postiz
-
-If you run `compose.postiz.yml`, it is a separate project (`-p postiz`) with its own data. Its Postgres and uploads are in the `postiz_postgres-volume` and `postiz_postiz-uploads` volumes:
-
-```sh
-docker compose -f compose.postiz.yml -p postiz --env-file postiz.env exec -T postiz-postgres \
-  pg_dump -U postiz-user -Fc postiz-db-local > postiz.dump
 ```
 
 ## Nightly with cron

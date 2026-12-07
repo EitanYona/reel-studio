@@ -1,6 +1,6 @@
 # Architecture
 
-reel-studio is one Python package (`studio`) run in several roles, plus Postgres and an optional TTS server. There is no message broker. The only web server is the read-only status dashboard, which listens on this machine only. Postiz, when you post through it, is separate software you run yourself.
+reel-studio is one Python package (`studio`) run in several roles, plus Postgres and an optional TTS server. There is no message broker. The only web server is the read-only status dashboard, which listens on this machine only.
 
 ## Components
 
@@ -13,12 +13,12 @@ reel-studio is one Python package (`studio`) run in several roles, plus Postgres
 | **worker-tts** | `studio worker --role tts` | Voice stage: narration audio plus word timings, through the TTS provider. |
 | **worker-render** | `studio worker --role render` | Render stage: Pillow frames + ffmpeg into `final.mp4` and `cover.jpg`. |
 | **worker-publish** | `studio worker --role publish` | Publish stage: takes the channel's next free slot and schedules the video through the publish provider. Network only. |
-| **dashboard** | `studio dashboard` | Read-only status page on port 4020 (`127.0.0.1` by default, behind the studio sign-in): every video by bucket, the real post state from Postiz, worker health. Opens the database read-only ([dashboard.md](dashboard.md)). |
+| **dashboard** | `studio dashboard` | Read-only status page on port 4020 (`127.0.0.1` by default, behind the studio sign-in): every video by bucket, the post state, worker health. Opens the database read-only ([dashboard.md](dashboard.md)). |
 | **kokoro** | `kokoro` service | Local Kokoro-FastAPI TTS server (CPU). Not needed with `tts.provider: fake`. |
 | **storage** | `/data` volume or a bucket | Artifact files, addressed by key. `local` (one machine) or `s3` (any S3-compatible service). |
 | **notify** | inside every worker and the orchestrator | Messages to you on Telegram and/or email. Best effort. |
 
-Providers are pluggable and bring-your-own: `llm: anthropic | claude-code | fake`, `tts: kokoro | openai | fake`, `storage: local | s3`, `publish: none | postiz | fake`, `notify: telegram, email`. They implement the protocols in `studio/contracts.py`. Guides: [all providers](providers/README.md), [LLM](providers/llm.md), [TTS](providers/tts.md), [Postiz](providers/postiz.md), [S3](providers/s3.md), [notifications](providers/notifications.md).
+Providers are pluggable and bring-your-own: `llm: anthropic | claude-code | fake`, `tts: kokoro | openai | fake`, `storage: local | s3`, `publish: none | direct | fake`, `notify: telegram, email`. They implement the protocols in `studio/contracts.py`. Guides: [all providers](providers/README.md), [LLM](providers/llm.md), [TTS](providers/tts.md), [Direct Connect](providers/direct.md), [S3](providers/s3.md), [notifications](providers/notifications.md).
 
 ## How a story moves
 

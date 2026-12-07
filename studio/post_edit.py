@@ -144,29 +144,24 @@ def set_settings(conn, storage, row: dict[str, Any], platform: str, values: dict
 
 
 def provider_settings(platform: str, plain: dict[str, Any], provider: str) -> dict[str, Any]:
-    """The plain settings in each publisher's own keys (Postiz's API, or our Direct Connect)."""
+    """The plain settings in Direct Connect's own keys."""
     s: dict[str, Any] = {}
-    postiz = "postiz" in provider.lower()
     if platform == "youtube":
         if plain.get("title"):
             s["title"] = plain["title"]
         if plain.get("privacy"):
-            s["type" if postiz else "privacy"] = plain["privacy"]
+            s["privacy"] = plain["privacy"]
         if plain.get("tags"):
-            s["tags"] = [{"value": t, "label": t} for t in plain["tags"]] if postiz else list(plain["tags"])
+            s["tags"] = list(plain["tags"])
         if plain.get("made_for_kids") is not None:
-            s["selfDeclaredMadeForKids" if postiz else "made_for_kids"] = (
-                ("yes" if plain["made_for_kids"] else "no") if postiz else bool(plain["made_for_kids"]))
+            s["made_for_kids"] = bool(plain["made_for_kids"])
     elif platform == "tiktok":
         if plain.get("privacy"):
             s["privacy_level"] = TT_PRIVACY[plain["privacy"]]
         for k in ("comments", "duet", "stitch"):
             if plain.get(k) is not None:
-                if postiz:
-                    s["comment" if k == "comments" else k] = bool(plain[k])
-                else:
-                    s["disable_comment" if k == "comments" else f"disable_{k}"] = not plain[k]
-    elif platform == "facebook" and plain.get("title") and not postiz:
+                s["disable_comment" if k == "comments" else f"disable_{k}"] = not plain[k]
+    elif platform == "facebook" and plain.get("title"):
         s["title"] = plain["title"]
     return s
 

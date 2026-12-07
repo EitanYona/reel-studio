@@ -3,7 +3,7 @@
 Every command takes --json: stdout then gets exactly one JSON object ({"ok": true, ...} or
 {"ok": false, "error": ..., "hint": ...}); logs go to stderr. Commands are split over
 cli_setup (init, auth, host verbs), cli_channels (channel, looks, topics, preview, export),
-cli_ops (status, doctor, publish) and cli_help.
+cli_ops (status, doctor) and cli_help.
 """
 from __future__ import annotations
 

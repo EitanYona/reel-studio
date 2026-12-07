@@ -475,7 +475,7 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
                 "bot": "my_studio_bot", "expires_at": "2026-12-05T12:15:00Z"}
     if name == "telegram_wait":
         return {"ok": True, "linked": True, "chat": "Me"}
-    return {"ok": True}          # init, postiz_*
+    return {"ok": True}          # init and the rest
 
 
 def job(name: str, params: Dict[str, Any], spec: actions.Spec) -> Callable[[Callable[[str], None]], Dict[str, Any]]:

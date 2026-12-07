@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import logging
+from datetime import timezone
 from typing import Any
 
 from studio.contracts import ProviderError, PublishRequest, PublishResult
 
-from .publish_postiz import utc_iso
-
 log = logging.getLogger(__name__)
+
+
+def utc_iso(when) -> str:
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 class FakePublisher:

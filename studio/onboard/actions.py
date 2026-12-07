@@ -251,7 +251,6 @@ TERMINAL_AUTH = {
     "claude_new": (["auth", "claude", "--create"], "CLAUDE_CODE_OAUTH_TOKEN", "Claude sign-in"),
     "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
-    "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),
     "telegram": (["auth", "telegram"], "TELEGRAM_BOT_TOKEN", "Telegram bot token"),
     "meta": (["auth", "meta-app"], "META_APP_SECRET", "Meta App ID and App Secret"),
     "youtube": (["auth", "youtube-app"], "YOUTUBE_CLIENT_SECRET", "Google client id and secret"),
@@ -259,13 +258,6 @@ TERMINAL_AUTH = {
 }
 TERMINAL_WAIT = 15 * 60        # seconds the chat waits for a key typed in a new Terminal window
 _terminal_lock = threading.Lock()
-
-
-def web_url(p: Dict[str, Any]) -> str:
-    url = str(p.get("url") or "").strip()
-    if not re.match(r"^https?://[\w.-]+(:\d+)?(/[\w./-]*)?$", url):
-        raise ValueError("that is not a web address")
-    return url
 
 
 def _applescript_str(text: str) -> str:
@@ -556,8 +548,6 @@ def key_params(p: Dict[str, Any]) -> Tuple[str, List[str]]:
         if not LANGUAGE.match(lang):
             raise ValueError("bad language")
         extra = ["--language", lang.split("-")[0]]
-    if which == "postiz":
-        extra = ["--url", web_url(p)]
     return which, extra
 
 
@@ -729,7 +719,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio(*argv), parse=sample_rows)
     if name == "channel_on":
         return Spec(studio("channel", "on", slug(p)))
-    # -- go live (12): accounts connected directly, or Postiz while publishing is not direct
+    # -- go live (12): accounts connected directly
     if name == "account_list":
         return Spec(studio("account", "list"))
     if name == "account_connect":
@@ -754,15 +744,6 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(studio("account", "pick", account_id(p, "pending"), rid))
     if name == "account_assign":
         return Spec(studio("account", "assign", account_id(p), *slugs(p)))
-    if name == "postiz_bundled":
-        return Spec(studio("publish", "connect", "--bundled"))
-    if name == "postiz_start":
-        if not (root / "postiz.env").is_file():
-            raise ValueError("the bundled Postiz is not configured")
-        return Spec(["docker", "compose", "-f", "compose.postiz.yml", "-p", "postiz", "--env-file", "postiz.env",
-                     "up", "-d"])
-    if name == "postiz_own":      # the address only; the key goes in through key_in_terminal
-        return Spec(studio("publish", "connect", "--url", web_url(p)))
     # -- updates on Telegram (12b); the bot token goes in through key_in_terminal which=telegram
     if name == "notify_status":
         return Spec(studio("notify", "status"))

@@ -58,8 +58,6 @@ x-studio: &studio
     S3_PREFIX: ${S3_PREFIX:-}
     S3_ADDRESSING_STYLE: ${S3_ADDRESSING_STYLE:-path}
     PUBLISH_PROVIDER: ${PUBLISH_PROVIDER:-none}
-    POSTIZ_URL: ${POSTIZ_URL:-}
-    POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
     NOTIFY_PROVIDERS: ${NOTIFY_PROVIDERS:-}
     # anonymous usage counts (docs/telemetry.md); STUDIO_TELEMETRY=0 turns them off
     STUDIO_INSTALL_ID: ${STUDIO_INSTALL_ID:-}
@@ -76,8 +74,7 @@ x-studio: &studio
     SMTP_FROM: ${SMTP_FROM:-}
     SMTP_TLS: ${SMTP_TLS:-starttls}
     NOTIFY_EMAIL_TO: ${NOTIFY_EMAIL_TO:-}
-    DASHBOARD_POSTIZ_REFRESH: ${DASHBOARD_POSTIZ_REFRESH:-300}
-  # lets the stack reach services on the host, e.g. Postiz from compose.postiz.yml
+  # lets the stack reach services on the host
   extra_hosts:
     - "host.docker.internal:host-gateway"
   restart: unless-stopped

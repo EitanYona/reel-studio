@@ -2,7 +2,7 @@
 
 Self-hosted pipeline that turns a list of topics into narrated short videos (9:16, ready for Reels, Shorts and TikTok). An LLM writes and reviews the script, a TTS engine voices it, and a Pillow + ffmpeg renderer cuts the video with word-timed captions. Everything runs in Docker on your own machine, with Postgres as the only moving part between steps. You bring your own model keys; nothing is sent anywhere else.
 
-**Status: v0.1.** It works end to end, including scheduling posts through Postiz. Interfaces may still change before 1.0. The database schema only ever grows ([upgrading](docs/upgrading.md)).
+**Status: v0.1.** It works end to end. Interfaces may still change before 1.0. The database schema only ever grows ([upgrading](docs/upgrading.md)).
 
 ## How it works
 
@@ -20,7 +20,7 @@ flowchart LR
     S --> P
     L -.-> A[[LLM provider<br/>anthropic, claude-code or fake]]
     V -.-> K[[TTS provider<br/>kokoro, elevenlabs, openai or fake]]
-    P -.-> Z[[publish provider<br/>none, postiz or fake]]
+    P -.-> Z[[publish provider<br/>none, direct or fake]]
     L & V & R & P -.-> N[[notify<br/>telegram, email]]
     L & V & R & P -->|job done, advance story| PG
 ```
@@ -61,9 +61,9 @@ git clone <this repo> reel-studio && cd reel-studio
 
 **On a new install, always start with `./setup.sh`.** It is the onboarding: the channel questions come before the stack starts. `./studio.sh up` refuses to start a fresh install until setup has run once (or a channel other than the shipped `demo` exists), and says so. `docker compose up` does not check this, so use it only after setup. To start without onboarding on purpose, run `./studio.sh up --onboarded`.
 
-`setup.sh --terminal` asks four things with arrow-key menus (Esc goes back one question; the narrator's language, which Claude you use, which voice, bundled or your own Postgres), generates every password and connection string and writes `.env` (readable only by you). With a Claude subscription and Claude Code on this machine you sign in through the browser and setup picks up the token by itself, then clears the screen so the token is not left there; otherwise you paste the token or API key once (for ElevenLabs, setup opens its key page and picks the key up when you click Copy there; an OpenAI-compatible voice asks for its key). Kokoro, the free bundled voice, speaks English only; for Hebrew or another language setup offers ElevenLabs (your own account and key) or an OpenAI-compatible voice, and every script, caption and topic is written in that language. Then come optional questions (all default to no): publishing through Postiz, an S3 bucket, Telegram messages.
+`setup.sh --terminal` asks four things with arrow-key menus (Esc goes back one question; the narrator's language, which Claude you use, which voice, bundled or your own Postgres), generates every password and connection string and writes `.env` (readable only by you). With a Claude subscription and Claude Code on this machine you sign in through the browser and setup picks up the token by itself, then clears the screen so the token is not left there; otherwise you paste the token or API key once (for ElevenLabs, setup opens its key page and picks the key up when you click Copy there; an OpenAI-compatible voice asks for its key). Kokoro, the free bundled voice, speaks English only; for Hebrew or another language setup offers ElevenLabs (your own account and key) or an OpenAI-compatible voice, and every script, caption and topic is written in that language. Then come optional questions (all default to no): an S3 bucket, Telegram messages.
 
-When you start reel-studio, the stack starts in the background (with `studio doctor`) while setup asks about your first channel: what it is about, your idea for it in your own words (how the videos should feel, what a viewer gets, videos you like), who it is for, whether it is a series made season by season told by a narrator, by the characters talking to each other in their own voices, or both (Claude writes each season's bible: cast, places, rules, every episode's beats, optionally built on a bible you already have, and you approve it before anything is made) or standalone Reels, what it makes and how often, and how it looks (a built-in look, with a sample of each in `previews/looks/`, or a Claude skill). The time zone comes from your computer. Setup then creates the channel, and Claude searches the web for what is trending in the niche now: news, Shorts and TikTok trends, searches and Reddit threads from the last thirty days. It proposes 3 first topics, most of them riding a current trend, each with a reason, and you keep them, swap one or ask for 3 others. Setup adds 7 more, and from then on the stack keeps 10 unused topics in the bank by itself, researching the trends again when it refills. Claude writes a sample script for one of them, in the structure every video follows: a hook that opens on a problem, the turn, a payoff that loops back, and no call to action. Then setup asks *Start making videos now?* (default yes). The first video starts right away. Without Postiz, finished videos are kept and you fetch them with `./studio.sh export`. If you already have channels, setup asks whether to add another. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones. Questions and answers: [docs/install.md](docs/install.md#setup).
+When you start reel-studio, the stack starts in the background (with `studio doctor`) while setup asks about your first channel: what it is about, your idea for it in your own words (how the videos should feel, what a viewer gets, videos you like), who it is for, whether it is a series made season by season told by a narrator, by the characters talking to each other in their own voices, or both (Claude writes each season's bible: cast, places, rules, every episode's beats, optionally built on a bible you already have, and you approve it before anything is made) or standalone Reels, what it makes and how often, and how it looks (a built-in look, with a sample of each in `previews/looks/`, or a Claude skill). The time zone comes from your computer. Setup then creates the channel, and Claude searches the web for what is trending in the niche now: news, Shorts and TikTok trends, searches and Reddit threads from the last thirty days. It proposes 3 first topics, most of them riding a current trend, each with a reason, and you keep them, swap one or ask for 3 others. Setup adds 7 more, and from then on the stack keeps 10 unused topics in the bank by itself, researching the trends again when it refills. Claude writes a sample script for one of them, in the structure every video follows: a hook that opens on a problem, the turn, a payoff that loops back, and no call to action. Then setup asks *Start making videos now?* (default yes). The first video starts right away. Without a publisher, finished videos are kept and you fetch them with `./studio.sh export`. If you already have channels, setup asks whether to add another. Run it again any time to change your choices, or `./setup.sh --services` to change only the optional ones. Questions and answers: [docs/install.md](docs/install.md#setup).
 
 The first start builds the image and pulls Kokoro (TTS), which takes a minute or two to load its model. After pulling an update, run `docker compose up -d --build` again so the image is rebuilt ([docs/upgrading.md](docs/upgrading.md)).
 
@@ -115,7 +115,7 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 | `PUBLISH_PROVIDER` | What happens |
 |---|---|
 | `none` (default) | Nothing is posted; videos stay in storage. |
-| `postiz` | Schedules the post in your own [Postiz](https://docs.postiz.com). Setup: [docs/providers/postiz.md](docs/providers/postiz.md). |
+| `direct` | Posts through your own app on each platform (YouTube, Instagram, Facebook, TikTok). Setup: [docs/providers/direct.md](docs/providers/direct.md). |
 | `fake` | Takes a slot and logs it, posts nothing. For tests. |
 
 `studio status` lists the next posts.
@@ -123,7 +123,7 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 ## Dashboard
 
 A read-only status page at **http://localhost:4020**: for every channel, what is up next, in production, ready,
-scheduled and live, what needs attention, and whether each post really went out in Postiz. It starts with the stack.
+scheduled and live, and what needs attention. It starts with the stack.
 You sign in with your studio account (a sign-in lasts 24 hours), and it listens on this machine only (`127.0.0.1`).
 Details: [docs/dashboard.md](docs/dashboard.md#signing-in).
 
@@ -137,7 +137,7 @@ Reel Studio sends anonymous counts to PostHog (installs, setup steps, pages and 
 
 ## Configuration
 
-- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and optional Postiz, S3, Telegram and SMTP values). See [.env.example](.env.example).
+- `.env`: secrets and per-machine values only (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and optional S3, Telegram and SMTP values). See [.env.example](.env.example).
 - `studio.yaml`: providers, models, worker timing, publishing, notifications, daily budget. `${VAR}` and `${VAR:-default}` are expanded from the environment.
 - `channels/<slug>/channel.yaml`: one folder per channel, with its voice, look, topics, posting slots, budget and pipeline.
 
@@ -208,7 +208,7 @@ In Docker, prefix with `docker compose run --rm orchestrator` (the image's entry
 | [Backup and restore](docs/backup.md) | Postgres, the video volume, secrets |
 | [Providers](docs/providers/README.md) | LLM, TTS, storage, publishing, notifications |
 | [Configuration](docs/configuration.md) | Every setting with its default |
-| [Dashboard](docs/dashboard.md) | The status page: buckets, the Postiz check, settings |
+| [Dashboard](docs/dashboard.md) | The status page: buckets, settings |
 | [Architecture](docs/architecture.md) | Queue, stages, slots, budgets, agent workspace, health |
 | [Several machines](docs/multi-machine.md) | Workers on more than one host |
 | [Usage counts](docs/telemetry.md) | The anonymous events sent to PostHog, and how to turn them off |
@@ -217,12 +217,10 @@ There are no prebuilt images: build from the `Dockerfile` (`docker compose up -d
 
 ## What's next
 
-More providers behind the existing interfaces (`studio/contracts.py`): more publishers next to Postiz, more TTS engines. Suggest one in an issue ([CONTRIBUTING.md](CONTRIBUTING.md)).
+More providers behind the existing interfaces (`studio/contracts.py`): more publishers, more TTS engines. Suggest one in an issue ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Licence
 
 [GNU AGPL-3.0](LICENSE). You can use, change and self-host reel-studio. If you run a modified version as a service for others, you must publish your changes under the same licence.
 
 Bundled third-party tools keep their own terms: Kokoro-FastAPI (Apache-2.0) runs as a separate container, and the Docker image installs the Claude Code CLI at build time under Anthropic's terms.
-
-Postiz (AGPL-3.0) is separate software that you run yourself. reel-studio only calls its public HTTP API. The optional `compose.postiz.yml` only pulls its official, unmodified image (and the databases it needs).

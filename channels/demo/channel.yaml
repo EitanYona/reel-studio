@@ -22,7 +22,7 @@ video:
 budget:
   daily_usd: 3               # this channel's LLM spend per day; the install-wide cap is limits.daily_budget_usd
 
-# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). Without a publisher the video
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/direct.md). Without a publisher the video
 # just stays in storage. A finished video takes the next free slot within days_ahead days.
 publish:
   timezone: Europe/London

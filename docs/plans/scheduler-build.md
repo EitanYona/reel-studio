@@ -25,7 +25,7 @@ Differences from the plan below, decided while building:
 
 ## Goal
 
-Post times belong to reel-studio, not to Postiz. A finished video is **booked** into a slot in our
+Post times belong to reel-studio, not to the old scheduler. A finished video is **booked** into a slot in our
 database; a **poster** hands it to the publisher when its time comes. Until then anything can change it:
 the CLI, the dashboard later, or the user's Claude Code through the CLI (never a browser).
 
@@ -33,8 +33,8 @@ the CLI, the dashboard later, or the user's Claude Code through the CLI (never a
 
 - The `publish` stage (`stages.publish`) takes the next free slot (`_take_slot`, race-safe through
   `unique (channel, slot_at)`) and immediately calls `Publisher.publish`, which schedules the post in
-  Postiz. `posts.ref` set = scheduled. The story is then done.
-- So a post can't be moved, held or unscheduled: Postiz already has it.
+  the old scheduler. `posts.ref` set = scheduled. The story is then done.
+- So a post can't be moved, held or unscheduled: the old scheduler already has it.
 - Readers of `posts`: `cli_ops.cmd_status` (next posts), `dashboard/status.py` (Scheduled column,
   series view, video panel), `_wait_for_previous_episode` (series order).
 
@@ -65,7 +65,7 @@ create table changes (                     -- every change to a post: the log an
 );
 ```
 
-Per-platform rows (`post_targets`) and accounts come with Direct Connect (phase 10); while Postiz is
+Per-platform rows (`post_targets`) and accounts come with Direct Connect (phase 10); while the old scheduler is
 the only backend, one post = one handoff, as today.
 
 ### 2. The `publish` stage books, it doesn't post
@@ -83,7 +83,7 @@ the only backend, one post = one handoff, as today.
 `studio/scheduler.py: run_due(conn, settings, channels, publisher, now)`:
 
 - Picks `scheduled` posts whose `slot_at - handoff` has passed (`publish.handoff_minutes`, default
-  10 for Postiz: Postiz still schedules the exact minute) and `run_after` is null or past;
+  10 for the old scheduler: the old scheduler still schedules the exact minute) and `run_after` is null or past;
   `for update skip locked`, so two posters never take the same post.
 - Builds the `PublishRequest` from the story's artifacts (same as today) and calls the publisher with
   `when = slot_at` (or now + 1 min if the slot is already past).
@@ -114,7 +114,7 @@ Rules for every write command:
 - `--dry-run` prints what would change and changes nothing.
 - `--by claude|you` (default `you`) is recorded in `changes`; the skill tells Claude Code to pass
   `--by claude`.
-- Only `ready` and `scheduled` posts can change. A `handed` post is Postiz's now: the error says so.
+- Only `ready` and `scheduled` posts can change. A `handed` post is the old scheduler's now: the error says so.
 - Every change is one transaction with its `changes` row.
 
 ### 5. Claude Code skill

@@ -4,9 +4,9 @@ Buckets (docs/dashboard.md):
   upnext       a topic in the channel's topic file with no story yet
   production   an active story without a finished video
   ready        a finished video with no scheduled post (waiting for a slot, or publishing is off)
-  scheduled    a post Postiz accepted whose slot is ahead, nothing published yet
-  live         a post published on at least one platform (or, without a Postiz answer, its slot passed)
-  attention    parked or failed stories, failed or late posts, stalled queues, channels out of topics
+  scheduled    a post handed to the publisher whose slot is ahead
+  live         a post whose slot has passed
+  attention    parked or failed stories, stalled queues, channels out of topics
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from studio.config import channel_view
 
 RECENT = timedelta(days=7)          # parked, failed and unposted videos older than this drop off
 LIVE_WINDOW = timedelta(hours=24)   # "Live" shows posts of the last 24 hours
-LATE = timedelta(minutes=15)        # queued in Postiz this long after its slot: late
 STALLED = timedelta(minutes=10)     # jobs ready this long with no worker taking them: stalled
 TOPICS_SHOWN = 10
 ACTIVITY_WINDOW = timedelta(hours=24)   # the factory log: job events of the last day
@@ -144,30 +143,18 @@ def _job_state(job: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def _platforms(post: dict[str, Any], snap: dict[str, Any]) -> list[dict[str, Any]]:
-    states, postiz_ok = snap.get("posts") or {}, bool(snap.get("ok"))
-    # Postiz's list only proves a post is gone when it covers the slot and was read after the
-    # post was scheduled; otherwise an unseen id is just not checked yet (next refresh).
-    rng, checked, slot, sent = snap.get("range"), snap.get("checked"), post.get("slot_at"), post.get("posted_at")
-    covered = ((rng is None or slot is None or rng[0] <= slot <= rng[1])
-               and (checked is None or sent is None or sent <= checked))
+def _platforms(post: dict[str, Any]) -> list[dict[str, Any]]:
+    """The platforms a handed post went to, from the publisher's answer in posts.detail."""
     detail = post.get("detail") or {}
     ids = [i for i in str(post.get("ref") or "").split(",") if i and i != "None"]
     integs = detail.get("integrations") or []
     out = []
     for n, pid in enumerate(ids):
         integ = integs[n] if n < len(integs) and isinstance(integs[n], dict) else {}
-        seen = states.get(pid)
-        ident = (seen or {}).get("platform") or integ.get("platform")
+        ident = integ.get("platform")
         label = platform_label(ident)
-        if seen:
-            state, error, url = seen["state"], seen.get("error"), seen.get("url")
-        elif postiz_ok and covered:
-            state, error, url = "missing", "Postiz has no post with this id (deleted there?)", None
-        else:
-            state, error, url = "unknown", None, None
         out.append({"label": label, "name": PLATFORM_NAMES.get(label, ident or label), "post_id": pid,
-                    "state": state, "error": error, "url": url})
+                    "state": "unknown", "error": None, "url": None})
     if not ids and post.get("slot_at"):
         out = [{"label": platform_label(i.get("platform")), "name": i.get("name") or i.get("platform"),
                 "post_id": None, "state": "unknown", "error": None, "url": None} for i in integs]
@@ -188,7 +175,7 @@ def _booked(ch: dict[str, Any] | None, story: dict[str, Any]) -> list[dict[str, 
 # ---------- the overview ----------
 
 def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str, dict[str, Any]],
-             scripts: Scripts, postiz: Any, now: datetime | None = None,
+             scripts: Scripts, now: datetime | None = None,
              kokoro: dict[str, Any] | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     rows = [dict(r) for r in conn.execute(
@@ -214,10 +201,6 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
                               " group by story_id", (ids,)):
             costs[c["story_id"]] = float(c["usd"])
 
-    slots = [r["slot_at"] for r in rows if r["ref"] and r["slot_at"]]
-    snap = postiz.snapshot(min(slots), max(slots)) if slots else postiz.snapshot(None, None)
-    postiz_ok = bool(snap["ok"])
-
     out: dict[str, list[dict[str, Any]]] = {k: [] for k in
                                             ("attention", "production", "ready", "scheduled", "live")}
     for r in rows:
@@ -237,28 +220,13 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
             continue
 
         if r["ref"]:
-            plats = _platforms(r, snap)
+            plats = _platforms(r)
             item = dict(base, slot_at=_iso(r["slot_at"]), platforms=plats)
-            published = any(p["state"] == "published" for p in plats)
-            pending = any(p["state"] in ("queued", "unknown", "draft") for p in plats)
-            passed = r["slot_at"] <= now
-            if published or (passed and not postiz_ok and pending):
+            if r["slot_at"] <= now:
                 if r["slot_at"] >= now - LIVE_WINDOW:
                     out["live"].append(item)
-            elif pending or not plats:
-                out["scheduled"].append(item)     # also just past its slot, while Postiz posts it
-            for p in plats:
-                if p["state"] == "failed":
-                    out["attention"].append(dict(base, kind="post_failed", platform=p["name"],
-                                                 reason=p["error"] or "Postiz marked the post as failed.",
-                                                 when=_iso(r["slot_at"])))
-                elif p["state"] == "missing":
-                    out["attention"].append(dict(base, kind="post_missing", platform=p["name"],
-                                                 reason=p["error"], when=_iso(r["slot_at"])))
-                elif p["state"] == "queued" and r["slot_at"] < now - LATE:
-                    out["attention"].append(dict(base, kind="post_late", platform=p["name"],
-                                                 reason="Its slot has passed and Postiz has not posted it yet.",
-                                                 when=_iso(r["slot_at"])))
+            else:
+                out["scheduled"].append(item)
             continue
 
         if r["post_status"] == "scheduled" and r["slot_at"]:     # booked, still ours (studio/scheduler.py)
@@ -300,7 +268,7 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
     on = {s: bool(flags.get(s, c.get("enabled"))) for s, c in channels.items()}
     upnext, topic_warnings = _upnext(conn, settings, channels, on)
     out["attention"] += topic_warnings
-    services, stalled = _services(conn, settings, now, snap, kokoro)
+    services, stalled = _services(conn, settings, now, kokoro)
     out["attention"] += stalled
 
     titles = {v["id"]: v["title"] for k in ("production", "ready", "scheduled", "live", "attention")
@@ -312,7 +280,6 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
         "activity": _activity(conn, channels, now, titles),
         "spend": {"today": round(pipeline.cost_today(conn), 4),
                   "budget": float(budget) if budget not in (None, "") else None},
-        "postiz": {k: snap[k] for k in ("enabled", "ok", "checked_at", "error")},
         "services": services,
         "upnext": upnext,
         **out,
@@ -469,7 +436,7 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
     return groups, warnings
 
 
-def _services(conn: psycopg.Connection, settings: dict[str, Any], now: datetime, snap: dict[str, Any],
+def _services(conn: psycopg.Connection, settings: dict[str, Any], now: datetime,
               kokoro: dict[str, Any] | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rows = {r["role"]: dict(r) for r in conn.execute(
         "select role, count(*) filter (where status = 'running') as running,"
@@ -500,18 +467,13 @@ def _services(conn: psycopg.Connection, settings: dict[str, Any], now: datetime,
     if kokoro is not None:
         services.append({"name": "Kokoro", "state": "ok" if kokoro.get("ok") else "down",
                          "note": "up" if kokoro.get("ok") else (kokoro.get("error") or "not answering")})
-    if snap.get("enabled"):
-        ok = snap.get("ok")
-        services.append({"name": "Postiz", "state": "down" if ok is False else "ok",
-                         "note": "up" if ok else "not checked yet (nothing scheduled)" if ok is None
-                         else "status unavailable"})
     return services, stalled
 
 
 # ---------- one video ----------
 
 def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str, dict[str, Any]],
-          scripts: Scripts, postiz: Any, story_id: int, now: datetime | None = None) -> dict[str, Any] | None:
+          scripts: Scripts, story_id: int, now: datetime | None = None) -> dict[str, Any] | None:
     now = now or datetime.now(timezone.utc)
     s = conn.execute("select s.*, p.id as post_id, p.slot_at, p.ref, p.detail, p.posted_at, p.created_at as reserved_at, p.status as post_status"
                      " from stories s left join posts p on p.story_id = s.id where s.id = %s",
@@ -569,14 +531,11 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
                                      (now if t.get("status") == "running" else None)),
                       "attempts": t.get("attempts") or 0, "error": t.get("last_error") or None})
 
-    snap = postiz.snapshot(s["slot_at"], s["slot_at"]) if s["ref"] else postiz.snapshot(None, None)
-    plats = _platforms(s, snap) if s["ref"] else []
+    plats = _platforms(s) if s["ref"] else []
     if s["status"] in ("parked", "failed"):
         bucket = "attention"
     elif s["ref"]:
-        bucket = ("live" if any(p["state"] == "published" for p in plats)
-                  or (s["slot_at"] <= now and not snap["ok"]) else
-                  "attention" if any(p["state"] in ("failed", "missing") for p in plats) else "scheduled")
+        bucket = "live" if s["slot_at"] <= now else "scheduled"
     elif s["post_status"] == "scheduled" and s["slot_at"]:
         bucket = "scheduled"
         plats = _booked(ch, s)
@@ -599,7 +558,7 @@ def video(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[str
         "seconds": ((video_art or {}).get("meta") or {}).get("seconds"),
         "caption": ((script.get("caption") or "").strip() + ("\n\n" + tags if tags else "")).strip() or None,
         "slot_at": _iso(s["slot_at"]), "reserved_at": _iso(s.get("reserved_at")), "posted_at": _iso(s["posted_at"]),
-        "platforms": plats, "postiz": {k: snap[k] for k in ("enabled", "ok", "checked_at", "error")},
+        "platforms": plats,
         "steps": steps, "job": job, "cost": round(sum(stage_costs.values()), 4),
         "script": {"hook": script.get("hook"), "lines": [
             {k: str(ln.get(k) or "") for k in ("speaker", "say", "screen")}

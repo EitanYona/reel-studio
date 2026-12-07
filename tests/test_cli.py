@@ -64,24 +64,24 @@ def test_init_writes_private_env_and_reports_missing(repo, capsys):
 
 
 def test_init_again_adds_only_missing_and_never_changes_values(repo, capsys):
-    run(capsys, "init", "--llm", "fake", "--publish", "postiz")
+    run(capsys, "init", "--llm", "fake", "--publish", "fake")
     text = (repo / ".env").read_text().replace("TTS_PROVIDER=kokoro\n", "") + "MY_OWN=1\n"
     (repo / ".env").write_text(text)
     rc, data, cap = run(capsys, "init", "--json")             # nothing named: only what is missing
     assert rc == 0 and data["written"] == ["TTS_PROVIDER"] and data["kept"] == []
     env = envfile.read(repo / ".env")
-    assert env["LLM_PROVIDER"] == "fake" and env["PUBLISH_PROVIDER"] == "postiz" and env["MY_OWN"] == "1"
+    assert env["LLM_PROVIDER"] == "fake" and env["PUBLISH_PROVIDER"] == "fake" and env["MY_OWN"] == "1"
     rc, data, _ = run(capsys, "init", "--json")
-    assert data["written"] == [] and [m["key"] for m in data["missing"]][0] == "POSTIZ_API_KEY"
+    assert data["written"] == [] and data["missing"] == []
 
 
 def test_init_with_a_named_provider_switches_to_it(repo, capsys):
-    run(capsys, "init", "--llm", "fake", "--tts", "elevenlabs", "--publish", "postiz")
+    run(capsys, "init", "--llm", "fake", "--tts", "elevenlabs", "--publish", "fake")
     pw = envfile.read(repo / ".env")["POSTGRES_PASSWORD"]
     rc, data, _ = run(capsys, "init", "--llm", "anthropic", "--json")   # e.g. from the fake LLM to Claude
     env = envfile.read(repo / ".env")
     assert rc == 0 and data["written"] == ["LLM_PROVIDER"] and env["LLM_PROVIDER"] == "anthropic"
-    assert env["TTS_PROVIDER"] == "elevenlabs" and env["PUBLISH_PROVIDER"] == "postiz"   # not named: kept
+    assert env["TTS_PROVIDER"] == "elevenlabs" and env["PUBLISH_PROVIDER"] == "fake"   # not named: kept
     assert env["POSTGRES_PASSWORD"] == pw
 
 
@@ -161,16 +161,13 @@ def test_auth_refuses_non_tty_and_needs_env_file(repo, capsys, monkeypatch):
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in envfile.read(repo / ".env")
 
 
-def test_auth_telegram_postiz_openai_s3(repo, capsys, monkeypatch):
+def test_auth_telegram_openai_s3(repo, capsys, monkeypatch):
     run(capsys, "init", "--llm", "fake")
     monkeypatch.setenv("T", BOT_TOKEN)
     rc, data, _ = run(capsys, "auth", "telegram", "--from-env", "T", "--json")
     assert rc == 0 and data["next"] == "./studio.sh notify telegram link --start"   # chat id optional now
     (repo / ".env").write_text((repo / ".env").read_text() + "NOTIFY_PROVIDERS=email\n")
     assert run(capsys, "auth", "telegram", "--from-env", "T", "--chat-id", "123456789")[0] == 0
-    monkeypatch.setenv("P", "postiz-key-" + "x" * 20)
-    rc, data, _ = run(capsys, "auth", "postiz", "--from-env", "P", "--json")
-    assert rc == 0 and any("host.docker.internal" in w for w in data["warnings"])
     monkeypatch.setenv("O", "sk-" + "o" * 40)
     assert run(capsys, "auth", "openai", "--from-env", "O", "--base-url", "http://tts.local:8000/v1")[0] == 0
     monkeypatch.setenv("S", "s3-secret-" + "s" * 20)
@@ -179,7 +176,6 @@ def test_auth_telegram_postiz_openai_s3(repo, capsys, monkeypatch):
     assert run(capsys, "auth", "s3", "--from-env", "S", "--bucket", "b", "--access-key-id", "id")[0] == 0
     env = envfile.read(repo / ".env")
     assert env["NOTIFY_PROVIDERS"] == "email,telegram" and env["TELEGRAM_CHAT_ID"] == "123456789"
-    assert env["PUBLISH_PROVIDER"] == "postiz" and env["POSTIZ_URL"] == cli_setup.POSTIZ_LOCAL_URL
     assert env["TTS_PROVIDER"] == "openai" and env["OPENAI_BASE_URL"] == "http://tts.local:8000/v1"
     assert env["STORAGE_PROVIDER"] == "s3" and env["S3_BUCKET"] == "b"
     rc, data, _ = run(capsys, "auth", "status", "--json")
@@ -248,7 +244,7 @@ def test_help_json_lists_every_command_with_transport(repo, capsys):
     cmds = {c["command"]: c for c in data["commands"]}
     for name in ("init", "auth claude", "auth status", "up", "down", "detect", "channel create",
                  "channel show", "channel list", "looks preview", "topics generate", "topics add",
-                 "preview", "export", "publish connect", "publish status", "status", "doctor",
+                 "preview", "export", "status", "doctor",
                  "help", "run-once", "story add", "migrate"):
         assert name in cmds, name
         assert cmds[name]["summary"]
@@ -343,25 +339,6 @@ def test_topics_add_list_generate(repo, capsys):
     assert data["count"] == 5 and data["file"] == "channels/space/topics.txt"
     rc, data, _ = run(capsys, "topics", "list", "nope", "--json")
     assert rc == 1 and "unknown channel" in data["error"]
-
-
-def test_publish_connect_bundled_writes_postiz_env(repo, capsys, monkeypatch):
-    from studio import cli_ops
-
-    def no_postiz(*a):
-        raise OSError("down")
-    monkeypatch.setattr(cli_ops, "_postiz_get", no_postiz)
-    run(capsys, "init", "--llm", "fake")
-    rc, data, _ = run(capsys, "publish", "connect", "--bundled", "--json")
-    assert rc == 0 and sorted(data["postiz_env_written"]) == ["POSTIZ_DB_PASSWORD", "POSTIZ_JWT_SECRET",
-                                                               "POSTIZ_PUBLIC_URL"]
-    assert (repo / "postiz.env").stat().st_mode & 0o777 == 0o600
-    assert envfile.read(repo / ".env")["POSTIZ_URL"] == cli_setup.POSTIZ_LOCAL_URL
-    assert data["check"]["url"] == cli_setup.POSTIZ_LOCAL_URL and data["check"]["key_set"] is False
-    assert data["next"] == "./studio.sh auth postiz" and len(data["steps"]) == 5
-    secret = envfile.read(repo / "postiz.env")["POSTIZ_JWT_SECRET"]
-    rc, data, _ = run(capsys, "publish", "connect", "--bundled", "--json")
-    assert data["postiz_env_written"] == [] and envfile.read(repo / "postiz.env")["POSTIZ_JWT_SECRET"] == secret
 
 
 def test_init_force_keeps_your_own_database(repo, capsys):

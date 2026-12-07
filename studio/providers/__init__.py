@@ -13,7 +13,7 @@ LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
 TTS_PROVIDERS = ("kokoro", "openai", "elevenlabs", "fake")
 STORAGE_PROVIDERS = ("local", "s3")
 AGENT_PROVIDERS = ("claude-code", "fake")
-PUBLISH_PROVIDERS = ("none", "postiz", "direct", "fake")
+PUBLISH_PROVIDERS = ("none", "direct", "fake")
 NOTIFY_PROVIDERS = ("telegram", "email")
 
 
@@ -108,9 +108,6 @@ def make_publisher(settings: dict[str, Any]) -> Publisher | None:
     if not (settings.get("publish") or {}).get("provider"):
         return None
     name, conf = _pick(settings, "publish", PUBLISH_PROVIDERS)
-    if name == "postiz":
-        from .publish_postiz import PostizPublisher
-        return PostizPublisher(conf.get("postiz") or {})
     if name == "direct":            # our own Direct Connect (docs/providers/direct.md)
         from .publish_direct import DirectPublisher
         return DirectPublisher(conf.get("direct") or {}, settings)

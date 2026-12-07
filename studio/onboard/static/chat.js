@@ -13,7 +13,7 @@ const S = {
     platforms: ["youtube", "instagram", "facebook", "tiktok"], ending: null },
   slug: "", parsed: null, site: null, skills: null, looks: null, voices: null, takes: [], ideas: [], picked: [],
   sample: null, bible: null, upJob: null, upStale: false, initDone: "", claudeCode: false, secrets: {},
-  postiz: "none", accounts: null, assign: {}, detect: null, gen: 0,
+  accounts: null, assign: {}, detect: null, gen: 0,
 };
 const STAGES = MODE === "connect" ? ["Go live"] : MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
   : ["Account", "Claude", "Channel", "Video", "Voice", "Story", "Go live"];
@@ -151,7 +151,7 @@ function errBox(where, e, acts) {
 }
 
 // ---- state kept in this browser, so "Finish later" can pick up again (no secrets are ever in it) ----
-const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history", "endingLines", "ideas", "sample"];
+const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "initDone", "screen", "history", "endingLines", "ideas", "sample"];
 function save() {
   if (MODE !== "setup" || ["account", "hello", "later", "finish", "congrats", "signin", ""].includes(S.screen)) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]])))); } catch (_) { /* private mode */ }
@@ -1483,7 +1483,7 @@ SCREENS.sample = () => {
   })();
 };
 
-// 12 Go live: accounts connected right here (or Postiz while publishing isn't direct yet).
+// 12 Go live: accounts connected right here.
 SCREENS.golive = () => {
   const gen = S.gen;
   const body = el("div", { class: "opts", style: "gap:8px" });
@@ -1557,7 +1557,7 @@ SCREENS.golive = () => {
       if (!live(gen)) return;
       S.accounts = r.accounts || [];
       draw();
-    } catch (_) { if (live(gen)) postizPanel(body); }
+    } catch (_) { if (live(gen)) noAccountsPanel(body); }
   })();
 };
 // ---- before a sign-in: the sign-in address (tunnel) and the user's own developer app ----
@@ -1673,29 +1673,10 @@ function connectSetup(body, plat, chk, ready, cancel) {
       el("button", { class: "ghost sm", type: "button", onclick: () => recheck() }, "Check again")));
 }
 
-// Today's path while publishing is not direct: the built-in Postiz, your own, or nothing for now.
-function postizPanel(body) {
-  const holder = $("main").querySelector(".content");
-  const opt = (id, title, sub) => el("button", { class: "opt" + (S.postiz === id ? " sel" : ""), type: "button", onclick: () => { S.postiz = id; postizPanel(body); } },
-    el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)));
-  const url = el("input", { class: "inp", placeholder: "https://postiz.example.com", "aria-label": "Your Postiz address", hidden: S.postiz !== "own" || null });
-  body.replaceChildren(opt("bundled", "Use the built-in Postiz", "Runs on this Mac. After the studio starts, connect your accounts at localhost:4007."),
-    opt("own", "I have my own Postiz", "Its address here, its API key in the Terminal."), url,
-    opt("none", "Not now", "Videos wait in Ready. Connect any time."));
-  setPrimary("Continue", async () => {
-    setPrimary("Saving…", null, true);
-    try {
-      if (S.postiz === "bundled") await work(holder, "Setting up Postiz", "postiz_bundled", {});
-      if (S.postiz === "own") {
-        const u = url.value.trim();
-        if (!/^https?:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(u)) { url.focus(); throw { error: "That isn't a web address", hint: "It starts with https://" }; }
-        await work(holder, "Connecting Postiz", "postiz_own", { url: u });
-        await work(holder, "Waiting for your Postiz API key in the Terminal", "key_in_terminal", { which: "postiz", url: u }, { img: "read" });
-      }
-      save();
-      go(MODE === "channel" ? "finish" : "telegram");
-    } catch (e) { errBox(holder, e); postizPanel(body); }
-  });
+// When accounts can't be listed here: go on, videos wait in Ready until an account is connected.
+function noAccountsPanel(body) {
+  body.replaceChildren(el("p", { class: "small" }, "Accounts can't be connected right now. Videos wait in Ready; connect any time with ./studio.sh account connect."));
+  setPrimary("Continue", () => { save(); go(MODE === "channel" ? "finish" : "telegram"); });
 }
 
 // 12b Updates on Telegram: three switches, a QR code, and the page waits for Start.
@@ -1781,7 +1762,6 @@ SCREENS.finish = () => {
         if (!S.upJob) S.upJob = await startJob("up", {});
         try { await work(holder, "Starting the studio", null, null, { job: S.upJob, sub: "Building and starting the services." }); } catch (e) { S.upJob = null; throw e; }
         await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
-        if (S.postiz === "bundled") await work(holder, "Starting Postiz", "postiz_start", {});
         try { S.status = await quick("status", {}); } catch (_) { S.status = null; }
         try { S.address = (await quick("studio_address", {})).url || null; } catch (_) { S.address = null; }
       }

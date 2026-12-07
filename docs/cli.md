@@ -29,7 +29,6 @@ never appear in any output.
 | [`auth claude-code`](#auth-claude-code) | Is your own Claude Code login usable here? (host) | host |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
 | [`auth elevenlabs`](#auth-elevenlabs) | ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs | plain |
-| [`auth postiz`](#auth-postiz) | Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz | plain |
 | [`auth telegram`](#auth-telegram) | Telegram bot token (hidden); then `notify telegram link` finds your chat | plain |
 | [`auth s3`](#auth-s3) | S3 secret key (hidden), bucket and key id, STORAGE_PROVIDER=s3 | plain |
 | [`auth status`](#auth-status) | Which secrets are set (booleans only) and what is still missing | plain |
@@ -83,8 +82,6 @@ never appear in any output.
 | [`export`](#export) | Copy a story's final.mp4 (and cover) out of storage | stack-write |
 | [`status`](#status) | Stories, jobs, failures, next posts, costs, produced counts vs limits | stack |
 | [`doctor`](#doctor) | Check settings, database, channels and every provider | stack |
-| [`publish connect`](#publish-connect) | How to connect Postiz, and whether it answers | plain |
-| [`publish status`](#publish-status) | Connected Postiz accounts (names and identifiers) | stack |
 | [`post list`](#post-list) | Posts in time order, with --free the empty posting times too | stack |
 | [`post show`](#post-show) | One post: time, status, platforms and its history | stack |
 | [`post move`](#post-move) | Give a post a new time | stack |
@@ -176,7 +173,7 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 |---|---|---|---|---|
 | `--llm` |  |  | claude-code, anthropic, fake | LLM provider (default: what .env has, else claude-code); naming one switches to it |
 | `--tts` |  |  | kokoro, openai, elevenlabs, fake | voice provider (default: what .env has, else kokoro); naming one switches to it |
-| `--publish` |  |  | none, fake, postiz | publishing provider (default: what .env has, else none); naming one switches to it |
+| `--publish` |  |  | none, fake | publishing provider (default: what .env has, else none); naming one switches to it |
 | `--database-url` |  |  |  | your own Postgres (direct/session URL); default: bundled Postgres |
 | `--force` |  |  |  | replace the values init manages (the database password is kept) |
 | `--no-start` |  |  |  | ./studio.sh only: do not run `up` afterwards |
@@ -256,22 +253,6 @@ For Hebrew and other languages Kokoro does not speak (docs/providers/tts.md). Co
 | `--base-url` |  |  |  | API host (default https://api.elevenlabs.io; regional hosts work) |
 | `--model` |  |  |  | model id (default eleven_v3, the text-to-speech model with Hebrew) |
 | `--language` |  |  |  | ISO 639-1 language code sent with each request, e.g. he |
-
-### auth postiz
-
-Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz.
-
-The key is in Postiz under Settings > Developers > Public API. See `publish connect`.
-
-```sh
-./studio.sh auth postiz [options]
-```
-
-| Argument | Required | Default | Choices | Help |
-|---|---|---|---|---|
-| `--env-file` |  | `.env` |  | the .env file to update |
-| `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
-| `--url` |  |  |  | Postiz backend URL including /api (default when unset: http://host.docker.internal:4007/api) |
 
 ### auth telegram
 
@@ -1099,33 +1080,6 @@ Each check has name, ok, detail and fix.
 
 ```sh
 ./studio.sh doctor
-```
-
-### publish connect
-
-How to connect Postiz, and whether it answers.
-
-Explains the steps (bundled compose.postiz.yml or your own Postiz) and checks GET /public/v1/is-connected with the key if one is set.
-
-```sh
-./studio.sh publish connect [options]
-```
-
-| Argument | Required | Default | Choices | Help |
-|---|---|---|---|---|
-| `--url` |  |  |  | Postiz backend URL including /api |
-| `--bundled` |  |  |  | Postiz on this machine: write postiz.env (generated secrets) and POSTIZ_URL=http://host.docker.internal:4007/api if unset |
-| `--env-file` |  | `.env` |  | the .env file |
-| `--postiz-env` |  | `postiz.env` |  | the postiz.env file for --bundled |
-
-### publish status
-
-Connected Postiz accounts (names and identifiers).
-
-GET /public/v1/integrations.
-
-```sh
-./studio.sh publish status
 ```
 
 ### post list

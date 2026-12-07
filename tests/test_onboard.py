@@ -37,8 +37,6 @@ def build(name, **params):
     ("topics_add", {"slug": "dinos", "topics": ["Mary Anning"]}),
     ("season_draft", {"slug": "dinos", "premise": "A girl finds a sea dragon"}),
     ("sample", {"slug": "dinos", "topic": "Mary Anning"}),
-    ("postiz_own", {"url": "https://postiz.example.com/api"}),
-    ("key_in_terminal", {"which": "postiz", "url": "https://postiz.example.com/api"}),
     ("channel_create", {"niche": "dinos", "audience": "kids", "format": "both", "per_day": 3, "per_week": 2,
                         "language": "he", "telling": "dialogue", "platforms": ["youtube"],
                         "voice": "21m00Tcm4TlvDq8ikWAM", "idea": "real discoveries"}),
@@ -106,7 +104,6 @@ def test_build_accepts_good_params(name, params):
     ("voice_sample", {"voices": "af_heart"}),
     ("key_in_terminal", {"which": "openai"}),
     ("key_in_terminal", {"which": "elevenlabs", "language": "hebrew!"}),
-    ("key_in_terminal", {"which": "postiz", "url": "javascript:alert(1)"}),
     ("save_key", {"key": KEY}),                 # keys never come from the page any more
     ("save_eleven", {"key": "sk_" + "a" * 48}),
     ("voice_design", {"describe": ""}),
@@ -122,8 +119,6 @@ def test_build_accepts_good_params(name, params):
     ("propose", {"slug": "dinos", "count": 5}),
     ("topics_add", {"slug": "dinos", "topics": []}),
     ("season_draft", {"slug": "dinos", "premise": "p" * 601}),
-    ("postiz_own", {"url": "javascript:alert(1)"}),
-    ("postiz_own", {"url": "https://x.com/a;rm -rf"}),
     ("claude_login", {}),                        # no Claude token is ever captured any more
     ("skills", {}),
     ("channel_parse", {"text": ""}),
@@ -170,13 +165,6 @@ def test_argv_is_a_list_and_shell_text_stays_one_argument():
     assert "bash" not in spec.argv and "sh" not in spec.argv
 
 
-def test_postiz_own_sends_the_address_only():
-    url = "https://postiz.example.com"
-    spec = build("postiz_own", url=url, key="k3y")          # a key sent anyway is ignored
-    assert spec.argv == ["./studio.sh", "publish", "connect", "--url", url, "--json"]
-    assert "k3y" not in " ".join(spec.argv) and not spec.env
-
-
 def test_channel_create_new_flags():
     spec = build("channel_create", niche="dinos", audience="kids", format="both", per_day=3, per_week=2,
                  language="he", telling="both", platforms=["tiktok", "instagram"], idea="my idea")
@@ -211,13 +199,10 @@ def test_keys_are_asked_in_the_terminal(monkeypatch, tmp_path):
     argv, kw = ran[0]
     assert argv == ["./studio.sh", "auth", "elevenlabs", "--language", "pt"]
     assert "stdin" not in kw and "env" not in kw               # the terminal's own stdin, no secret passed
-    spec = actions.build("key_in_terminal", {"which": "postiz", "url": "https://p.example.com"}, tmp_path)
-    spec.func(lambda _l: None)
-    assert ran[1][0] == ["./studio.sh", "auth", "postiz", "--url", "https://p.example.com"]
     actions.build("key_in_terminal", {"which": "telegram"}, tmp_path).func(lambda _l: None)
-    assert ran[2][0] == ["./studio.sh", "auth", "telegram"]
+    assert ran[1][0] == ["./studio.sh", "auth", "telegram"]
     actions.build("key_in_terminal", {"which": "claude"}, tmp_path).func(lambda _l: None)
-    assert ran[3][0] == ["./studio.sh", "auth", "claude"]          # a skill channel's token: hidden prompt only
+    assert ran[2][0] == ["./studio.sh", "auth", "claude"]          # a skill channel's token: hidden prompt only
 
 
 def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
@@ -453,8 +438,6 @@ def test_http_fake_flow(live):
     assert login["required"] and not login["ok"] and "auth claude --create" in login["fix"]
     assert run("key_in_terminal", {"which": "claude"})["ok"]
     assert run("skill_check", {"skill": skill, "format": "shorts"})["result"]["passed"] is True
-    view = run("postiz_start", {})
-    assert view["ok"]
 
     code, _ = call(port, "GET", "/api/job/000000000000")
     assert code == 404

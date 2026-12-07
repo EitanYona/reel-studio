@@ -346,10 +346,10 @@ def test_youtube_moves_and_facebook_keeps_its_time_is_a_warning(conn, store, fil
     assert any("facebook kept the old time" in w for w in res["warnings"])
 
 
-def test_a_handed_postiz_post_still_cannot_move(conn, store, files):  # noqa: F811
+def test_a_handed_post_of_another_publisher_still_cannot_move(conn, store, files):  # noqa: F811
     from studio import scheduler
     _, _, early, row = handed_youtube(conn, store, files)
-    conn.execute("update posts set provider = 'postiz'")
+    conn.execute("update posts set provider = 'stub'")
     row = scheduler.get(conn, row["id"])
     with pytest.raises(scheduler.SchedulerError, match="already handed"):
         scheduler.post_now(conn, row, now=early, resync=lambda r, at: pytest.fail("no platform call"))

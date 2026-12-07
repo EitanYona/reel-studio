@@ -12,13 +12,12 @@ from studio.cli_common import CliError, Out, env_path
 
 LLMS = ("claude-code", "anthropic", "fake")
 TTSS = ("kokoro", "openai", "elevenlabs", "fake")
-PUBLISHERS = ("none", "fake", "postiz")
-POSTIZ_LOCAL_URL = "http://host.docker.internal:4007/api"
+PUBLISHERS = ("none", "fake")
 
 # every secret `auth status` reports on (as booleans only)
 SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
                "ELEVENLABS_API_KEY",
-               "POSTIZ_API_KEY", "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
+               "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
                "POSTGRES_PASSWORD", "DATABASE_URL",
                "ACCOUNTS_KEY", "YOUTUBE_CLIENT_SECRET", "META_APP_SECRET", "TIKTOK_CLIENT_SECRET")
 
@@ -42,9 +41,6 @@ def missing(env: dict[str, str]) -> list[dict[str, str]]:
         need("OPENAI_API_KEY", "./studio.sh auth openai", "key for the OpenAI-compatible voice")
     if env.get("TTS_PROVIDER") == "elevenlabs":
         need("ELEVENLABS_API_KEY", "./studio.sh auth elevenlabs", "ElevenLabs API key (Hebrew and other voices)")
-    if env.get("PUBLISH_PROVIDER") == "postiz":
-        need("POSTIZ_API_KEY", "./studio.sh auth postiz", "Postiz Settings > Developers > Public API")
-        need("POSTIZ_URL", "./studio.sh auth postiz --url URL", "Postiz backend URL including /api")
     if "telegram" in (env.get("NOTIFY_PROVIDERS") or ""):
         need("TELEGRAM_BOT_TOKEN", "./studio.sh auth telegram", "bot token from @BotFather")
         need("TELEGRAM_CHAT_ID", "./studio.sh notify telegram link --start", "your chat (press Start on the link)")
@@ -468,17 +464,6 @@ def cmd_auth(args, out: Out) -> int:
         if len(key) < 20:
             out.warn("this key looks short; check it if doctor fails")
         return _save(out, path, {"ELEVENLABS_API_KEY": key, **values}, ("ELEVENLABS_API_KEY",))
-    if which == "postiz":
-        values = {"PUBLISH_PROVIDER": "postiz"}
-        if args.url:
-            values["POSTIZ_URL"] = _http_url(args.url, "--url")
-        elif not envfile.is_set(env, "POSTIZ_URL"):
-            values["POSTIZ_URL"] = POSTIZ_LOCAL_URL
-            out.warn(f"no --url: using {POSTIZ_LOCAL_URL} (Postiz from compose.postiz.yml on this machine)")
-        key = read_secret(args, "Postiz API key (Postiz Settings > Developers > Public API)")
-        if len(key) < 10:
-            out.warn("this key looks short; check it if `./studio.sh publish status` fails")
-        return _save(out, path, {"POSTIZ_API_KEY": key, **values}, ("POSTIZ_API_KEY",))
     if which == "telegram":
         chat = (args.chat_id or "").strip()   # optional: `notify telegram link` finds the chat itself
         if chat and not re.fullmatch(r"-?\d{3,20}|@[A-Za-z0-9_]{4,}", chat):
@@ -683,7 +668,7 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,key,claude,openai,elevenlabs,postiz,telegram,s3,status,check,unset}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,key,claude,openai,elevenlabs,telegram,s3,status,check,unset}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
@@ -716,9 +701,6 @@ def add_parsers(sub, leaf) -> None:
     a.add_argument("--base-url", help="API host (default https://api.elevenlabs.io; regional hosts work)")
     a.add_argument("--model", help="model id (default eleven_v3, the text-to-speech model with Hebrew)")
     a.add_argument("--language", help="ISO 639-1 language code sent with each request, e.g. he")
-    a = auth_leaf("postiz", "Postiz API key (POSTIZ_API_KEY), PUBLISH_PROVIDER=postiz",
-                  "The key is in Postiz under Settings > Developers > Public API. See `publish connect`.")
-    a.add_argument("--url", help=f"Postiz backend URL including /api (default when unset: {POSTIZ_LOCAL_URL})")
     a = auth_leaf("telegram", "Telegram bot token (hidden); then `notify telegram link` finds your chat",
                   "Create a bot with @BotFather (/newbot) and paste its token. Then run "
                   "./studio.sh notify telegram link --start and press Start: no chat id to copy.")

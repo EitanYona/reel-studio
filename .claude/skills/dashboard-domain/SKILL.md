@@ -1,8 +1,8 @@
 ---
 name: dashboard-domain
 description: >
-  Open the user's reel-studio dashboard on their own domain with an email-and-password login (like
-  Postiz), start to finish with the least work for the user: the Cloudflare tunnel, `tunnel dashboard`,
+  Open the user's reel-studio dashboard on their own domain with an email-and-password login,
+  start to finish with the least work for the user: the Cloudflare tunnel, `tunnel dashboard`,
   the first account, the check. Also adds or removes people, resets a password and takes it off the
   domain. Use for /dashboard-domain, "dashboard on my domain", "open the studio from anywhere",
   "access the dashboard from my phone", "it's still localhost", "login to the dashboard", "add a user",

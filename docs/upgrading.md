@@ -84,7 +84,6 @@ Every base image is pinned to a version, and most are also pinned by digest. A r
 | `python:3.12-slim-bookworm` (builder and runtime) | `Dockerfile` | tag and digest |
 | `node:22.12-bookworm-slim` (installs the Claude Code CLI) | `Dockerfile` | tag and digest |
 | `@anthropic-ai/claude-code` | `Dockerfile`, `ARG CLAUDE_CODE_VERSION=2.1.323` | npm version |
-| Postiz and its databases | `compose.postiz.yml` | tag only |
 
 ### Bumping a digest
 

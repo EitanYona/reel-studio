@@ -757,7 +757,7 @@ RS.settingsPage = async function (tab) {
 function generalTab() {
   const d = RS.data || {};
   return h("div", {}, h("div", { class: "props", style: "max-width:640px" }, h("span", {}, "Lines"), h("span", {}, `${d.figures?.lines_on} of ${d.figures?.lines} on`),
-    h("span", {}, "Publisher"), h("span", {}, d.postiz?.enabled ? `Postiz · ${d.postiz.ok === false ? "not answering" : "working"}` : "Your connected accounts"),
+    h("span", {}, "Publisher"), h("span", {}, "Your connected accounts"),
     h("span", {}, "This page"), h("span", {}, "Only this computer can open it. Every change here is a ./studio.sh command too.")),
     h("p", { class: "foot" }, "The rest of the settings live in studio.yaml and each channel's channel.yaml. ./studio.sh doctor checks them."),
     h("button", { class: "btn", onclick: async () => { await post("/api/ui", { key: "getting_started_hidden", value: false }); RS.ui.getting_started_hidden = false; toast("Getting started is back on the Factory floor."); } }, "Show Getting started again"));
@@ -776,7 +776,7 @@ function budgetTab() {
     h("p", { class: "foot" }, "Same as ./studio.sh budget set --daily USD [--channel slug]. Inside the running stack the settings files are read-only; then run it in a terminal."));
 }
 function workersTab() {
-  return h("div", { class: "list", style: "max-width:640px" }, (RS.data?.services || []).map((s) => h("div", { class: "acct" }, h("span"), h("span", {}, s.name === "Postiz" ? "Publisher (Postiz)" : s.name, h("span", { class: "dim small" }, ` ${s.note}`)),
+  return h("div", { class: "list", style: "max-width:640px" }, (RS.data?.services || []).map((s) => h("div", { class: "acct" }, h("span"), h("span", {}, s.name, h("span", { class: "dim small" }, ` ${s.note}`)),
     h("span", { class: `tag ${s.state === "ok" ? "green" : s.state === "warn" ? "yellow" : "red"}` }, s.state === "ok" ? "working" : s.state === "warn" ? "stuck" : "down"), h("span"))));
 }
 async function notifications() {
@@ -926,7 +926,7 @@ async function connections() {
     const img = h("img", { class: "av", src: `/api/accounts/${a.id}/avatar?u=${[...a.avatar_url].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`, alt: "" });
     img.addEventListener("error", () => img.replaceWith(txt()), { once: true });
     return img; };
-  const rows = accts === null ? h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Direct Connect isn't in this build. Posts go through Postiz."), h("span"), h("span"))
+  const rows = accts === null ? h("div", { class: "acct" }, h("span"), h("span", { class: "dim" }, "Direct Connect isn't in this build."), h("span"), h("span"))
     : accts.length ? accts.map((a) => h("div", { class: "acct" }, acctAv(a),
       h("span", {}, a.handle, h("span", { class: "dim small" }, ` ${a.platform} · Posts for ${(a.channels || []).map((x) => chName(x.slug || x.channel || x)).join(", ") || "no channel"}`)),
       h("span", { class: `tag ${a.status === "connected" ? "green" : a.status === "paused" ? "gray" : "red"}` }, a.status === "expired" ? "signed out" : a.status),

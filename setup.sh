@@ -10,7 +10,7 @@
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #   ./setup.sh --connect       connect Facebook, Instagram, YouTube, TikTok in the browser (after setup)
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake|postiz
+# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish none|fake
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
@@ -29,7 +29,7 @@ dashboard_url() {
   printf 'http://localhost:%s' "${port:-4020}"
 }
 
-CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
+CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0
 UI_MODE=""; SCRIPTED=0; OPEN_AT=()
 ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
@@ -439,27 +439,11 @@ pick_voice() {
 # ---------- optional services ----------
 
 optional_services() {
-  local url="" endpoint bucket region keyid chat
+  local endpoint bucket region keyid chat
   ui_step "Optional extras"
   ui_note "All of these can be added later with ./setup.sh --services."
 
-  if ui_confirm "Post videos to YouTube, TikTok, Instagram through Postiz?" n; then
-    ui_note "Postiz is an open-source scheduler you run yourself (docs/providers/postiz.md)."
-    if ui_confirm "Run Postiz on this machine too?" n; then
-      ui_run "Configuring the bundled Postiz" "$LOGDIR/postiz.log" ./studio.sh publish connect --bundled || true
-      START_POSTIZ=1
-      ui_note "after it starts: open http://localhost:4007, connect your accounts, then ./studio.sh auth postiz"
-    else
-      ui_input url "Postiz URL including /api" "https://postiz.example.com/api"
-      ui_run "Connecting Postiz" "$LOGDIR/postiz.log" ./studio.sh publish connect --url "$url" || true
-      if ui_confirm "Paste the Postiz API key now? (Settings › Developers › Public API)" y; then
-        paste_secret "Postiz API key" ""
-        save_secret postiz "$SECRET" --url "$url" && ui_ok "Postiz key saved"; SECRET=""
-      else
-        ui_warn "videos stay in storage until you run ./studio.sh auth postiz"
-      fi
-    fi
-  fi
+  ui_note "To post to YouTube, Instagram, Facebook or TikTok, connect your accounts: ./studio.sh account connect (docs/providers/direct.md)."
 
   if ui_confirm "Store videos in an S3 bucket instead of this disk?" n; then
     ui_note "R2, AWS, Garage, SeaweedFS, MinIO (docs/providers/s3.md)"
@@ -1036,7 +1020,7 @@ if [ "$SERVICES_ONLY" = 1 ]; then
 elif [ -f .env ] && [ "$FORCE" = 0 ] && [ "$YES" = 0 ]; then
   ui_select choice "reel-studio is already set up here. What now?" 1 \
     "Keep it, fill in what is missing|passwords and keys kept" \
-    "Add publishing, storage or alerts|Postiz, S3, Telegram" \
+    "Add storage or alerts|S3, Telegram" \
     "Change Claude, voice or database|passwords and keys kept"
   case "$choice" in 3) FORCE=1 ;; 2) WRITE=0; optional_services ;; esac
 fi
@@ -1082,18 +1066,14 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
   else
     started=0; ui_warn "it started, but some checks fail: ./studio.sh doctor shows what to fix"
   fi
-  if [ "$START_POSTIZ" = 1 ]; then
-    ui_run "Starting Postiz (http://localhost:4007)" "$LOGDIR/postiz-up.log" \
-      docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d || true
-  fi
   if [ "$started" = 1 ]; then
     channel_go
   elif [ -n "$CH_SLUG" ]; then
     ui_warn "the channel was not created because the stack is not healthy; run ./setup.sh again after ./studio.sh doctor"
     CH_SLUG=""
   fi
-  posting="saved here; to post them: ./setup.sh --services"
-  ./studio.sh auth status --json 2>/dev/null | grep -q '"publish": "postiz"' && posting="posted at the channel's times" || true
+  posting="saved here; to post them: ./studio.sh account connect"
+  ./studio.sh auth status --json 2>/dev/null | grep -q '"publish": "direct"' && posting="posted at the channel's times" || true
   printf '\n'
   if [ "$CH_ON" = 1 ]; then
     ui_box "✓ reel-studio is making videos" "" \

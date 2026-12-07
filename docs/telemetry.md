@@ -21,7 +21,7 @@ The setup chat and `init` read the same settings from the environment (`STUDIO_T
 Every event carries a random install id (`STUDIO_INSTALL_ID` in `.env`, made once; before `init`
 the setup chat keeps it in `.studio-id`) and these facts about the machine: Reel Studio version, OS,
 CPU type, Python version, whether it runs in Docker, and the LLM, voice and publishing provider names
-(`anthropic`, `kokoro`, `postiz`, ...). PostHog makes no person profile and does no IP location lookup.
+(`anthropic`, `kokoro`, `direct`, ...). PostHog makes no person profile and does no IP location lookup.
 
 | Event | When | Extra properties |
 |---|---|---|

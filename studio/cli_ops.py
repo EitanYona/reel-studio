@@ -1,19 +1,17 @@
-"""`studio status`, `doctor` and `publish connect|status`."""
+"""`studio status` and `doctor`."""
 from __future__ import annotations
 
 import os
-import secrets
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from studio import config, envfile
+from studio import config
 from studio.cli_common import CliError, Out, env_path
 
 # posts.status in words: booked here and still changeable, or given to the publisher (studio/scheduler.py)
 STATE_WORDS = {"ready": "ready (no time)", "scheduled": "booked", "handed": "scheduled"}
-POSTIZ_BUNDLED_URL = "http://host.docker.internal:4007/api"
 # Kokoro needs about 0.6 GB on top of what it holds idle while it speaks a line; below this much
 # free memory in Docker the kernel kills it mid-line ("Server disconnected without sending a response").
 MEMORY_HEADROOM = 1 << 30
@@ -131,7 +129,7 @@ def _fix(name: str, settings: dict[str, Any], error: str) -> str:
             return f"./studio.sh auth {tts}"
         return "kokoro is still loading: wait until `docker compose ps kokoro` shows healthy"
     if name == "publish":
-        return "./studio.sh publish connect, then ./studio.sh auth postiz"
+        return "connect an account: ./studio.sh account connect <platform> --channel <slug> (docs/providers/direct.md)"
     if name == "notify":
         return "./studio.sh auth telegram --chat-id ID (docs/providers/notifications.md)"
     if name == "agent login":
@@ -292,119 +290,8 @@ def cmd_doctor(args, out: Out) -> int:
     return finish()
 
 
-# ---------- publish ----------
-
-def _postiz_get(url: str, key: str, path: str):
-    import httpx
-    base = url.rstrip("/")
-    if base.endswith("/public/v1"):
-        base = base[: -len("/public/v1")]
-    headers = {"Authorization": key} if key else {}
-    return httpx.get(f"{base}/public/v1{path}", headers=headers, timeout=httpx.Timeout(10.0))
-
-
-def cmd_publish_connect(args, out: Out) -> int:
-    path = env_path(args)
-    env = {**{k: v for k, v in os.environ.items() if k.startswith("POSTIZ_")}, **envfile.read(path)}
-    if args.url and not args.url.startswith(("http://", "https://")):
-        raise CliError("--url must be an http(s) URL including /api")
-    if args.bundled:
-        made = envfile.set_keys(Path(args.postiz_env), {
-            "POSTIZ_JWT_SECRET": secrets.token_hex(24), "POSTIZ_DB_PASSWORD": secrets.token_hex(24),
-            "POSTIZ_PUBLIC_URL": "http://localhost:4007"}, only_missing=True)
-        out.set(postiz_env=args.postiz_env, postiz_env_written=sorted(made))
-        if path.is_file() and not envfile.is_set(env, "POSTIZ_URL") and not args.url:
-            envfile.set_keys(path, {"POSTIZ_URL": POSTIZ_BUNDLED_URL})
-            env["POSTIZ_URL"] = POSTIZ_BUNDLED_URL
-    url = (args.url or env.get("POSTIZ_URL") or (POSTIZ_BUNDLED_URL if args.bundled else "")).strip()
-    key = (env.get("POSTIZ_API_KEY") or "").strip()
-    steps = [
-        "Run Postiz: on this machine with `docker compose -f compose.postiz.yml -p postiz --env-file postiz.env up -d` "
-        "(./studio.sh publish connect --bundled writes postiz.env; needs about 4 GB more memory for Docker), "
-        "or use your own Postiz (https://docs.postiz.com).",
-        "Open Postiz (http://localhost:4007 when bundled), create your account and connect your social accounts.",
-        "Copy the API key from Settings > Developers > Public API.",
-        "Save it: ./studio.sh auth postiz" + (f" --url {url}" if url and url != POSTIZ_BUNDLED_URL else " [--url URL]"),
-        "Check: ./studio.sh publish status. Each channel posts to the platforms it was created with;"
-        " change them with ./studio.sh channel create <slug> ... --platforms ... --update.",
-    ]
-    check: dict[str, Any] = {"url": url or None, "key_set": bool(key), "reachable": False, "connected": False}
-    if url:
-        if "://localhost" in url or "://127.0.0.1" in url:
-            out.warn("inside the stack localhost is the container itself: use http://host.docker.internal:4007/api "
-                     "for a Postiz on this machine")
-        try:
-            r = _postiz_get(url, key, "/is-connected")
-            check["reachable"] = True
-            check["status_code"] = r.status_code
-            if r.status_code == 200 and key:
-                try:
-                    check["connected"] = bool(r.json().get("connected"))
-                except ValueError:
-                    pass
-        except Exception as exc:  # noqa: BLE001 - report, don't fail: Postiz may not be up yet
-            check["detail"] = type(exc).__name__
-    out.set(steps=steps, check=check, next="./studio.sh auth postiz" if not key else "./studio.sh publish status")
-    out.say("Publishing goes through Postiz, a self-hosted scheduler (docs/providers/postiz.md):")
-    for i, s in enumerate(steps, 1):
-        out.say(f"  {i}. {s}")
-    if not url:
-        out.say("check: no POSTIZ_URL yet (pass --url, or --bundled for Postiz on this machine)")
-    elif check["connected"]:
-        out.say(f"check: {url} reachable, key accepted")
-    elif check["reachable"]:
-        code = check.get("status_code")
-        out.say(f"check: {url} reachable (HTTP {code})"
-                + ("; the key was refused, run ./studio.sh auth postiz again" if key and code in (401, 403)
-                   else "" if key else "; no key yet: ./studio.sh auth postiz"))
-    else:
-        out.say(f"check: {url} not reachable yet ({check.get('detail', 'no answer')})")
-    return 0
-
-
-def cmd_publish_status(args, out: Out) -> int:
-    settings = _settings(args)
-    pub = settings.get("publish") or {}
-    provider = pub.get("provider") or "none"
-    out.set(provider=provider, integrations=[])
-    if provider != "postiz":
-        out.say(f"publishing provider: {provider} (Postiz: ./studio.sh publish connect)")
-        return 0
-    conf = pub.get("postiz") or {}
-    url, key = str(conf.get("url") or ""), str(conf.get("api_key") or "")
-    if not url or not key:
-        raise CliError("POSTIZ_URL or POSTIZ_API_KEY is not set", "./studio.sh auth postiz --url URL")
-    try:
-        r = _postiz_get(url, key, "/integrations")
-    except Exception as exc:  # noqa: BLE001
-        raise CliError(f"postiz unreachable at {url}: {type(exc).__name__}", "./studio.sh publish connect") from None
-    if r.status_code in (401, 403):
-        raise CliError(f"postiz refused the key (HTTP {r.status_code})", "./studio.sh auth postiz")
-    if r.status_code >= 400:
-        raise CliError(f"postiz answered HTTP {r.status_code}", "./studio.sh publish connect")
-    items = [{"name": i.get("name"), "identifier": i.get("identifier"), "disabled": bool(i.get("disabled"))}
-             for i in (r.json() or [])]
-    out.set(integrations=items)
-    out.say(f"postiz at {url}: {len(items)} connected account(s)")
-    for i in items:
-        out.say(f"  {i['identifier']:<22} {i['name']}" + ("  (disabled)" if i["disabled"] else ""))
-    return 0
-
-
 def add_parsers(sub, leaf) -> None:
     leaf(sub, "status", cmd_status, "Stories, jobs, failures, next posts, costs, produced counts vs limits",
          "Needs the database.")
     leaf(sub, "doctor", cmd_doctor, "Check settings, database, channels and every provider",
          "Each check has name, ok, detail and fix.")
-    pb = sub.add_parser("publish", help="Postiz publishing")
-    psub = pb.add_subparsers(dest="publish_cmd", required=True, metavar="{connect,status}")
-    p = leaf(psub, "connect", cmd_publish_connect, "How to connect Postiz, and whether it answers",
-             "Explains the steps (bundled compose.postiz.yml or your own Postiz) and checks "
-             "GET /public/v1/is-connected with the key if one is set.")
-    p.add_argument("--url", help="Postiz backend URL including /api")
-    p.add_argument("--bundled", action="store_true", help="Postiz on this machine: write postiz.env (generated "
-                   f"secrets) and POSTIZ_URL={POSTIZ_BUNDLED_URL} if unset")
-    p.add_argument("--env-file", default=".env", help="the .env file")
-    p.add_argument("--postiz-env", default="postiz.env", help="the postiz.env file for --bundled")
-    leaf(psub, "status", cmd_publish_status, "Connected Postiz accounts (names and identifiers)",
-         "GET /public/v1/integrations.")

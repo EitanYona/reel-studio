@@ -252,7 +252,7 @@ def test_dashboard_shows_script_previews(conn, tmp_path):  # noqa: F811
     from studio import refill
     from studio.dashboard import status
     from studio.providers.storage_local import LocalStorage
-    from tests.test_dashboard import FakePostiz, run_overview
+    from tests.test_dashboard import run_overview
     channels = demo(conn, tmp_path, topics="one\ntwo\nthree\n")
     (tmp_path / "data").mkdir()
     sid = refill.write_script(conn, channels, SETTINGS, channels["demo"], "two", None)["story_id"]
@@ -262,12 +262,12 @@ def test_dashboard_shows_script_previews(conn, tmp_path):  # noqa: F811
     assert "two" in up["demo"]["topics"]                                        # still a waiting idea
     assert sid not in {i["id"] for k in ("production", "ready", "attention") for i in out.get(k, [])}
     scripts = status.Scripts(LocalStorage(tmp_path / "data"))
-    v = status.video(conn, {}, channels, scripts, FakePostiz(), sid)
+    v = status.video(conn, {}, channels, scripts, sid)
     assert v is not None and v["script_only"] is True and v["topic"] == "two"
     plain = pipeline.add_story(conn, "demo", "three", meta={"preview": True})
-    assert status.video(conn, {}, channels, scripts, FakePostiz(), plain) is None   # plain previews stay hidden
+    assert status.video(conn, {}, channels, scripts, plain) is None   # plain previews stay hidden
     real = pipeline.add_story(conn, "demo", "one")
-    assert status.video(conn, {}, channels, scripts, FakePostiz(), real)["script_only"] is False
+    assert status.video(conn, {}, channels, scripts, real)["script_only"] is False
 
 
 SESSION: list[str] = []   # the signed-in cookie every request carries

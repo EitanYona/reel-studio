@@ -28,7 +28,7 @@ video:
 budget:
   daily_usd: 3               # this channel's LLM spend per day; the install-wide cap is limits.daily_budget_usd
 
-# Posting (needs PUBLISH_PROVIDER, see docs/providers/postiz.md). Episodes go out in order, one per slot.
+# Posting (needs PUBLISH_PROVIDER, see docs/providers/direct.md). Episodes go out in order, one per slot.
 publish:
   timezone: UTC
   slots: ["19:00"]           # one episode a day; quote the times

@@ -86,10 +86,10 @@ def test_direct_with_only_live_targets_is_closed(conn):  # noqa: F811
     assert not w["open"] and w["handed"] and "live on youtube" in w["why"]
 
 
-def test_unknown_provider_handed_is_closed_and_postiz_open(conn):  # noqa: F811
+def test_unknown_provider_handed_is_closed_and_fake_open(conn):  # noqa: F811
     row = _handed(conn, booked(conn, "A day on Venus"), provider="stub")
     assert not release.window(conn, row, now=NOW - timedelta(days=1))["open"]
-    row = _handed(conn, row, provider="postiz")
+    row = _handed(conn, row, provider="fake")
     assert release.window(conn, row, now=NOW - timedelta(days=1))["open"]
 
 

@@ -164,9 +164,9 @@ docker compose run --rm --no-deps orchestrator doctor
 | `render` | CPU (Pillow + ffmpeg); each container capped at 2 CPUs and 2 GB | Machines with spare cores. Scale this one. |
 | `tts` | A Kokoro server (CPU, or GPU with `kokoro-fastapi-gpu`) | The machine that runs Kokoro, ideally one with a GPU |
 | `llm` | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | Anywhere that has the key or token; light |
-| `publish` | `POSTIZ_URL` reachable from this machine | Anywhere; light (network only) |
+| `publish` | The Direct Connect token store and `ACCOUNTS_KEY` ([direct.md](providers/direct.md)) | Anywhere; light (network only) |
 
-Each worker builds only the providers its role needs, so a render-only machine does not need the Claude key. Every worker does build storage and notify, so each machine needs the `S3_*` values, and the `TELEGRAM_*` / `SMTP_*` values if you want messages: the "video produced" message comes from whichever machine rendered it. `POSTIZ_URL=http://host.docker.internal:4007/api` only works on the machine where Postiz runs; a publish worker elsewhere needs Postiz's real address.
+Each worker builds only the providers its role needs, so a render-only machine does not need the Claude key. Every worker does build storage and notify, so each machine needs the `S3_*` values, and the `TELEGRAM_*` / `SMTP_*` values if you want messages: the "video produced" message comes from whichever machine rendered it.
 
 ## Without Docker
 

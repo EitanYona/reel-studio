@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 _DROP_EXACT = {"DATABASE_URL", "TEST_DATABASE_URL", "POSTGRES_PASSWORD", "OPENAI_API_KEY"}
-_DROP_PREFIXES = ("S3_", "POSTIZ_", "TELEGRAM_", "SMTP_", "NOTIFY_", "AWS_", "PG")
+_DROP_PREFIXES = ("S3_", "TELEGRAM_", "SMTP_", "NOTIFY_", "AWS_", "PG")
 
 
 def safe_env(extra: dict[str, str] | None = None) -> dict[str, str]:

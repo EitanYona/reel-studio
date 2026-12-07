@@ -194,7 +194,7 @@ function dayCard(anchor, dayIso, posts, frees) {
         readyFor(r.f.channel).length ? h("button", { class: "btn sm", onclick: async () => { closePops(); await attempt(() => run(["post", "book", String(readyFor(r.f.channel)[0].id), "--to", `${r.f.day} ${r.f.time}`]), "Booked."); draw(); RS.refresh(); } }, "Fill") : null)));
 }
 
-// ---------- the + on an empty day or hour: add your own video there (owner 2026-12-06, like Postiz) ----------
+// ---------- the + on an empty day or hour: add your own video there (owner 2026-12-06) ----------
 async function addAt(at, slug) { const r = await RS.addVideoDialog(slug, { at }); if (r) reload(); }
 function addBtn(at, slug, cls, style) {    // `at` may be a function: the hour + reads it when clicked
   return h("button", { class: `addhere ${cls}`, style, title: typeof at === "string" ? `Add a video for ${at}` : "Add a video", "aria-label": "Add a video here",
