@@ -13,7 +13,7 @@ description: >
 
 Goal: the user opens their tunnel's address (e.g. `https://studio.<their domain>`) from any device, signs
 in with email and password, and gets their dashboard. The platforms' sign-in callbacks keep working on
-the same address. `http://localhost:4020` stays open on the studio computer.
+the same address. `http://localhost:4020` on the studio computer asks for the same sign-in (24 hours).
 
 How it works (so you can explain it): the Cloudflare tunnel sends `/oauth/...` to the sign-in port (4021)
 and every other page to the dashboard (4020), which asks for a login there (studio/dashboard/auth.py).

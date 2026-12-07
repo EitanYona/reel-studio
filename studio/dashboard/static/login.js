@@ -8,7 +8,7 @@
   function say(text) { msg.textContent = text; msg.hidden = !text; }
   function next() {
     const n = new URLSearchParams(location.search).get("next") || "/";
-    return n.startsWith("/") && !n.startsWith("//") ? n : "/";
+    return n.startsWith("/") && !/^\/[\/\\]/.test(n) ? n : "/";   // this site only
   }
 
   fetch("/auth/state", { credentials: "same-origin" }).then((r) => r.json()).then((s) => {
@@ -27,8 +27,6 @@
       form.hidden = true;
       $("lead").textContent = "No account yet. On the studio computer, open http://localhost:4020/login and create one.";
       $("foot").hidden = true;
-    } else if (s.local) {
-      location.replace(next());   // this computer needs no login
     }
   }).catch(() => say("The studio isn't answering. Try again in a moment."));
 

@@ -521,6 +521,9 @@ def test_read_only_connection_refuses_writes(db):
 
 # ---------- HTTP server ----------
 
+SESSION: list[str] = []   # the signed-in cookie every request carries
+
+
 @pytest.fixture
 def server(db, tmp_path):
     from studio.dashboard.server import App, make_handler
@@ -530,6 +533,7 @@ def server(db, tmp_path):
     (tmp_path / "channels").mkdir(exist_ok=True)
     from studio.dashboard import auth
     auth.add_user(db, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
+    SESSION[:] = [f"{auth.COOKIE}={auth.sign_in(db, 'owner@example.com', 'correct horse battery')}"]
     app = App(settings)
     app._channels, app._channels_at = {"demo": make_channel(tmp_path)}, float("inf")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
@@ -543,7 +547,9 @@ def server(db, tmp_path):
 def get(port, path, method="GET", headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
-        c.request(method, path, headers=headers or {})
+        headers = dict(headers or {})
+        headers["Cookie"] = "; ".join(SESSION + [headers[k] for k in ["Cookie"] if k in headers])
+        c.request(method, path, headers=headers)
         r = c.getresponse()
         return r.status, dict(r.getheaders()), r.read()
     finally:

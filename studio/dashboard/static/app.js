@@ -63,8 +63,12 @@ const ICONS = { chart: "M4 20V11|M10 20V5|M16 20v-6|M21 20H3", floor: "M3 20V10l
   link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", out: "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4|M10 17l5-5-5-5|M15 12H3", gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M19 12a7 7 0 0 0-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5.1 11a7 7 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h5l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6c.1-.3.1-.7.1-1z" };
 
 // ---------- talking to the server ----------
+function signedOut(r) {        // the 24-hour session ended: sign in again, then back to this screen
+  if (r.status === 401) location.replace("/login?next=" + encodeURIComponent("/" + location.hash));
+  return r;
+}
 async function api(path) {
-  const r = await fetch(path, { cache: "no-store" });
+  const r = signedOut(await fetch(path, { cache: "no-store" }));
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { data });
   return data;
@@ -73,7 +77,7 @@ async function hello() {
   const d = await api("/api/hello");
   RS.token = d.token; RS.setup = d.setup; RS.user = d.user || null;
 }
-async function signOut() {      // the public address only (studio/dashboard/auth.py); localhost has no login
+async function signOut() {      // ends the session at once (studio/dashboard/auth.py)
   try { await fetch("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) { /* gone anyway */ }
   location.replace("/login");
 }
@@ -83,6 +87,7 @@ async function post(path, body, raw) {
     : { "Content-Type": "application/json", "X-Studio-Token": RS.token }, body: raw ? raw : JSON.stringify(body || {}) });
   let r = await send();
   if (r.status === 403) { await hello(); r = await send(); }          // the server restarted: a new key
+  signedOut(r);
   const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
   if (!r.ok || data.ok === false) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { data });
   return data;

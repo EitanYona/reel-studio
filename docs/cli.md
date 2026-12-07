@@ -1813,7 +1813,7 @@ Stop that tunnel (host).
 
 Open the dashboard on the tunnel's address, with an email-and-password login (host).
 
-The Cloudflare tunnel made by `tunnel auto` then sends /oauth/... to the sign-in port and every other page to the dashboard, which asks for a login there (localhost stays open). Make the first account at http://localhost:4020/login or with `users add`. Keep the tunnel running (`tunnel start`). --off: back to this computer only.
+The Cloudflare tunnel made by `tunnel auto` then sends /oauth/... to the sign-in port and every other page to the dashboard, which asks for a login there, as on localhost. Make the first account at http://localhost:4020/login or with `users add`. Keep the tunnel running (`tunnel start`). --off: back to this computer only.
 
 ```sh
 ./studio.sh tunnel dashboard [options]

@@ -1,8 +1,9 @@
-"""The dashboard's own login on its public address (studio/dashboard/auth.py, server gate, users CLI).
+"""The studio's login (studio/dashboard/auth.py, the dashboard's gate, the setup chat's, users CLI).
 The database parts need TEST_DATABASE_URL."""
 import http.client
 import json
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -53,7 +54,8 @@ def test_limiter_blocks_after_five_and_forgets():
 
 def test_cookie_and_token():
     c = auth.cookie("abc" * 10)
-    assert "HttpOnly" in c and "Secure" in c and "SameSite=Lax" in c
+    assert "HttpOnly" in c and "Secure" in c and "SameSite=Lax" in c and f"Max-Age={24 * 3600}" in c
+    assert "Secure" not in auth.cookie("abc" * 10, secure=False)         # http://localhost
     assert auth.token_from(f"x=1; {auth.COOKIE}={'a' * 40}; y=2") == "a" * 40
     assert auth.token_from(f"{auth.COOKIE}=short") == "" and auth.token_from("") == ""
 
@@ -149,7 +151,7 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
                         body={"email": "o@example.com", "password": PW})
     assert code == 200 and json.loads(out)["email"] == "o@example.com"
     assert call(port, "/auth/setup", host="localhost:4020", method="POST",
-                body={"email": "p@example.com", "password": PW})[0] == 400
+                body={"email": "p@example.com", "password": PW})[0] == 401   # made: sign in now
 
     assert call(port, "/auth/login", method="POST", body={"email": "o@example.com", "password": "nope nope nope"})[0] == 401
     assert call(port, "/auth/login", method="POST", body={"email": "o@example.com", "password": PW},
@@ -160,7 +162,7 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
     assert call(port, "/", headers={"Cookie": cookie})[0] == 200
     code, _, out = call(port, "/api/hello", headers={"Cookie": cookie})
     assert code == 200 and json.loads(out)["user"] == "o@example.com"
-    assert json.loads(call(port, "/api/hello", host="localhost:4020")[2])["user"] is None
+    assert call(port, "/api/hello", host="localhost:4020")[0] == 401         # no session: asked here too
     assert json.loads(call(port, "/auth/state", headers={"Cookie": cookie})[2])["signed_in"] is True
 
     code, hdrs, _ = call(port, "/auth/logout", method="POST", body={}, headers={"Cookie": cookie})
@@ -171,7 +173,7 @@ def test_public_address_asks_for_the_login(server, conn):  # noqa: F811
 @needs_db
 def test_this_computer_makes_the_account_first(server, conn):  # noqa: F811
     """A new studio opens on the setup chat; with no helper to start it, on the first-account form, even on
-    this computer. After the account, this computer is open."""
+    this computer. After the account, this computer asks for a sign-in like any other."""
     port, local = server, "localhost:4020"
     code, hdrs, _ = call(port, "/", host=local)
     assert code == 303 and hdrs["Location"] == "/setup"               # never set up: the setup chat
@@ -184,10 +186,22 @@ def test_this_computer_makes_the_account_first(server, conn):  # noqa: F811
     assert call(port, "/static/login.js", host=local)[0] == 200
     state = json.loads(call(port, "/auth/state", host=local)[2])
     assert state["users"] == 0 and state["local"] is True             # login.js shows the setup form
-    code, _, _ = call(port, "/auth/setup", host=local, method="POST", body={"email": "o@example.com", "password": PW})
-    assert code == 200
-    assert call(port, "/", host=local)[0] == 200                       # open from now on, no sign-in
-    assert call(port, "/api/hello", host=local)[0] == 200
+    code, hdrs, _ = call(port, "/auth/setup", host=local, method="POST", body={"email": "o@example.com", "password": PW})
+    assert code == 200 and "Secure" not in hdrs["Set-Cookie"]
+    mine = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}                # making the account signed in
+    assert call(port, "/", host=local, headers=mine)[0] == 200
+    assert json.loads(call(port, "/api/hello", host=local, headers=mine)[2])["user"] == "o@example.com"
+    # without the session this computer is asked to sign in too
+    code, hdrs, _ = call(port, "/", host=local)
+    assert code == 303 and hdrs["Location"] == "/login"
+    for path in ("/api/status", "/api/hello", "/media/1/final.mp4", "/api/accounts"):
+        assert call(port, path, host=local)[0] == 401, path
+    assert call(port, "/api/run", host=local, method="POST", body={"argv": ["post", "list"]})[0] == 401
+    code, hdrs, _ = call(port, "/setup", host=local)
+    assert code == 303 and hdrs["Location"] == "/login?next=%2Fsetup"
+    # signing out ends it at once
+    assert call(port, "/auth/logout", host=local, method="POST", body={}, headers=mine)[0] == 200
+    assert call(port, "/", host=local, headers=mine)[0] == 303
 
 
 @needs_db
@@ -239,10 +253,9 @@ def test_hold_keeps_only_the_email_and_a_hash(tmp_path):
 
 def test_setup_chat_actions(tmp_path):
     from studio.onboard import actions
-    r = actions.build("account_hold", {"email": "a@example.com", "password": PW}, tmp_path).func(lambda m: None)
+    r = actions.account_hold(tmp_path, "a@example.com", PW)(lambda m: None)
     assert r == {"ok": True, "email": "a@example.com"} and (tmp_path / auth.HELD).is_file()
-    bad = actions.build("account_hold", {"email": "nope", "password": PW}, tmp_path).func(lambda m: None)
-    assert bad["ok"] is False
+    assert actions.account_hold(tmp_path, "nope", PW)(lambda m: None)["ok"] is False
     assert actions.build("account_held", {}, tmp_path).func(lambda m: None)["held"] is True
     (tmp_path / ".env").write_text("DASHBOARD_PUBLIC_URL=https://studio.example.com\n")
     assert actions.build("studio_address", {}, tmp_path).func(lambda m: None)["url"] == "https://studio.example.com"
@@ -299,3 +312,82 @@ def test_setup_sees_an_account_made_in_the_dashboard(tmp_path):
     assert actions.studio_accounts(tmp_path, runner=lambda argv, **kw: R(0, ""))["emails"] is None   # not running
     broken = lambda argv, **kw: R(0, "abc\n") if "ps" in argv else R(0, "not json")  # noqa: E731
     assert actions.studio_accounts(tmp_path, runner=broken)["emails"] is None
+
+
+# ---------- 24 hours ----------
+
+@needs_db
+def test_a_session_ends_24_hours_after_sign_in(server, conn):  # noqa: F811
+    auth.add_user(conn, "o@example.com", PW)
+    tok = auth.sign_in(conn, "o@example.com", PW)
+    email, left = auth.session(conn, tok)
+    assert email == "o@example.com" and 24 * 3600 - 60 < left <= 24 * 3600
+    mine = {"Cookie": f"{auth.COOKIE}={tok}"}
+    conn.execute("update dashboard_sessions set created_at = now() - interval '23 hours', "
+                 "expires_at = now() + interval '1 hour'")
+    assert call(server, "/api/hello", host="localhost:4020", headers=mine)[0] == 200
+    # a 30-day session from before this rule ends at 24 hours too
+    conn.execute("update dashboard_sessions set created_at = now() - interval '25 hours', "
+                 "expires_at = now() + interval '29 days'")
+    assert auth.session(conn, tok) is None
+    other = auth.sign_in(conn, "o@example.com", PW)
+    conn.execute("update dashboard_sessions set expires_at = now() - interval '1 second'")
+    assert auth.session(conn, other) is None
+    assert call(server, "/api/status", host="localhost:4020",
+                headers={"Cookie": f"{auth.COOKIE}={other}"})[0] == 401
+
+
+@needs_db
+def test_the_cache_never_outlives_a_session(server, conn):  # noqa: F811
+    auth.add_user(conn, "o@example.com", PW)
+    tok = auth.sign_in(conn, "o@example.com", PW)
+    conn.execute("update dashboard_sessions set expires_at = now() + interval '1 second'")
+    mine = {"Cookie": f"{auth.COOKIE}={tok}"}
+    assert call(server, "/api/hello", host="localhost:4020", headers=mine)[0] == 200
+    time.sleep(1.2)
+    assert call(server, "/api/hello", host="localhost:4020", headers=mine)[0] == 401
+
+
+@needs_db
+def test_wrong_tries_in_public_do_not_lock_this_computer(server, conn):  # noqa: F811
+    auth.add_user(conn, "o@example.com", PW)
+    for _ in range(auth.MAX_FAILS):
+        call(server, "/auth/login", method="POST", body={"email": "o@example.com", "password": "x" * 12})
+    assert call(server, "/auth/login", method="POST", body={"email": "o@example.com", "password": PW})[0] == 429
+    assert call(server, "/auth/login", host="localhost:4020", method="POST",
+                body={"email": "o@example.com", "password": PW})[0] == 200
+
+
+@needs_db
+def test_the_setup_chats_session_works_on_the_dashboard_after_up(server, conn, tmp_path):  # noqa: F811
+    """The account and its session are made before the database runs; `up` imports both."""
+    from studio.onboard import signin
+    gate = signin.Gate(tmp_path, lambda: None)
+    auth.hold(tmp_path, "me@example.com", PW)
+    tok = gate.sign_in("me@example.com", PW)
+    auth.import_held(conn, json.loads((tmp_path / auth.HELD).read_text()))
+    assert auth.session_email(conn, tok) == "me@example.com"
+    (tmp_path / auth.HELD).unlink()                                   # what `up` does next
+    url = f"http://127.0.0.1:{server}"
+    gate = signin.Gate(tmp_path, lambda: url)                          # the chat now asks the dashboard
+    assert gate.state(tok) == {"account": True, "signed_in": True, "email": "me@example.com"}
+    assert gate.state("")["account"] is True and gate.state("")["signed_in"] is False
+    assert signin.Gate(tmp_path, lambda: None).state(tok)["signed_in"] is True     # the stack stopped again
+    with pytest.raises(signin.SignInError, match="wrong email or password"):
+        gate.sign_in("me@example.com", "not the password")
+    second = gate.sign_in("me@example.com", PW)
+    assert auth.session_email(conn, second) == "me@example.com"
+    gate.sign_out(second)
+    assert auth.session_email(conn, second) is None and gate.state(second)["signed_in"] is False
+    assert signin.Gate(tmp_path, lambda: None).state(second)["signed_in"] is False
+
+
+@needs_db
+def test_a_platforms_callback_needs_no_session(server, conn):  # noqa: F811
+    auth.add_user(conn, "o@example.com", PW)
+    local = "localhost:4020"
+    code, hdrs, _ = call(server, "/oauth/youtube/callback?code=x&state=y", host=local)
+    assert code not in (303, 401, 403)                                 # handed to the sign-in code
+    assert call(server, "/oauth/youtube/callback", host="evil.example.com")[0] == 403
+    assert call(server, "/oauth/youtube/start", host=local)[0] == 303
+    assert call(server, "/api/accounts", host=local)[0] == 401
