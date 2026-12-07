@@ -14,9 +14,9 @@
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
-#          --terminal (ask in this terminal)   --gui (ask in the browser; finds or installs Python 3.9+)
+#          --terminal (ask in this terminal)   --gui (ask in the browser; finds or installs Python 3.9+ with scrypt)
 #          Any option except --gui uses the terminal. Without options the browser is used when
-#          this is a terminal (setup finds a Python 3.9+, or offers to install one).
+#          this is a terminal (setup finds a Python 3.9+ with hashlib.scrypt, or offers to install one).
 #
 # Docker (with Compose v2) and Claude Code are installed first when missing (scripts/install-deps.sh).
 set -euo pipefail
@@ -78,17 +78,17 @@ if [ "$UI_MODE" != terminal ] && { [ "$UI_MODE" = gui ] || [ "$SCRIPTED" = 0 ]; 
   if [ "$UI_MODE" != gui ] && [ "$SCRIPTED" = 1 ]; then why="options given"
   elif [ "$UI_MODE" != gui ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then why="not a terminal"
   elif ! PY="$(studio_find_python)"; then
-    # No Python 3.9+ anywhere: install one, so every Docker user gets the chat at localhost:4019.
+    # No usable Python anywhere: install one, so every Docker user gets the chat at localhost:4019.
     # Asked in a terminal (Enter = yes); --gui without a terminal (an agent started it) installs.
     ok=1
     if [ -t 0 ] && [ -t 1 ]; then
-      printf 'The setup chat needs Python 3.9 or newer, and this computer has none.\n'
+      printf 'The setup chat needs Python 3.9 or newer with hashlib.scrypt, and this computer has none (the one macOS ships lacks it).\n'
       printf 'Install Python %s now? It goes in your home folder; your system and conda Python stay as they are. [Y/n] ' "$STUDIO_PY_INSTALL_VERSION"
       read -r ans || ans=n
       case "$ans" in [nN]*) ok=0 ;; esac
     fi
     if [ "$ok" = 1 ] && PY="$(studio_install_python)"; then :
-    else PY=""; why="no Python 3.9 or newer (install one, then run ./setup.sh again)"; fi
+    else PY=""; why="no Python 3.9 or newer with hashlib.scrypt (install one, then run ./setup.sh again)"; fi
   fi
   if [ -z "$why" ]; then
     export STUDIO_PYTHON="$PY"   # studio.sh's host helpers, started from the chat, use the same one

@@ -2,7 +2,8 @@
 
 `./setup.sh` starts a small local server (`python3 -m studio.onboard`, Python 3.9 or newer, standard
 library only; setup picks the newest Python 3.9+ on this computer even when the first `python3` on
-your PATH is older, such as Anaconda's, and when there is none it offers to install Python 3.12 in your home
+your PATH is older, such as Anaconda's. It must have `hashlib.scrypt` (account passwords; the Python
+macOS ships does not), and when there is none it offers to install Python 3.12 in your home
 folder with uv or Homebrew, without touching the system or conda Python) and opens the setup with Rocco the raccoon at http://localhost:4019. It asks one
 question per screen, with the stages on top (Claude, Channel, Video, Voice, Story, Go live) and, on the
 right, a phone that shows the channel taking shape as you answer. Every step runs a
