@@ -3,8 +3,9 @@
 
 The story's publish job hands the post over `handoff_minutes` (default 360) before its slot and calls
 publish() again until every target is done:
-- YouTube and Facebook upload at the first call and let the platform publish at the slot
-  (publishAt / scheduled_publish_time), so a sleeping machine doesn't miss them.
+- YouTube uploads at the slot, as public (owner 2026-12-07: never schedule on YouTube, so a move
+  before the slot is our own calendar only and needs no YouTube edit permission).
+- Facebook also posts at the slot (owner 2026-12-07: never scheduled on the platform).
 - Instagram builds and uploads its container at the first call (at most 23 h ahead) and publishes at
   the slot; TikTok uploads at the slot. For those publish() raises Defer until the next step is due,
   and the job comes back then. While it waits the post is still `scheduled`, so `post move` works:
@@ -181,12 +182,16 @@ class DirectPublisher:
         now = self._now()
         rows = c.execute("select t.*, a.status as account_status, a.token_ref, a.handle"
                          " from post_targets t join accounts a on a.id = t.account_id"
-                         " where t.post_id = %s and t.status = 'scheduled' order by t.id", (post_id,)).fetchall()
+                         " where t.post_id = %s and (t.status = 'scheduled' or"
+                         " (t.status = 'queued' and t.remote_id is null)) order by t.id", (post_id,)).fetchall()
         changed: list[dict[str, Any]] = []
         kept: list[dict[str, Any]] = []
         for t in rows:
             t = dict(t)
             s = dict(t["settings"] or {})
+            if t["status"] == "queued":        # not on the platform yet: it goes at the post's new time
+                changed.append({"platform": t["platform"], "remote_id": None, "publish_at": None})
+                continue
             if t["platform"] not in ("youtube", "facebook") or not s.get("publish_at"):
                 kept.append({"platform": t["platform"], "reason": f"{t['platform']} can't change a time it already holds"})
                 continue

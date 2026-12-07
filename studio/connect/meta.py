@@ -159,7 +159,7 @@ def step_facebook(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any],
     s = dict(t.get("settings") or {})
     tok, page = secret["access_token"], secret["page_id"]
     if not t.get("remote_id"):
-        schedule = slot - now > timedelta(minutes=11)        # Facebook wants 10 min to 29 days ahead
+        schedule = False        # owner 2026-12-07: we post at the slot ourselves, never schedule on Facebook
         if not schedule and not _due(slot, now):
             return {"status": "queued", "run_after": slot - timedelta(minutes=1)}
         start = _json(http.post(f"{GRAPH}/{page}/video_reels", data={"upload_phase": "start", "access_token": tok}),
