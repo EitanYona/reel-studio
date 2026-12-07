@@ -257,7 +257,10 @@ function topbar(crumbs) {
         h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { navigator.clipboard?.writeText("./studio.sh doctor"); toast("Copied."); } }, "Copy command"),
           h("button", { class: "btn", onclick: () => { closePops(); refresh(); } }, "Check again"))] : null) }, h("i"), name);
   });
-  return h("div", { class: "crumbs" }, h("span", {}, crumbs), h("span", { class: "sp" }), h("div", { class: "dots" }, dots),
+  // a new install opens the dashboard before the voice and the workers are up (setup's `up --fast`, then `up --rest`)
+  const starting = RS.host?.starting ? h("span", { class: "sdot warn", title: "Videos wait in line until then" }, h("i"), "Still starting the voice and the workers")
+    : RS.host?.up_failed ? h("span", { class: "sdot bad", title: "Its log: .channel-host/up.log" }, h("i"), "Starting the workers failed: run ./studio.sh up") : null;
+  return h("div", { class: "crumbs" }, h("span", {}, crumbs), h("span", { class: "sp" }), starting, h("div", { class: "dots" }, dots),
     h("span", { class: "mono small" }, new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })));
 }
 
@@ -664,8 +667,7 @@ async function refresh() {
   try {
     const d = await api("/api/status");
     RS.data = d; RS.error = null; RS.ui = d.ui || {};
-    const onAgent = (d.production || []).some((v) => v.job?.status === "queued" && v.job.role === "agent");
-    RS.host = onAgent ? await api("/api/host").catch(() => null) : null;
+    RS.host = await api("/api/host").catch(() => null);   // the helper on this computer: is the studio still starting?
   } catch (e) { RS.error = e.message; }
   const busy = document.querySelector(".menu, .card-pop, .veil, input:focus, textarea:focus, select:focus, .dragging");
   if (!busy && RS.route?.[0] !== "calendar") await render(); else sidebar();     // the calendar reloads itself (onRefresh)

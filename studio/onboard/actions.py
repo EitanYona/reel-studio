@@ -612,8 +612,10 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         return Spec(func=lambda note: studio_accounts(root))
     if name == "account_held":
         return Spec(func=lambda note: {"ok": True, "held": (root / ".studio-account").is_file()})
-    if name == "up":
-        return Spec(studio("up", "--onboarded"))
+    if name == "up":                    # the database and the dashboard; up_rest starts the rest
+        return Spec(studio("up", "--onboarded", "--fast"))
+    if name == "up_rest":
+        return Spec(studio("up", "--onboarded", "--rest"))
     if name == "status":
         return Spec(studio("status"))
     # -- the channel description (screen 03)

@@ -337,7 +337,9 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     if name in ("install_claude", "install_deps"):
         return {"ok": True}
     if name == "up":
-        return {"ok": True, "checks": []}
+        return {"ok": True, "checks": [], "fast": True}
+    if name == "up_rest":
+        return {"ok": True, "background": True}
     if name == "status":
         return {"ok": True, "stories": [], "jobs": [], "failed": [], "next_posts": [], "channels": []}
     if name == "looks":

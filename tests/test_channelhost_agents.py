@@ -26,6 +26,9 @@ class FakeUpper:
     def running(self):
         return self.starts > 0
 
+    def failed(self):
+        return False
+
 
 @pytest.fixture
 def helper():
@@ -163,3 +166,19 @@ def test_no_skill_starts_nothing(tmp_path):
 
 def test_a_failed_change_starts_nothing(tmp_path):
     assert not channel_cmd(tmp_path, ["create", "space", "--skill", "./lemo"], ok=False)
+
+
+class FakeProc:
+    def __init__(self, rc):
+        self.rc = rc
+
+    def poll(self):
+        return self.rc
+
+
+@pytest.mark.parametrize("rc, running, failed", [(None, True, False), (0, False, False), (1, False, True)])
+def test_upper_says_when_the_background_up_failed(tmp_path, rc, running, failed):
+    (tmp_path / ".channel-host").mkdir()
+    upper = channelhost.Upper(str(tmp_path), popen=lambda *a, **k: FakeProc(rc))
+    assert not upper.failed() and upper.start()
+    assert (upper.running(), upper.failed()) == (running, failed)

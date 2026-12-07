@@ -529,12 +529,13 @@ host_detect() {
 
 # the dashboard's address: its public one when `tunnel dashboard` set it up (with its own login),
 # else this machine's (DASHBOARD_PORT in .env, default 4020)
+dashboard_port() { sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1 | grep . || echo 4020; }
+
 dashboard_url() {
-  local port pub
+  local pub
   pub="$(sed -n 's/^DASHBOARD_PUBLIC_URL=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
   case "$pub" in https://*) printf '%s' "$pub"; return ;; esac
-  port="$(sed -n 's/^DASHBOARD_PORT=[[:space:]]*//p' .env 2>/dev/null | tr -d '"\r ' | tail -n 1)"
-  printf 'http://localhost:%s' "${port:-4020}"
+  printf 'http://localhost:%s' "$(dashboard_port)"
 }
 
 # the anonymous install id (docs/telemetry.md) for stacks set up before telemetry existed
@@ -585,18 +586,30 @@ host_up() {
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
   # during setup a working bridge stays: restarting it would cut off the chat's question in flight
   if has_flag --onboarded "$@" && bridge_wanted; then claude_bridge_ensure; else claude_bridge_up; fi
+  # --rest (setup's last step): the helper runs the full up below, so it outlives setup; without it, here
+  if has_flag --rest "$@" && up_in_background; then
+    if [ "$JSON" = 1 ]; then echo '{"ok": true, "background": true}'; else echo "the rest is starting in the background (log: $CHOST_DIR/up.log)"; fi
+    return 0
+  fi
+  local fast=0
+  if has_flag --fast "$@" && ! has_flag --rest "$@"; then fast=1; fi
   channel_host_up
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
-    with_agent_compose
-    ensure_agent_image
-    gpu_helper_up
+    with_agent_compose     # also for --fast: the dashboard's config stays the same, so the full up keeps it running
+    if [ "$fast" = 0 ]; then ensure_agent_image; gpu_helper_up; fi
   else
     gpu_stop
   fi
-  say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   local build=--build
   image_pull && build=--no-build     # the ready-made image of this code: nothing to build
+  if [ "$fast" = 1 ]; then up_dashboard_only "$build"; return $?; fi
+  # the image `up --fast` built a moment ago: a rebuild gets a new id and would restart the dashboard under the user
+  if [ -s "$CHOST_DIR/fast-image" ] && [ "$(cat "$CHOST_DIR/fast-image")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ]; then
+    build=--no-build
+  fi
+  rm -f "$CHOST_DIR/fast-image"
+  say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
   docker compose up -d "$build" 1>&2 || fail "docker compose up failed" "see the output above"
   import_held_account || true
   if uses_skill; then gpu_reach_check; fi
@@ -615,6 +628,33 @@ host_up() {
   if [ "$rc" = 0 ] && has_flag --onboarded "$@"; then touch .setup-done; fi   # setup ran: later plain ups are allowed
   import_held_account || true                         # once more, if the first try came too early
   return "$rc"
+}
+
+# --fast (setup): only the database and the dashboard, so a new user gets to the dashboard without waiting
+# for the voice model, the workers and the agent image; `up --rest` starts those afterwards
+up_dashboard_only() {
+  local svcs="dashboard" i
+  # bundled database (not `| grep -q`: it stops reading early, and pipefail counts that as a failure)
+  case " $(docker compose config --services 2>/dev/null | tr '\n' ' ') " in *" postgres "*) svcs="postgres dashboard" ;; esac
+  say "starting the dashboard first (the voice and the workers follow)"
+  # shellcheck disable=SC2086
+  docker compose up -d "$1" $svcs 1>&2 || fail "docker compose up failed" "see the output above"
+  docker image inspect -f '{{.Id}}' "$IMAGE" >"$CHOST_DIR/fast-image" 2>/dev/null || true   # for `up --rest`
+  import_held_account || true
+  for i in $(seq 1 60); do
+    if curl -fsS -o /dev/null --max-time 3 "http://localhost:$(dashboard_port)/" 2>/dev/null; then
+      if [ "$JSON" = 1 ]; then echo '{"ok": true, "checks": [], "fast": true}'; else echo "Dashboard: $(dashboard_url)"; fi
+      return 0
+    fi
+    [ "$i" = 60 ] || sleep 2
+  done
+  fail "the dashboard did not answer in 2 minutes" "docker compose logs dashboard"
+}
+
+up_in_background() { # ask the channel helper to run `./studio.sh up` (POST /v1/up); false when it can't
+  chost_pid >/dev/null && [ -s "$CHOST_DIR/token" ] || return 1
+  curl -fsS --max-time 10 -X POST -H "X-Channel-Token: $(cat "$CHOST_DIR/token")" \
+    "http://$(gpu_bind):$CHOST_PORT/v1/up" >/dev/null 2>&1
 }
 
 host_down() {
