@@ -2,6 +2,7 @@
 ask Claude, and what goes wrong is said in plain words."""
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -45,12 +46,13 @@ def install(tmp_path):
     for f in ("studio.sh", "scripts/python.sh", "studio/__init__.py", "studio/claudehost.py"):
         shutil.copy(ROOT / f, repo / f)
     _stub(bin_ / "docker", DOCKER)
+    (repo / ".setup-done").touch()
     _stub(bin_ / "claude", "#!/bin/sh\nexit 0\n")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path / "home"),
-           "STUB_LOG": str(tmp_path / "log"), "STUB_OS": "Docker Desktop", "STUDIO_CLAUDE_PORT": str(port)}
+           "STUB_LOG": str(tmp_path / "log"), "STUB_OS": "Docker Desktop", "STUDIO_CLAUDE_PORT": str(port), "STUDIO_CHANNEL_HOST": "0"}
 
     def run(*args, dotenv="LLM_PROVIDER=claude-code\n", **extra):
         (repo / ".env").write_text(dotenv)
@@ -60,6 +62,7 @@ def install(tmp_path):
         log = Path(env["STUB_LOG"])
         return log.read_text().splitlines()[-1] if log.exists() else ""
 
+    run.repo = repo
     run.pid = lambda: (repo / ".claude-bridge" / "server.pid")
     run.url = f"url=http://host.docker.internal:{port} token=set"
     yield run
@@ -151,3 +154,21 @@ def test_season_draft_says_it_plainly(repo, capsys, monkeypatch, bare_container)
     _make(capsys)
     _use_claude_code(monkeypatch)
     _plain_failure(capsys, ["season", "draft", "tales", "--premise", "a lighthouse"])
+
+
+# a fresh install with telemetry off has no install id anywhere: `up` once died there, without a word
+def test_up_on_a_fresh_install_with_telemetry_off(install):
+    assert install("up", "--onboarded", "--json", STUDIO_TELEMETRY="0") != ""
+    env = (install.repo / ".env").read_text()
+    assert re.search(r"^STUDIO_INSTALL_ID=[0-9a-f]{32}$", env, re.M)
+    assert not (install.repo / ".studio-id").exists()
+    assert install.pid().exists()
+
+
+def test_setup_up_keeps_the_bridge_the_chat_is_using(install):
+    install("idea", "chat")
+    first = install.pid().read_text()
+    install("up", "--onboarded")
+    assert install.pid().read_text() == first
+    install("up")                       # a plain up still restarts it (new code, new settings)
+    assert install.pid().read_text() != first

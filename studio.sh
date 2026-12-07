@@ -391,13 +391,13 @@ claude_bridge_ensure() {
   bridge_wanted || return 0
   local bind i
   bind="$(gpu_bind)"
-  claude_bridge_healthy "$bind" && return 0
+  if claude_bridge_healthy "$bind"; then claude_bridge_env; return 0; fi
   mkdir -p "$BRIDGE_DIR" && chmod 700 "$BRIDGE_DIR"
   for i in $(seq 1 40); do   # one start at a time; a lock left by a killed run is ignored after 20 s
     mkdir "$BRIDGE_DIR/lock" 2>/dev/null && break
     sleep 0.5
   done
-  claude_bridge_healthy "$bind" || claude_bridge_up
+  if claude_bridge_healthy "$bind"; then claude_bridge_env; else claude_bridge_up; fi
   rmdir "$BRIDGE_DIR/lock" 2>/dev/null || true
 }
 
@@ -517,7 +517,8 @@ dashboard_url() {
 ensure_install_id() {
   grep -q '^STUDIO_INSTALL_ID=[0-9a-f]\{32\}' .env 2>/dev/null && return 0
   local id
-  id="$(cat .studio-id 2>/dev/null | tr -dc '0-9a-f' | head -c 32)"   # a missing file is fine: a new id is made below
+  # no .studio-id (telemetry off) is fine: a new id is made below. Without `|| true`, set -e ends up here, silently.
+  id="$( { cat .studio-id 2>/dev/null || true; } | tr -dc '0-9a-f' | head -c 32)"
   [ "${#id}" = 32 ] || id="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   [ -z "$(tail -c 1 .env)" ] || echo >> .env      # don't glue it onto a last line with no newline
   printf 'STUDIO_INSTALL_ID=%s\n' "$id" >> .env
@@ -558,7 +559,8 @@ host_up() {
   need_env
   ensure_install_id
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is missing (the 'docker compose' command)"
-  claude_bridge_up
+  # during setup a working bridge stays: restarting it would cut off the chat's question in flight
+  if has_flag --onboarded "$@" && bridge_wanted; then claude_bridge_ensure; else claude_bridge_up; fi
   channel_host_up
   if uses_skill; then
     say "a channel makes its videos with a skill: starting agent workers too (compose.agent.yaml)"
