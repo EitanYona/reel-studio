@@ -585,8 +585,6 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         elif p.get("domain"):
             argv = ["./studio.sh", "tunnel", "auto", "--tool", "ngrok", "--domain", hostname(p, "domain")]
         return Spec(func=terminal_info(root, argv))
-    if name == "account_hold":          # the first screen: email + password, kept as a hash until `up`
-        return Spec(func=account_hold(root, str(p.get("email") or ""), str(p.get("password") or "")))
     if name == "studio_address":        # where the studio opens with the account (`tunnel auto` on Cloudflare)
         return Spec(func=studio_address(root))
     if name == "account_state":         # an account made before setup (in the dashboard): keep it

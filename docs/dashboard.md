@@ -6,15 +6,14 @@ what is ready, what goes live next and when, and what is stuck.
 
 Open **http://localhost:4020** once the stack is up (`./setup.sh` or `./studio.sh up` start it with the rest).
 
-> **The page has no login.** Anyone who can open it sees every video, script and schedule.
-> It listens on `127.0.0.1` (this machine only) by default. Keep it that way unless you put your own
-> login, VPN or tunnel in front of it.
+> **You sign in with your studio account**, on this computer too. A sign-in lasts 24 hours (see
+> [Signing in](#signing-in)). The page listens on `127.0.0.1` (this machine only) by default.
 
 **First visit.** A studio that was never set up (no account, and no channel of its own) sends every page
 to `/setup`, which starts the setup chat with Rocco on this computer (through the channel helper, port
 `SETUP_PORT`, 4019) and opens it: account, Claude and the first channel, in order. Without the helper
 (a plain `docker compose up`), or once a channel exists, a studio with no account goes to
-**Create your account** (`/login`) instead. After the first account this computer opens straight away.
+**Create your account** (`/login`) instead. Creating it signs you in.
 `./setup.sh` makes the account in its chat; when the stack already runs, the chat saves it at once.
 The dashboard's *New channel* links go through `/setup?mode=channel` the same way.
 
@@ -26,9 +25,29 @@ The page is read-write. Everything it changes, it changes through the same funct
 commands as the command line, so the page and the CLI always agree. Schedule changes made on the page are
 logged with `by='you'` and can be undone (`./studio.sh post changes`, `post undo`).
 
+## Signing in
+
+Once the studio has an account, every page, API call and video needs a session, on `localhost` and on your
+own domain alike. Without one, pages show the sign-in screen and the API answers 401.
+
+- A session lasts **24 hours from sign-in** (not from your last visit). It survives page refreshes, browser
+  restarts and stack restarts. **Sign out** (bottom of the sidebar) ends it at once.
+- The cookie (`rs_session`) holds a random token; only its sha256 is stored. It is `HttpOnly` and
+  `SameSite=Lax`, and `Secure` on your own domain.
+- After 5 wrong tries in 15 minutes from one address or for one email, logins wait 15 minutes. Tries on your
+  domain and on this computer are counted apart.
+- The setup chat (`./setup.sh`) uses the same account and the same cookie, so one sign-in covers both.
+  `localhost` and `127.0.0.1` are different names to a browser: each has its own sign-in. While the stack is
+  stopped the chat remembers sessions it has seen; to sign in anew, start it first (`./studio.sh up`).
+- Forgot the password: `./studio.sh users password <email>` (hidden prompt), which also signs that person
+  out everywhere. Before the first `./studio.sh up` the account is only a file on this computer: remove it
+  (`rm .studio-account .studio-signin`) and create it again in the setup chat.
+- The platforms' sign-in callbacks (`/oauth/<app>/callback`) answer without a session; each is guarded by
+  its one-time `state`.
+
 ## Security
 
-There is no login, so the page protects its writes itself:
+Besides the sign-in, the page protects its writes:
 
 - **This machine only.** Compose publishes it on `127.0.0.1`. Every request must name a local Host
   (`localhost`, `127.0.0.1`, `[::1]` or `*.localhost`), which keeps out DNS rebinding. `DASHBOARD_HOSTS`
@@ -44,7 +63,7 @@ There is no login, so the page protects its writes itself:
 
 To open the dashboard from anywhere, put it on the address of your Cloudflare tunnel (the one sign-ins
 already use, say `https://studio.yourdomain.com`). There it asks for an email and password, like Postiz;
-on this computer `http://localhost:4020` stays open without a login once the first account exists. In Claude Code, `/dashboard-domain`
+`http://localhost:4020` on this computer asks for the same sign-in. In Claude Code, `/dashboard-domain`
 walks you through all of it.
 
 1. Make your account. The setup chat (`./setup.sh`) asks for it first, before anything else: it keeps only the
@@ -63,10 +82,8 @@ More people: `./studio.sh users add <email>`; `users list`, `users password <ema
 everywhere), `users remove <email> --yes`. `./studio.sh tunnel dashboard --off` takes the dashboard off
 the address again.
 
-How it is kept safe: passwords are stored as scrypt hashes; the session is a random token in an
-`HttpOnly`, `Secure` cookie for 30 days (only its sha256 is stored); after 5 wrong tries in 15 minutes from
-one address or for one email, logins wait 15 minutes; the first account can only be made on this
-computer. Without a session, pages go to `/login` and the API answers 401. Tables:
+How it is kept safe: passwords are stored as scrypt hashes, sessions and the login limit work as in
+[Signing in](#signing-in), and the first account can only be made on this computer. Tables:
 `studio/migrations/011_dashboard_users.sql`, code: `studio/dashboard/auth.py`.
 
 ## The screens
@@ -200,7 +217,7 @@ Run `docker compose up -d dashboard` after a change. Outside Docker: `studio das
 
 Made 2026-12-02:
 
-1. Phase 1 was view-only. Since the redesign (2026-12) the page is read-write without a login, protected by the local Host check and a per-run token (see Security).
+1. Phase 1 was view-only. Since the redesign (2026-12) the page is read-write, behind the sign-in, the local Host check and a per-run token (see Security).
 2. No users and no passwords in phase 1. It binds to `127.0.0.1:4020`; anything wider is the user's own choice and risk.
 3. The real post state comes from Postiz in phase 1, within its rate limit.
 4. Up next is shown, using the orchestrator's own rules, so the first rows are what starts next.

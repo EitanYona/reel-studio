@@ -175,7 +175,7 @@ def add_parsers(sub, leaf) -> None:
     a = leaf(tsub, "dashboard", _host(lambda T, a: T.dashboard(off=a.off)),
              "Open the dashboard on the tunnel's address, with an email-and-password login (host)",
              "The Cloudflare tunnel made by `tunnel auto` then sends /oauth/... to the sign-in port and every other "
-             "page to the dashboard, which asks for a login there (localhost stays open). Make the first account "
+             "page to the dashboard, which asks for a login there, as on localhost. Make the first account "
              "at http://localhost:4020/login or with `users add`. Keep the tunnel running (`tunnel start`). "
              "--off: back to this computer only.")
     a.add_argument("--off", action="store_true", help="take the dashboard off the address")

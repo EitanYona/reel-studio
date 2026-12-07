@@ -640,3 +640,93 @@ def test_the_account_made_earlier_is_remembered_without_its_hash(tmp_path):
         assert "scrypt" not in str(state)
     (tmp_path / auth.HELD).write_text("not json")
     assert actions.studio_accounts(tmp_path, runner=stopped)["held"] is None
+
+
+# ---------- the sign-in ----------
+
+def post(port, path, body, token, cookie=""):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {"Content-Type": "application/json", "X-Setup-Token": token, **({"Cookie": cookie} if cookie else {})}
+    conn.request("POST", path, body=json.dumps(body).encode(), headers=headers)
+    r = conn.getresponse()
+    out = (r.status, json.loads(r.read()), r.getheader("Set-Cookie") or "")
+    conn.close()
+    return out
+
+
+def test_signing_up_signs_in_and_then_everything_asks(live):
+    app, port = live
+    tok = app.token
+    who = call(port, "GET", "/api/hello")[1]
+    assert who["account"] is False and who["signed_in"] is False          # open: the create screen
+    code, _, cookie = post(port, "/api/signup", {"email": "Me@Example.com", "password": "correct horse battery"}, tok)
+    assert code == 200 and "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Max-Age=86400" in cookie
+    mine = cookie.split(";")[0]
+    held = (app.gate.root / ".studio-account").read_text()
+    assert "correct horse" not in held and mine.split("=")[1] not in held  # only hashes are kept
+
+    who = call(port, "GET", "/api/hello", headers={"Cookie": mine})[1]
+    assert who["signed_in"] is True and who["email"] == "me@example.com"
+    assert post(port, "/api/do", {"action": "detect"}, tok, mine)[0] == 200
+    # no session: nothing runs, and the account can't be replaced
+    assert call(port, "GET", "/api/hello")[1]["account"] is True
+    for path, body in (("/api/do", {"action": "detect"}), ("/api/finish", {}),
+                       ("/api/signup", {"email": "other@example.com", "password": "another password"})):
+        code, out, _ = post(port, path, body, tok)
+        assert code == 401 and out["signin"] is True, path
+    assert call(port, "GET", "/api/job/000000000000")[0] == 401
+    assert call(port, "GET", "/voice/af_heart.mp3")[0] == 401
+    assert not app.stop.is_set()
+    assert post(port, "/api/login", {"email": "me@example.com", "password": "correct horse battery"}, "bad")[0] == 403
+
+    # a restarted setup server still knows the session
+    from studio.onboard import signin
+    again = signin.Gate(app.gate.root, lambda: None)
+    assert again.state(mine.split("=")[1])["signed_in"] is True
+
+    code, _, gone = post(port, "/api/logout", {}, tok, mine)
+    assert code == 200 and "Max-Age=0" in gone
+    assert post(port, "/api/do", {"action": "detect"}, tok, mine)[0] == 401
+    assert again.state(mine.split("=")[1])["signed_in"] is False
+    code, _, cookie = post(port, "/api/login", {"email": "me@example.com", "password": "correct horse battery"}, tok)
+    assert code == 200 and post(port, "/api/do", {"action": "detect"}, tok, cookie.split(";")[0])[0] == 200
+
+
+def test_setup_sign_in_expires_and_limits(live, monkeypatch):
+    from studio.dashboard import auth
+    app, port = live
+    cookie = post(port, "/api/signup", {"email": "me@example.com", "password": "correct horse battery"}, app.token)[2]
+    mine = cookie.split(";")[0]
+    later = time.time() + 24 * 3600 + 1
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert post(port, "/api/do", {"action": "detect"}, app.token, mine)[0] == 401
+    monkeypatch.undo()
+    for _ in range(auth.MAX_FAILS):
+        assert post(port, "/api/login", {"email": "me@example.com", "password": "x" * 12}, app.token)[0] == 401
+    assert post(port, "/api/login", {"email": "me@example.com", "password": "correct horse battery"}, app.token)[0] == 429
+
+
+def test_a_stopped_studio_that_was_set_up_is_not_open(tmp_path):
+    from studio.onboard import signin
+    gate = signin.Gate(tmp_path, lambda: None)
+    assert gate.state("")["account"] is False
+    (tmp_path / "channels" / "demo").mkdir(parents=True)
+    (tmp_path / "channels" / "demo" / "channel.yaml").write_text("")
+    assert gate.state("")["account"] is False                          # the shipped demo is not a setup
+    (tmp_path / "channels" / "mine").mkdir()
+    (tmp_path / "channels" / "mine" / "channel.yaml").write_text("")
+    assert gate.state("")["account"] is True
+    (tmp_path / ".setup-done").write_text("")
+    assert gate.state("") == {"account": True, "signed_in": False, "email": None}
+    with pytest.raises(signin.SignInError, match="isn't running"):
+        gate.sign_in("me@example.com", "correct horse battery")
+
+
+def test_a_forgotten_password_before_up_is_made_again(live):
+    app, port = live
+    post(port, "/api/signup", {"email": "me@example.com", "password": "correct horse battery"}, app.token)
+    who = call(port, "GET", "/api/hello")[1]
+    assert who["account"] is True and who["waiting"] is True            # the screen says which files to remove
+    for name in (".studio-account", ".studio-signin"):
+        (app.gate.root / name).unlink()
+    assert call(port, "GET", "/api/hello")[1]["account"] is False       # create it again
