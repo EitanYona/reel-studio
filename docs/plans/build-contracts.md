@@ -62,7 +62,7 @@ Owns: `studio/channelgen.py`, `studio/cli_channels.py`, `studio/cli_setup.py`, `
 | `channel website <slug> <url> [--pages 6] [--no-promote]` | `{pages_read, brief_file, summary: {topic, audience, tone, avoid, promote: [..], links: [..]}, suggested_ending: {kind, line, url}}` |
 | `channel parse --text TEXT` | `{niche, audience, tone, avoid, language, idea, read_as: "true history stories · for grown-ups · …"}` |
 | `idea refine --text TEXT --style clearer\|shorter\|punchier\|detail\|spelling` | `{text}` |
-| `idea chat --turns JSON` (list of `{role: user\|claude, text}`) | `{reply, draft}` (`draft` null until Claude proposes one) |
+| `idea chat --turns JSON` (list of `{role: user\|claude, text}`) | `{reply, draft, suggestions}` (`draft` null until Claude proposes one; `suggestions`: 0 or 2-4 short answers) |
 | `channel slots <slug> [--add HH:MM]… [--remove HH:MM]… [--set "10:30,14:00"]` | `{slots, timezone}` |
 | `channel posting <slug> (--auto\|--hold) [--days mon,tue,…]` | `{auto, days}` (writes `publish.auto`, `publish.days`; `scheduler`/`slots` must honour `days`) |
 | `skills list` | `{skills: [{name, path, description}]}` |

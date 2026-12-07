@@ -45,13 +45,40 @@ def test_idea_chat(repo, capsys):
     turns = [{"role": "user", "text": "something about history"}]
     rc, data = run(capsys, "idea", "chat", "--turns", json.dumps(turns), "--json")
     assert rc == 0 and data["reply"] == "Who is it for?" and data["draft"] is None
+    assert data["suggestions"] == ["Grown-ups", "Teens", "Kids"]
     turns += [{"role": "claude", "text": "Who is it for?"}, {"role": "user", "text": "grown-ups"}]
     rc, data = run(capsys, "idea", "chat", "--turns", json.dumps(turns), "--json")
-    assert data["draft"] and data["reply"]
+    assert data["draft"] and data["reply"] and data["suggestions"] == []
     for bad in ("not json", "[]", json.dumps([{"role": "bot", "text": "x"}]),
                 json.dumps([{"role": "user", "text": "a"}, {"role": "claude", "text": "b"}])):
         rc, data = run(capsys, "idea", "chat", "--turns", bad, "--json")
         assert rc == 1 and data["ok"] is False
+
+
+class Answer:
+    def __init__(self, **data):
+        self.data = data
+
+    def complete_json(self, **kw):
+        return self
+
+
+@pytest.mark.parametrize("raw, want", [
+    (None, []), ("Yes or no", []), ({"a": 1}, []), (["only one"], []), (["a", "A "], []),
+    ([1, None, "", "  Nerds ", "Curious\n people", {"x": 1}, "y" * 200], ["Nerds", "Curious people"]),
+    (["a", "b", "c", "d", "e", "f"], ["a", "b", "c", "d"]),
+    (["חובבי חלל", "סקרנים"], ["חובבי חלל", "סקרנים"]),
+])
+def test_chat_suggestions_never_break_the_chat(raw, want):
+    res = ideas.chat({}, [{"role": "user", "text": "black holes"}],
+                     llm=Answer(reply="Who is it for?", draft="", suggestions=raw))
+    assert res == {"reply": "Who is it for?", "draft": None, "suggestions": want}
+
+
+def test_chat_without_a_suggestions_key_or_with_a_draft():
+    turns = [{"role": "user", "text": "black holes"}]
+    assert ideas.chat({}, turns, llm=Answer(reply="Who?", draft=""))["suggestions"] == []
+    assert ideas.chat({}, turns, llm=Answer(reply="Here.", draft="Space.", suggestions=["a", "b"]))["suggestions"] == []
 
 
 def test_turns_limit():

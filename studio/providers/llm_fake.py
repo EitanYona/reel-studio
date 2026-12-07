@@ -139,7 +139,8 @@ class FakeLLM:
         elif "reply" in props:             # studio/ideas.py chat
             n = prompt.count("Them:")
             data = {"reply": "Who is it for?" if n < 2 else "Here is my proposal.",
-                    "draft": "" if n < 2 else "True history stories for grown-ups, told dry."}
+                    "draft": "" if n < 2 else "True history stories for grown-ups, told dry.",
+                    "suggestions": ["Grown-ups", "Teens", "Kids"] if n < 2 else []}
         elif set(props) == {"text"}:       # studio/ideas.py refine
             text = prompt.split("The text:\n\n", 1)[-1].strip()
             data = {"text": text.upper() if "Fix spelling" not in prompt else text}
