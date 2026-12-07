@@ -14,6 +14,7 @@ previews/
 .studio-id
 .tunnel/
 .channel-host/
+.agent-up.log
 .studio-account
 .studio-signin
 

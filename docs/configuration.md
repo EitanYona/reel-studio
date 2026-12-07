@@ -341,8 +341,10 @@ formats:
 
 The render job runs on an agent worker (`compose.agent.yaml`, the `reel-studio-agent:local` image with
 Node, Chromium, ffmpeg and git). `./studio.sh up` and `down` add that file by themselves when a channel
-uses a skill, and build the agent image if it is missing; `doctor` fails with "channel X uses a skill
-but no agent worker is running" until one is up.
+uses a skill, and build the agent image if it is missing. When a channel gets its skill while the stack
+already runs (`channel create --skill`, `channel look --skill`, the setup chat or the dashboard's Visual
+row), the agent workers start right away, in the background (`.agent-up.log`). `doctor` fails with
+"channel X uses a skill but no agent worker is running" until one is up.
 
 One `claude -p` agent gets a fresh work folder with `script.json`, `voice.mp3`, `words.json` (word
 times), `brief.json` (channel name, niche, audience, title, width, height, fps, length) and the skill in

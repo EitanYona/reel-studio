@@ -55,6 +55,11 @@ def refuse(argv: Any) -> str | None:
     return None
 
 
+def skill_switch(argv: list[str]) -> bool:
+    """Does argv give a channel a skill (`channel look ... --skill X`)? Its videos then render on agent workers."""
+    return argv[:2] == ["channel", "look"] and any(a == "--skill" or a.startswith("--skill=") for a in argv)
+
+
 def last_json(text: str) -> dict[str, Any] | None:
     for line in reversed(text.strip().splitlines()):
         line = line.strip()
@@ -73,7 +78,8 @@ def run_studio(repo: str, argv: list[str], timeout: float = TIMEOUT,
     args = [os.path.join(repo, "studio.sh"), *argv]
     if "--json" not in args:
         args.append("--json")
-    env = dict(os.environ, INTERACTIVE="0", **(extra_env or {}))
+    # STUDIO_AGENT_FOLLOW=0: studio.sh leaves starting the agent workers to this helper (skill_switch)
+    env = dict(os.environ, INTERACTIVE="0", STUDIO_AGENT_FOLLOW="0", **(extra_env or {}))
     try:
         proc = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=timeout, env=env,
                               stdin=subprocess.DEVNULL)
@@ -285,7 +291,11 @@ def make_handler(token: str, repo: str, run: Callable[..., dict[str, Any]] = run
                 self._send(400, {"ok": False, "error": why})
                 return
             with lock:
-                self._send(200, run(repo, list(argv)))
+                res = run(repo, list(argv))
+            if res.get("ok") and skill_switch(argv) and not agents():
+                upper.start()       # the new skill renders on agent workers: none run, so start them
+                res = dict(res, agent_workers="starting")
+            self._send(200, res)
 
     return Handler
 
