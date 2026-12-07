@@ -228,8 +228,9 @@ def test_key_in_terminal_failure_and_no_terminal(monkeypatch, tmp_path):
     assert res["ok"] is False and res["refused"] is True and "Terminal" in res["hint"]
     monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: False})())
     monkeypatch.setattr(actions.sys, "platform", "linux")
+    monkeypatch.setattr(actions, "TERMINAL_WAIT", 0)            # no window to open: wait for the command
     res = actions.build("key_in_terminal", {"which": "anthropic"}, tmp_path).func(lambda _l: None)
-    assert res == {"ok": False, "error": "no terminal to ask in", "command": "./studio.sh auth key"}
+    assert res["ok"] is False and res["command"] == f"cd {tmp_path} && ./studio.sh auth key"
 
 
 # ---- make_slug ----------------------------------------------------------------------------------
@@ -269,7 +270,7 @@ def test_open_claude_runs_only_claude(monkeypatch, tmp_path):
     monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kw: ran.append(argv))
     assert actions.build("open_claude", {"cmd": "rm -rf ~"}, tmp_path).func(lambda _l: None)["ok"]
     script = ran[0][2]
-    assert script.endswith('clear && claude"') and "rm -rf" not in script
+    assert script.endswith('clear && /usr/bin/claude"') and "rm -rf" not in script
     monkeypatch.setattr(actions.shutil, "which", lambda name: None)
     assert actions.build("open_claude", {}, tmp_path).func(lambda _l: None)["ok"] is False
 
@@ -585,52 +586,10 @@ def test_fake_connect_panel_walks_to_ready():
 
 # ---- installing Claude Code from the chat -------------------------------------------------------
 
-def test_install_claude_skips_when_present(monkeypatch, tmp_path):
-    monkeypatch.setattr(actions.shutil, "which", lambda name: "/usr/local/bin/" + name)
-    ran = []
-    out = actions.install_claude(tmp_path, runner=lambda *a, **k: ran.append(a))(lambda _l: None)
-    assert out == {"ok": True, "installed": False, "path": "/usr/local/bin/claude"} and ran == []
-
-
-def test_install_claude_runs_the_official_installer(monkeypatch, tmp_path):
-    home = tmp_path / "home"
-    monkeypatch.setattr(actions.Path, "home", lambda: home)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    installed = {"yes": False}
-
-    def which(name):
-        if name == "claude":
-            return str(home / ".local/bin/claude") if installed["yes"] else None
-        return "/usr/bin/" + name
-
-    class Done:
-        returncode, stdout, stderr = 0, "Claude Code installed", ""
-
-    def runner(argv, **kw):
-        assert argv[:2] == ["bash", "-c"] and "curl -fsSL https://claude.ai/install.sh | bash" in argv[2]
-        assert kw["stdin"] is actions.subprocess.DEVNULL
-        (home / ".local" / "bin").mkdir(parents=True)
-        installed["yes"] = True
-        return Done()
-
-    monkeypatch.setattr(actions.shutil, "which", which)
-    notes = []
-    out = actions.install_claude(tmp_path, runner=runner)(notes.append)
-    assert out["ok"] and out["installed"] and out["path"].endswith(".local/bin/claude")
-    assert str(home / ".local" / "bin") in actions.os.environ["PATH"].split(actions.os.pathsep)   # found from now on
-    assert notes[-1] == "Claude Code is installed"
-
-
-def test_install_claude_failure_says_how_to_do_it_by_hand(monkeypatch, tmp_path):
-    monkeypatch.setattr(actions.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(actions.shutil, "which", lambda name: None if name == "claude" else "/usr/bin/" + name)
-
-    class Failed:
-        returncode, stdout, stderr = 1, "", "curl: (6) Could not resolve host: claude.ai"
-
-    out = actions.install_claude(tmp_path, runner=lambda *a, **k: Failed())(lambda _l: None)
-    assert out["ok"] is False and "resolve host" in out["error"] and "install.sh" in out["hint"]
-    assert actions.build("install_claude", {}, tmp_path).func is not None
+def test_installs_go_through_the_script(tmp_path):
+    script = ["bash", "scripts/install-deps.sh"]
+    assert actions.build("install_deps", {"what": "evil"}, tmp_path).argv == script + ["docker", "claude", "--json"]
+    assert actions.build("install_claude", {}, tmp_path).argv == script + ["claude", "--json"]
 
 
 def test_sample_action_passes_the_edited_script_and_the_change(tmp_path):
@@ -644,3 +603,40 @@ def test_sample_action_passes_the_edited_script_and_the_change(tmp_path):
     assert not any(a.startswith(("--script", "--change")) for a in plain.argv)
     with pytest.raises(ValueError):
         actions.build("sample", {"slug": "space", "topic": "Venus", "script": {"lines": []}}, tmp_path)
+
+
+# ---- a server: no Terminal to open, and a saved account ---------------------------------------
+
+def test_a_server_gets_commands_to_copy_not_a_terminal_button(monkeypatch, tmp_path):
+    monkeypatch.setattr(actions.sys, "platform", "linux")
+    monkeypatch.setattr(actions.sys, "stdin", type("T", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr(actions.shutil, "which", lambda name: "/root/.local/bin/claude" if name == "claude" else None)
+    info = actions.build("terminal_info", {}, tmp_path).func(lambda _l: None)
+    assert info == {"ok": True, "window": False, "here": False, "claude": "/root/.local/bin/claude"}
+    key = actions.build("terminal_info", {"which": "elevenlabs", "language": "pt-BR"}, tmp_path).func(lambda _l: None)
+    assert key["command"] == f"cd {tmp_path} && ./studio.sh auth elevenlabs --language pt"
+    ngrok = actions.build("terminal_info", {"domain": "x.ngrok-free.app"}, tmp_path).func(lambda _l: None)
+    assert ngrok["command"].endswith("./studio.sh tunnel auto --tool ngrok --domain x.ngrok-free.app")
+    opened = actions.build("open_claude", {}, tmp_path).func(lambda _l: None)
+    assert opened["ok"] is False and opened["command"] == "/root/.local/bin/claude"
+    with pytest.raises(ValueError):
+        actions.build("terminal_info", {"which": "rm -rf"}, tmp_path)
+
+
+def test_the_account_made_earlier_is_remembered_without_its_hash(tmp_path):
+    from studio.dashboard import auth
+
+    def stopped(argv, **kw):
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    def no_docker(argv, **kw):
+        raise FileNotFoundError("docker")
+
+    assert actions.studio_accounts(tmp_path, runner=stopped) == {"ok": True, "emails": None, "held": None}
+    auth.hold(tmp_path, "Ada@Example.com", "correct horse battery")
+    for runner in (stopped, no_docker):
+        state = actions.studio_accounts(tmp_path, runner=runner)
+        assert state == {"ok": True, "emails": None, "held": "ada@example.com"}
+        assert "scrypt" not in str(state)
+    (tmp_path / auth.HELD).write_text("not json")
+    assert actions.studio_accounts(tmp_path, runner=stopped)["held"] is None

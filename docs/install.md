@@ -12,12 +12,31 @@ The reason is that the image bundles the Claude Code CLI, which is installed at 
 
 | Need | Details |
 |---|---|
-| Docker | Docker Engine 20.10 or newer, running. The classic builder works too. |
-| Compose v2 | The `docker compose` command, not the old `docker-compose`. |
+| Docker | Docker Engine 20.10 or newer, running. The classic builder works too. [Setup installs and starts it](#what-setup-installs). |
+| Compose v2 | The `docker compose` command, not the old `docker-compose`. Setup installs it too. |
 | Disk | About 4 GB for the image and Kokoro's voice model, plus room for your videos. |
 | CPU | A normal CPU. No GPU is needed: Kokoro and ffmpeg run on the CPU. |
 | Memory | The memory caps in `compose.yaml` add up to about 10 GB. They are ceilings, not reservations. Kokoro alone may use up to 3 GB. |
 | A Claude login (optional) | A Claude Pro or Max subscription token, or an Anthropic API key. To try the stack without either, use `--llm fake`. |
+
+## What setup installs
+
+`./setup.sh` (the browser chat and `--terminal` alike) first runs `scripts/install-deps.sh`: what is missing is installed and started, without a yes/no question, and only with the vendor's own installer.
+
+| | Linux (and WSL) | macOS |
+|---|---|---|
+| Docker + Compose v2 | `https://get.docker.com`, then the service is started | Docker Desktop's `.dmg` from `desktop.docker.com`, copied to Applications and opened |
+| Claude Code | `https://claude.ai/install.sh` | `https://claude.ai/install.sh` |
+
+A few steps are yours, and setup says when:
+
+- **sudo password** (Linux, not as root): asked once in the terminal.
+- **Docker Desktop's first launch** (Mac): accept Docker's terms in its window, and give your Mac password if it asks. Setup waits up to 10 minutes (`STUDIO_DOCKER_WAIT`). Docker Desktop is free for personal use and small companies; check [Docker's terms](https://docs.docker.com/subscription/desktop-license/) for yours.
+- **WSL with Docker Desktop on Windows**: turn on *Settings › Resources › WSL integration* for your distro. Setup does not install a second Docker next to it.
+
+On Linux, a user who is not root is added to the `docker` group (which gives root-level access to the machine). Setup carries on by itself; log out and in once so that other terminals can use Docker.
+
+If an install fails, setup prints the command to run by hand. Without a terminal (an agent starting `./setup.sh --gui`) no password can be asked, so the chat shows that command instead. `STUDIO_SKIP_INSTALL=1` only checks and installs nothing.
 
 ## Setup
 
@@ -26,7 +45,7 @@ git clone <this repo> reel-studio && cd reel-studio
 ./setup.sh
 ```
 
-`setup.sh` is a guided wrapper over `./studio.sh`. It checks that Docker is running and that Compose v2 is installed, asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret. At the end it starts the stack and sets up your first channel, so the first video starts during setup. Choose with the arrow keys and Enter, or press an option's number. The first option is the default. Long steps show a spinner; their full output goes to `.setup-logs/`.
+`setup.sh` is a guided wrapper over `./studio.sh`. It [installs what is missing](#what-setup-installs), asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret. At the end it starts the stack and sets up your first channel, so the first video starts during setup. Choose with the arrow keys and Enter, or press an option's number. The first option is the default. Long steps show a spinner; their full output goes to `.setup-logs/`.
 
 **Connecting Claude.** With a Claude subscription and Claude Code installed on this machine, pick *Sign in with the browser*: setup runs `claude setup-token`, you approve in the browser, and setup reads the token from its output and saves it. You don't copy anything. Afterwards setup clears the screen and the scrollback, so the token is not left on screen. Without Claude Code here (or if you prefer), pick *Paste a token*: run `claude setup-token` wherever you use Claude Code and paste the token. The prompt shows a dot for each character so you can see the paste arrived. Press Enter once to finish. A token wrapped over two lines is fine, and a value with the wrong prefix (an API key where a token belongs) is refused and asked again.
 

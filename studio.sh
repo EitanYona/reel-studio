@@ -18,8 +18,9 @@
 set -euo pipefail
 ORIG_PWD="$PWD"     # relative --skill folders are relative to where you ran this
 cd "$(dirname "$0")"
-# Claude Code's installer puts `claude` in ~/.local/bin, which a fresh shell may not have on PATH yet
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ ! -d "$HOME/.local/bin" ] || PATH="$HOME/.local/bin:$PATH" ;; esac
+# shellcheck source=scripts/install-deps.sh
+. scripts/install-deps.sh
+studio_paths        # `claude` and `docker` a fresh shell may not have on PATH yet
 
 # shellcheck source=scripts/python.sh
 . scripts/python.sh
@@ -58,8 +59,9 @@ transport_of() { # transport_of CMD [SUB]
 }
 
 need_docker() {
-  command -v docker >/dev/null 2>&1 || fail "Docker is not installed" "https://docs.docker.com/get-docker/"
-  docker info >/dev/null 2>&1 || fail "Docker is installed but not running" "start Docker, then run this again"
+  local s; s="$(studio_docker_state)"
+  case "$s" in ok|no_compose) return 0 ;; esac     # compose is checked where it is used
+  fail "$(studio_docker_error "$s")" "$(studio_docker_hint "$s")"
 }
 
 ensure_image() {
@@ -489,11 +491,14 @@ host_detect() {
   [ -n "$cpus" ] || cpus=null
   if command -v claude >/dev/null 2>&1; then claude=true; fi
   if [ -f .env ]; then envf=true; fi
+  local os state hint=""
+  os="$(studio_os)"; state="$(studio_docker_state)"
+  [ "$state" = ok ] || hint="$(studio_docker_hint "$state")"
   if [ "$JSON" = 1 ]; then
-    printf '{"ok": true, "docker": %s, "docker_running": %s, "compose_version": %s, "ram_gb": %s, "cpus": %s, "claude_on_path": %s, "env_file": %s, "image": %s, "image_built": %s, "stack_running": %s}\n' \
-      "$present" "$running" "$(json_str "$compose")" "$gb" "$cpus" "$claude" "$envf" "$(json_str "$IMAGE")" "$image" "$stack"
+    printf '{"ok": true, "platform": "%s", "docker_state": "%s", "docker_hint": %s, "docker": %s, "docker_running": %s, "compose_version": %s, "ram_gb": %s, "cpus": %s, "claude_on_path": %s, "env_file": %s, "image": %s, "image_built": %s, "stack_running": %s}\n' \
+      "$os" "$state" "$(json_str "$hint")" "$present" "$running" "$(json_str "$compose")" "$gb" "$cpus" "$claude" "$envf" "$(json_str "$IMAGE")" "$image" "$stack"
   else
-    echo "docker:          $present (running: $running)"
+    echo "docker:          $present (running: $running)${hint:+, $hint}"
     echo "compose:         ${compose:-missing}"
     echo "memory:          $gb GB, cpus: $cpus (Docker's share when it runs)"
     echo "claude on PATH:  $claude (make a token with: claude setup-token)"

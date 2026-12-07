@@ -101,9 +101,28 @@ function waitRow(title, sub, img) {
     el("div", { class: "t" }, el("b", {}, title), s), img ? el("img", { src: `/static/rocco-${img}.png`, alt: "" }) : null);
   return { node, sub: s };
 }
+// A command the user types, with a Copy button.
+function copyRow(cmd) {
+  const b = el("button", { class: "ghost sm", type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(cmd); b.textContent = "Copied"; } catch (_) { b.textContent = "Select and copy it"; }
+  } }, "Copy");
+  return el("div", { class: "cmd" }, el("code", { class: "mono" }, cmd), b);
+}
+const SSH_FIRST = "(on a server, ssh in to it first)";
+// Where to answer a step that needs a terminal: nothing to add when I opened a window for it.
+async function terminalNote(node, action, params) {
+  let t;
+  try { t = await quick("terminal_info", action === "tunnel_auto" ? { domain: params.domain } : params); } catch (_) { return; }
+  const box = node.querySelector(".t");
+  if (t.here) box.append(el("div", { class: "note" }, "Answer in the terminal where you ran ./setup.sh (on a server, that is your ssh window)."));
+  else if (!t.window) box.append(el("div", { class: "note" },
+    action === "tunnel_auto" ? `If it needs your ngrok authtoken, run this in a terminal ${SSH_FIRST}:` : `Run this in a terminal ${SSH_FIRST}:`),
+    copyRow(t.command));
+}
 async function work(where, title, action, params, opts = {}) {
   const w = waitRow(title, opts.sub, opts.img);
   where.append(w.node);
+  if (action === "key_in_terminal" || (action === "tunnel_auto" && params.tool === "ngrok")) terminalNote(w.node, action, params);
   try {
     const id = opts.job || await startJob(action, params);
     let linked = null;
@@ -122,6 +141,7 @@ async function work(where, title, action, params, opts = {}) {
 function errBox(where, e, acts) {
   const box = el("div", { class: "err", role: "alert" }, el("b", {}, cap(e.error || String(e))),
     e.hint ? el("div", { class: "hint" }, cap(e.hint)) : null,
+    e.command ? copyRow(e.command) : null,
     acts && acts.length ? el("div", { class: "acts" }, acts.map(([label, fn]) => el("button", { class: "ghost sm", type: "button",
       onclick: () => { box.remove(); fn(); } }, label))) : null);
   where.append(box);
@@ -441,7 +461,10 @@ SCREENS.hello = () => {
   renderSide("none");
   checkMac(checks, btn);
 };
-async function checkMac(checks, btn) {
+const DOCKER_SAYS = { ok: "Docker running", missing: "Docker isn't installed", stopped: "Docker isn't running",
+  no_compose: "Docker Compose is missing", no_permission: "Docker needs a new login", wsl_off: "Docker isn't connected to WSL" };
+// Whatever is missing is installed right here, without asking (once per visit; "Check again" retries).
+async function checkMac(checks, btn, installError) {
   const gen = S.gen;
   let d;
   try { d = await quick("detect", {}); } catch (e) {
@@ -452,16 +475,35 @@ async function checkMac(checks, btn) {
   if (!live(gen)) return;
   S.detect = d;
   S.claudeCode = !!d.claude_on_path;
+  const state = d.docker_state || (d.docker_running ? "ok" : "stopped");
   const item = (ok, text) => el("span", { class: ok ? "" : "no" }, el("b", {}, ok ? "✓" : "✗"), text);
-  checks.replaceChildren(item(d.docker_running, d.docker_running ? "Docker running" : "Docker isn't running"),
-    item(d.claude_on_path, d.claude_on_path ? "Claude Code found" : "No Claude Code (an API key works too)"),
+  checks.replaceChildren(item(state === "ok", DOCKER_SAYS[state] || "Docker isn't ready"),
+    item(d.claude_on_path, d.claude_on_path ? "Claude Code found" : "Claude Code isn't installed"),
     item((d.ram_gb || 0) >= 4, `${d.ram_gb || "?"} GB for Docker`));
+  if (installError === undefined && (state !== "ok" || !d.claude_on_path)) {
+    btn.disabled = true;
+    const box = el("div", { style: "width:100%;text-align:left" });
+    checks.append(box);
+    let failed = null;
+    try {
+      await work(box, "Installing what's missing", "install_deps", {},
+        { sub: d.platform === "mac" ? "If a Docker window opens, accept its terms there." : "A few minutes the first time." });
+    } catch (e) { failed = e; }
+    if (live(gen)) await checkMac(checks, btn, failed);
+    return;
+  }
   if (d.env_file) { try { S.secrets = (await quick("auth_status", {})).secrets || {}; } catch (_) { S.secrets = {}; } }
+  if (!live(gen)) return;
   btn.disabled = false;
-  if (!d.docker_running) {
+  if (installError) {
+    const box = el("div", { style: "width:100%;text-align:left" });
+    checks.append(box);
+    errBox(box, installError);
+  }
+  if (state !== "ok") {
     btn.replaceChildren("Check again", el("kbd", {}, "↵"));
     btn.onclick = () => SCREENS.hello();
-    checks.append(el("div", { class: "note", style: "width:100%" }, "Start Docker Desktop, then check again."));
+    if (!installError && d.docker_hint) checks.append(el("div", { class: "note", style: "width:100%" }, cap(d.docker_hint)));
   }
 }
 function helloNext() {
@@ -515,15 +557,18 @@ SCREENS.account = () => {
   renderSide("none");
   setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
   // The studio already has an account (made in the dashboard before this chat): keep it, don't make a second.
+  // Nor ask again for the one this chat made before a refresh or a restart (kept in .studio-account).
   if (!S.ans.account) quick("account_state", {}).then((r) => {
-    const emails = (r && r.emails) || [];
+    const running = (r && r.emails) || [];
+    const emails = running.length ? running : r && r.held ? [r.held] : [];
     if (!emails.length || !live(gen) || S.ans.account) return;
     const form = $("main").querySelector("form.signup");
     const rows = [emailRow, pwRow, pw2Row];
     const keep = el("button", { class: "go", type: "button" }, "Continue", el("kbd", {}, "↵"));
     const other = el("button", { class: "linkish", type: "button" }, "Use another email or a new password");
-    const box = el("div", { class: "note", role: "status" }, "Your studio already has an account: ", el("b", {}, emails.join(", ")),
-      ". Sign in with it on your studio's address; there's no need to make another.");
+    const box = el("div", { class: "note", role: "status" }, running.length ? "Your studio already has an account: " : "You already made your account: ",
+      el("b", {}, emails.join(", ")), running.length ? ". Sign in with it on your studio's address; there's no need to make another."
+        : ". It is saved on this computer and goes into your studio when it starts.");
     keep.onclick = () => { S.ans.account = emails[0]; save(); afterAccount(); };
     other.onclick = () => { box.remove(); keep.remove(); other.remove(); rows.forEach((n) => { n.hidden = false; }); btn.hidden = false; btn.disabled = false; email.focus(); };
     rows.forEach((n) => { n.hidden = true; });
@@ -558,18 +603,18 @@ SCREENS.account = () => {
 
 // 02 Connect Claude: the user's own Claude Code login, or an API key typed in the Terminal.
 SCREENS.claude = () => {
-  let pick = S.ans.claudeWay || "code";   // installing it is offered when it is missing
+  let pick = S.ans.claudeWay || "code";
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button",
     disabled: disabled || null, "aria-pressed": String(pick === id), onclick: () => { pick = id; S.ans.claudeWay = id; S.gen += 1; SCREENS.claude(); } },
     el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)), badge ? el("span", { class: "badge" }, badge) : null);
   const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this computer.",
     body: [el("div", { class: "opts" },
-      opt("code", S.claudeCode ? "Use my Claude Code" : "Install Claude Code", S.claudeCode
+      opt("code", "Use my Claude Code", S.claudeCode
         ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
-        : "It isn't on this computer yet. I'll install it for you from claude.ai (free, about a minute), then you log in with your Claude plan.",
+        : "Its install didn't finish. I'll try again, then you log in with your Claude plan.",
         "Recommended", false),
       opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
-    primary: { label: pick === "code" ? (S.claudeCode ? "Use my Claude Code" : "Yes, install Claude Code") : "Use an API key",
+    primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key",
       fn: () => (pick !== "code" ? go("apikey") : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
 };
 async function installClaudeCode(holder) {
@@ -584,7 +629,7 @@ async function installClaudeCode(holder) {
   } catch (e) {
     if (!live(gen)) return;
     errBox(holder, e, [["Try again", () => installClaudeCode(holder)], ["Use an API key", () => go("apikey")]]);
-    setPrimary("Yes, install Claude Code", () => installClaudeCode(holder));
+    setPrimary("Use my Claude Code", () => installClaudeCode(holder));
   }
 }
 async function useClaudeCode(holder) {
@@ -598,7 +643,7 @@ async function useClaudeCode(holder) {
       const r = await work(holder, i ? "Checking again" : "Asking your Claude Code for one word", "claude_check", {});
       if (!live(gen)) return;
       if (r.signed_in) { S.ans.claude = "Claude Code"; startUp(); return go("channel"); }
-      if (i === 0) showClaudeSignIn(holder, r.detail);
+      if (i === 0) await showClaudeSignIn(holder, r.detail);
       await sleep(15000);
     }
   } catch (e) {
@@ -607,17 +652,20 @@ async function useClaudeCode(holder) {
     setPrimary("Use my Claude Code", () => useClaudeCode(holder));
   }
 }
-function showClaudeSignIn(holder, detail) {
+async function showClaudeSignIn(holder, detail) {
+  let t = { window: false, claude: "claude" };
+  try { t = await quick("terminal_info", {}); } catch (_) { /* the command without its path */ }
   holder.append(el("div", { class: "wait" }, el("span", { class: "spin" }), el("div", { class: "t" },
     el("b", {}, "Claude Code isn't signed in yet"),
-    el("div", { class: "note" }, "Open a Terminal on this computer (or ssh in), type ", el("code", { class: "mono" }, "claude"), ", and log in with your Claude account. I check again every 15 seconds."),
+    el("div", { class: "note" }, `Open a second terminal ${SSH_FIRST}, run this, and log in with your Claude account. I check again every 15 seconds.`),
+    copyRow(t.claude),
     detail ? el("div", { class: "note" }, detail) : null,
-    el("div", { style: "display:flex;gap:8px;margin-top:8px" },
+    t.window ? el("div", { style: "display:flex;gap:8px;margin-top:8px" },
       el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
         e.target.disabled = true;
         try { await quick("open_claude", {}); } catch (err) { errBox(holder, err); }
         e.target.disabled = false;
-      } }, "Open a Terminal for me"))), el("img", { src: "/static/rocco-read.png", alt: "" })));
+      } }, "Open a Terminal for me")) : null), el("img", { src: "/static/rocco-read.png", alt: "" })));
   setPrimary("Waiting…", null, true);
 }
 
@@ -634,7 +682,7 @@ SCREENS.apikey = (failed) => {
   const { holder } = screen({ who: "Rocco · Using an API key",
     q: failed ? "That key didn't work." : "Paste your key in the Terminal.",
     help: failed ? "Nothing was saved. Copy the whole key again from console.anthropic.com and paste it in the Terminal."
-      : "I opened a Terminal window for it, so the key never passes through this page.",
+      : "You paste it in a terminal, so the key never passes through this page.",
     body: failed ? [errBodies(failed), term] : [steps, term],
     secondary: S.claudeCode ? [el("button", { class: "ghost", type: "button", onclick: () => { S.ans.claudeWay = "code"; go("claude", false); } }, "Use my Claude Code instead")] : [],
     primary: { label: failed ? "Try again in the Terminal" : "Waiting…", disabled: !failed, fn: () => SCREENS.apikey() } });
@@ -656,7 +704,7 @@ function errBodies(e) {
   const said = String(e.error || "");
   return el("div", { class: "err", role: "alert" }, el("b", {}, cap(said)),
     e.hint ? el("div", { class: "hint" }, cap(e.hint)) : null,
-    e.command ? el("code", {}, e.command) : null);
+    e.command ? copyRow(e.command) : null);
 }
 
 // 03 Your channel: one box, Rephrase, a side chat with Claude, a website, and how I read it.
@@ -976,9 +1024,11 @@ SCREENS.skillok = () => {
       // The video workers run the skill with `claude` inside their own container: your Claude Code login on
       // this computer can't reach them, so they need a token of their own, saved in .env (it survives restarts).
       // It goes in through the Terminal's hidden prompt, never through this page.
+      const tokenCmd = el("div", {}, copyRow("claude setup-token"));
+      quick("terminal_info", {}).then((t) => tokenCmd.replaceChildren(copyRow(`${t.claude} setup-token`))).catch(() => {});
       holder.append(el("div", { class: "tip" }, el("b", {}, "ONE MORE STEP"),
-        "The video workers need a Claude token of their own. In a terminal on your computer run ",
-        el("code", {}, "claude setup-token"), ", copy the whole token it prints (it starts with sk-ant-oat01- and may wrap over two lines), then paste it in the Terminal."));
+        `The video workers need a Claude token of their own. In a terminal ${SSH_FIRST} run this:`,
+        tokenCmd, "Copy the whole token it prints (it starts with sk-ant-oat01- and may wrap over two lines), then paste it in the Terminal."));
       const paste = async () => {
         holder.querySelectorAll(".err").forEach((n) => n.remove());
         setPrimary("Waiting for the token…", null, true);
@@ -1078,7 +1128,7 @@ SCREENS.elevenkey = () => {
     body: [el("div", { class: "steps" },
       el("div", { class: "stp done" }, el("span", { class: "n" }, "1"), el("span", {}, "Open ", extLink("https://elevenlabs.io/app/settings/api-keys", "elevenlabs.io → Developers → API keys"))),
       el("div", { class: "stp done" }, el("span", { class: "n" }, "2"), el("span", {}, "Create a key with these on: Text to Speech, Voices (read) and Voice Generation. Copy it.")),
-      el("div", { class: "stp" }, el("span", { class: "n" }, "3"), el("span", {}, "Paste it in the Terminal window I opened, then press Return"))),
+      el("div", { class: "stp" }, el("span", { class: "n" }, "3"), el("span", {}, "Paste it in the terminal, then press Return"))),
     el("div", { class: "term" }, el("div", { class: "tb" }, "Terminal · reel-studio"),
       el("pre", {}, el("span", { class: "p" }, "$ "), "./studio.sh auth elevenlabs\nElevenLabs API key (hidden): "))],
     primary: { label: "Waiting…", disabled: true } });
@@ -1580,7 +1630,7 @@ SCREENS.telegram = () => {
   if (S.ans.tgLinked) return link.replaceChildren(el("p", { class: "okt", style: "margin-top:16px" }, `✓ Linked${S.ans.tgChat ? " to " + S.ans.tgChat : ""}. Your next video will arrive there.`));
   const botStep = () => link.replaceChildren(el("div", { class: "steps", style: "margin-top:18px" },
     el("div", { class: "stp" }, el("span", { class: "n" }, "1"), el("span", {}, "In Telegram, open ", extLink("https://t.me/BotFather", "@BotFather"), ", send /newbot and copy the token it gives you")),
-    el("div", { class: "stp" }, el("span", { class: "n" }, "2"), el("span", {}, "Paste it in the Terminal. It stays on this Mac."),
+    el("div", { class: "stp" }, el("span", { class: "n" }, "2"), el("span", {}, "Paste it in the Terminal. It stays on this computer."),
       el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
         e.target.disabled = true;
         try {

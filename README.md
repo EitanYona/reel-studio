@@ -29,7 +29,7 @@ A story moves through the channel's pipeline (`script → review → voice → r
 
 ## Quick start
 
-Needs Docker with Compose v2 and about 4 GB of disk. Full walkthrough: [docs/install.md](docs/install.md).
+Needs macOS or Linux and about 4 GB of disk. Setup installs Docker (with Compose v2) and Claude Code when they are missing, with their own installers and without asking ([what happens on your system](docs/install.md#what-setup-installs)). Full walkthrough: [docs/install.md](docs/install.md).
 
 ### With Claude Code: `/onboard`
 
