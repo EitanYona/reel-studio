@@ -38,7 +38,7 @@ The episodes
 - Risks feel realistic: trouble grows from the situation and from the characters' own choices, never from silly coincidences, convenient strangers or contrivances.
 - Every episode except the last ends on a real cliffhanger: a new danger, a reveal or a decision left hanging, answered early in the next episode. A vague "what happens next?" is not a cliffhanger.
 - The season's last episode pays off the season's main question with what came before, and leaves one hook into the next season.
-- From the second episode on, each episode opens with a one-sentence recap of where things stand; leave room for it in the beats.
+- Each episode is watched alone, so it opens on a cold-open hook from its own most shocking moment, and from the second episode on its next line drops back into the previous cliffhanger as live action, never a one-sentence recap (a recap loses viewers at second three); leave room in the beats to say again who is who and what is at stake.
 - Beats are instructions for the writer: two to four sentences saying the goal, the obstacle, what happens and what the viewer learns.
 - Set things up early that pay off later.
 

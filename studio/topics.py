@@ -70,12 +70,15 @@ SCHEMA = {
 
 SYSTEM = ("You plan topics for a faceless narrated video channel. Each topic is one specific, "
           "concrete idea that a single video can cover, written as a short title (at most 12 words). "
+          "Prefer something the viewer has seen, used or heard of with a true story behind it they never heard: "
+          "an ordinary thing that caused something huge, someone laughed at who turned out right, someone who beat "
+          "the system. Keep an idea only if \"Did you know that ...?\" about it would make a stranger say \"Wait, what? How?\". "
           "No numbering, no hashtags, no duplicates of the existing topics. Write the topics in the "
           "channel's language (given in the prompt), as its native speakers would say them.")
 SERIES_SYSTEM = ("You plan premises for a faceless narrated channel of mini-series. Each topic is the premise "
                  "of one whole series that is told over several short episodes: one or two sentences, at most "
                  "25 words, naming who or what the story follows and the open question that carries it to the "
-                 "last episode. No numbering, no hashtags, no duplicates of the existing topics. Write the "
+                 "last episode, with a twist the last episode can reveal. No numbering, no hashtags, no duplicates of the existing topics. Write the "
                  "premises in the channel's language (given in the prompt), as its native speakers would say them.")
 
 

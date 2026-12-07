@@ -20,7 +20,7 @@ Write the episode as one script with at most {max_seconds} seconds of narration,
 
 Rules
 - Lines: {min_lines} to {max_lines} lines. Each line is one or two short sentences, heard while one on-screen caption shows.
-- Line 1 is the hook. From episode 2 on, it is a one-sentence recap of where the story stands, taken from the earlier episodes, phrased to pull the viewer straight back in (no "Previously on"). For episode 1, it drops the viewer into the premise with an intriguing image or question.
+- Line 1 is the hook, for a stranger who never saw the other episodes: the most shocking moment of this episode, shock first, at most twelve words, a concrete picture (a flash-forward is fine if the episode then reaches it). For episode 1, it drops the viewer into the premise. From episode 2 on, line 2 drops straight back into the exact moment the previous episode stopped on, as live action in the present tense, naming who and what; never "Last time", "Previously" or a summary. Who each returning person is gets folded into later lines in a few words.
 - Tell the story in the third person, past tense, with concrete sights and sounds. Show the characters doing things; keep dialogue short and rare.
 - Stay consistent with the earlier episodes: same names, places, facts and clues. Do not resolve mysteries that later episodes are meant to resolve.
 - Ending: if {episode} is less than {episodes}, the last line is a cliffhanger, an open question or small reveal that makes the viewer want the next episode, and it may end with "Follow for part X." where X is the next episode number written as a word. If {episode} equals {episodes}, the last line resolves the mystery and closes the story warmly; no cliffhanger.
