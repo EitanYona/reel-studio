@@ -82,4 +82,5 @@ orchestrator:
   tick_seconds: 60         # safety-net reconcile loop
 
 limits:
-  daily_budget_usd: 5      # no new LLM jobs start once today's cost passes this (channels can add budget.daily_usd)
+  daily_budget_usd: 100    # API key only: no new Claude jobs start once today's cost passes this (channels can add budget.daily_usd)
+  plan_usage_percent:      # Claude subscription only: stop once this much of your plan is used (e.g. 40); empty = no limit

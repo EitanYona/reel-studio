@@ -59,8 +59,9 @@ Two daily LLM limits, both in USD from the `costs` table, counted since the star
 
 | Limit | Set in | Counts |
 |---|---|---|
-| Install | `limits.daily_budget_usd` in `studio.yaml` | All LLM cost today. |
-| Channel | `budget.daily_usd` in `channel.yaml` (optional) | LLM cost today of that channel's stories. |
+| Install, API key | `limits.daily_budget_usd` in `studio.yaml` | All Claude API cost today. |
+| Install, subscription | `limits.plan_usage_percent` in `studio.yaml` | How much of the Claude plan is used, as the CLI reports it. |
+| Channel, API key | `budget.daily_usd` in `channel.yaml` (optional) | Claude API cost today of that channel's stories. |
 
 They are checked when an LLM job is queued (it is queued to run tomorrow) and again by the worker right before any LLM job runs (the job is deferred to tomorrow). TTS, render and publish jobs are not limited.
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from studio.config import live_limits
 from studio import queue
 
 log = logging.getLogger("studio.pipeline")
@@ -209,32 +210,84 @@ def load_artifacts(conn: psycopg.Connection, story_id: int) -> dict[str, dict[st
     return {r["kind"]: r for r in rows}
 
 
+# rows of provider claude-code ran on a Claude subscription: no money charged, so no dollar limit
+_PAID = " and c.kind in ('llm', 'agent') and c.provider is distinct from 'claude-code'"
+
+
 def cost_today(conn: psycopg.Connection) -> float:
-    """Claude spend today (llm and agent rows, stories or not); voice is reported, not limited."""
-    row = conn.execute("select coalesce(sum(usd), 0) as usd from costs"
-                       " where created_at >= current_date and kind in ('llm', 'agent')").fetchone()
+    """Claude API spend today (stories or not); voice and subscription use are not limited."""
+    row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c"
+                       " where c.created_at >= current_date" + _PAID).fetchone()
     return float(row["usd"])
 
 
 def channel_cost_today(conn: psycopg.Connection, channel: str) -> float:
-    """Claude spend today on this channel: its stories, and its calls with no story (research, ideas)."""
+    """Claude API spend today on this channel: its stories, and its calls with no story (research, ideas)."""
     row = conn.execute("select coalesce(sum(c.usd), 0) as usd from costs c left join stories s on s.id = c.story_id"
-                       " where coalesce(s.channel, c.channel) = %s and c.created_at >= current_date"
-                       " and c.kind in ('llm', 'agent')", (channel,)).fetchone()
+                       " where coalesce(s.channel, c.channel) = %s and c.created_at >= current_date" + _PAID,
+                       (channel,)).fetchone()
     return float(row["usd"])
 
 
-def over_budget(conn: psycopg.Connection, settings: dict[str, Any] | None,
-                channel: dict[str, Any] | None = None) -> str | None:
-    """Why no more LLM work may start today, or None. Checks the install's daily budget
+PLAN_WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
+
+
+def plan_usage(conn: psycopg.Connection) -> dict[str, dict[str, Any]]:
+    """The newest subscription usage of each window that has not reset yet: {window: {used, resets_at}}.
+    A window past its reset is dropped, so a hold never outlives it."""
+    now = datetime.now().timestamp()
+    seen: dict[str, dict[str, Any]] = {}
+    for row in conn.execute("select plan from costs where plan is not null"
+                            " and created_at >= now() - interval '8 days' order by id desc limit 200"):
+        for name, w in row["plan"].items():
+            seen.setdefault(name, w)
+    return {n: {"used": float(w["used"]), "resets_at": datetime.fromtimestamp(float(w["resets_at"])).astimezone()}
+            for n, w in seen.items() if float(w["resets_at"]) > now}
+
+
+def over_plan(conn: psycopg.Connection, settings: dict[str, Any] | None) -> tuple[str, datetime] | None:
+    """(why, until when) once the subscription is used up to limits.plan_usage_percent, else None."""
+    stop = live_limits(settings).get("plan_usage_percent")
+    if stop in (None, ""):
+        return None
+    over = [(n, w) for n, w in plan_usage(conn).items() if w["used"] * 100 >= float(stop)]
+    if not over:
+        return None
+    name, w = max(over, key=lambda x: x[1]["resets_at"])
+    return (f"Claude plan usage {w['used'] * 100:.0f}% of the {PLAN_WINDOWS.get(name, name)} window"
+            f" (stop at {float(stop):g}%)", w["resets_at"])
+
+
+def over_dollars(conn: psycopg.Connection, settings: dict[str, Any] | None,
+                 channel: dict[str, Any] | None = None) -> str | None:
+    """Why the API dollar budget is used up today, or None. Checks the install's daily budget
     (limits.daily_budget_usd) and, when given, the channel's (budget.daily_usd)."""
-    budget = ((settings or {}).get("limits") or {}).get("daily_budget_usd")
+    budget = live_limits(settings).get("daily_budget_usd")
     if budget not in (None, "") and cost_today(conn) >= float(budget):
         return f"daily budget ${float(budget):g} reached"
     ch_budget = ((channel or {}).get("budget") or {}).get("daily_usd")
     if ch_budget not in (None, "") and channel_cost_today(conn, channel["slug"]) >= float(ch_budget):
         return f"channel {channel['slug']} daily budget ${float(ch_budget):g} reached"
     return None
+
+
+def over_budget(conn: psycopg.Connection, settings: dict[str, Any] | None,
+                channel: dict[str, Any] | None = None) -> str | None:
+    """Why no more Claude work may start now, or None: plan usage, or the dollar budgets."""
+    plan = over_plan(conn, settings)
+    return plan[0] if plan else over_dollars(conn, settings, channel)
+
+
+def hold_until(conn: psycopg.Connection, settings: dict[str, Any] | None) -> datetime:
+    """When held work may try again: the plan window's reset, or midnight for a dollar budget."""
+    plan = over_plan(conn, settings)
+    return plan[1] if plan else tomorrow()
+
+
+def hold(conn: psycopg.Connection, job_id: int | None, why: str) -> None:
+    """Mark a queued job as held by a limit, so release_held can find it."""
+    if job_id:
+        conn.execute("update jobs set last_error = %s where id = %s", (f"waiting: {why}", job_id))
 
 
 def max_attempts(entry: dict[str, Any], settings: dict[str, Any] | None) -> int | None:
@@ -275,14 +328,16 @@ def advance(conn: psycopg.Connection, story_id: int, channels: dict[str, dict[st
             notify("problem", f"⚠️ {channel['name']}: story #{story_id} parked ({detail})\n{story['topic']}")
         return stage
     entry = stage_entry(channel, stage)
-    run_after = None
+    run_after, why = None, None
     if entry["role"] in ("llm", "agent"):
         why = over_budget(conn, settings, channel)
         if why:
-            run_after = tomorrow()
+            run_after = hold_until(conn, settings)
             log.warning("story %s: %s, %s waits until %s", story_id, why, stage, run_after)
     conn.execute("update stories set stage = %s, note = %s, updated_at = now() where id = %s",
                  (stage, detail, story_id))
-    queue.enqueue(conn, story_id, stage, entry["role"], run_after=run_after,
-                  max_attempts=max_attempts(entry, settings))
+    job_id = queue.enqueue(conn, story_id, stage, entry["role"], run_after=run_after,
+                           max_attempts=max_attempts(entry, settings))
+    if why:
+        hold(conn, job_id, why)
     return stage

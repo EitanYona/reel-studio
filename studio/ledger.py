@@ -6,13 +6,17 @@ go through `recorded()`, which writes the same row with no story. Recording neve
 a ledger that cannot be written is logged and skipped.
 
 `kind`: llm (one structured call), agent (a Claude Code run with tools), tts (characters spoken).
-Budgets (pipeline.cost_today) count llm and agent rows; tts rows are reported, not limited.
+Dollar budgets (pipeline.cost_today) count llm and agent rows paid by API key; rows of provider
+claude-code ran on a subscription (their usd is an estimate, never limited) and carry `plan`, the
+usage the CLI reported, which limits.plan_usage_percent acts on. tts rows are not limited.
 """
 from __future__ import annotations
 
 import inspect
 import logging
 from typing import Any
+
+from psycopg.types.json import Jsonb
 
 from studio.contracts import AgentResult, LLMResult, TTSUsage
 
@@ -40,9 +44,11 @@ def insert(conn: Any, result: LLMResult | AgentResult | TTSUsage, *, provider: s
                   int(result.output_tokens or 0), result.usd, kind_of(result), stage, channel,
                   int(getattr(result, "cache_read_tokens", 0) or 0),
                   int(getattr(result, "cache_write_tokens", 0) or 0), 0)
+    plan = getattr(result, "plan", None)
     conn.execute("insert into costs (job_id, story_id, provider, model, input_tokens, output_tokens, usd,"
-                 " kind, stage, channel, cache_read_tokens, cache_write_tokens, units)"
-                 " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", values)
+                 " kind, stage, channel, cache_read_tokens, cache_write_tokens, units, plan)"
+                 " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                 values + (Jsonb(plan) if plan else None,))
 
 
 def tts_usage(settings: dict[str, Any], characters: int) -> TTSUsage:

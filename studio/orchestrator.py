@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -209,16 +210,28 @@ def _start_season(conn: psycopg.Connection, channel: dict[str, Any], view: dict[
     return [story_id]
 
 
-def _hold_llm_jobs(conn: psycopg.Connection, why: str, channel: str | None = None) -> None:
-    """Queued LLM and agent jobs (of one channel, or all) wait until tomorrow."""
-    t = pipeline.tomorrow()
+def _hold_llm_jobs(conn: psycopg.Connection, why: str, t: datetime, channel: str | None = None) -> None:
+    """Queued LLM and agent jobs (of one channel, or all) wait until `t`."""
     moved = conn.execute(
-        "update jobs j set run_after = %s from stories s where s.id = j.story_id and j.status = 'queued'"
-        " and j.role in ('llm', 'agent') and j.run_after < %s and (%s::text is null or s.channel = %s)"
-        " returning j.id",
-        (t, t, channel, channel)).fetchall()
+        "update jobs j set run_after = %s, last_error = %s from stories s where s.id = j.story_id"
+        " and j.status = 'queued' and j.role in ('llm', 'agent') and j.run_after < %s"
+        " and (%s::text is null or s.channel = %s) returning j.id",
+        (t, f"waiting: {why}", t, channel, channel)).fetchall()
     if moved:
-        log.warning("%s: %d llm/agent job(s) wait until tomorrow", why, len(moved))
+        log.warning("%s: %d llm/agent job(s) wait until %s", why, len(moved), t)
+
+
+def _release_held(conn: psycopg.Connection, settings: dict[str, Any],
+                  channels: dict[str, dict[str, Any]]) -> None:
+    """Jobs a limit held run again as soon as it no longer applies (raised, removed or reset)."""
+    held = conn.execute(
+        "select j.id, s.channel from jobs j join stories s on s.id = j.story_id where j.status = 'queued'"
+        " and j.role in ('llm', 'agent') and j.run_after > now()"
+        " and (j.last_error like 'waiting:%%daily budget%%' or j.last_error like 'waiting: Claude plan usage%%')",
+        ()).fetchall()
+    for job in held:
+        if job["channel"] in channels and not pipeline.over_budget(conn, settings, channels[job["channel"]]):
+            conn.execute("update jobs set run_after = now(), last_error = null where id = %s", (job["id"],))
 
 
 def tick(conn: psycopg.Connection, settings: dict[str, Any],
@@ -232,13 +245,14 @@ def tick(conn: psycopg.Connection, settings: dict[str, Any],
             if notify:
                 notify("problem", f"❌ story #{job['story_id']} failed: job {job['id']} timed out (worker lost)")
 
+    _release_held(conn, settings, channels)
     why = pipeline.over_budget(conn, settings)
     if why:
-        _hold_llm_jobs(conn, why)
+        _hold_llm_jobs(conn, why, pipeline.hold_until(conn, settings))
     for slug, channel in channels.items():
-        why = pipeline.over_budget(conn, {}, channel)
+        why = pipeline.over_dollars(conn, {}, channel)
         if why:
-            _hold_llm_jobs(conn, why, slug)
+            _hold_llm_jobs(conn, why, pipeline.tomorrow(), slug)
 
     sync_channels(conn, channels)
     enabled = {r["slug"] for r in conn.execute("select slug from channels where enabled")}

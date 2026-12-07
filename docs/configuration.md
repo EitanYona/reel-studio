@@ -119,7 +119,8 @@ These are not in `.env.example`. Except for `COMPOSE_PROJECT_NAME`, Compose does
 | `workers.poll_seconds` | `5` | Fallback poll interval. `NOTIFY` usually wakes workers sooner. |
 | `workers.job_timeout_minutes` | `30` | A `running` job older than this is reclaimed by the orchestrator. |
 | `orchestrator.tick_seconds` | `60` | How often the reconcile loop runs. |
-| `limits.daily_budget_usd` | `5` | No new LLM jobs start once today's LLM cost, across all channels, reaches this. Channels can add their own limit (`budget.daily_usd`). Set either with `./studio.sh budget set --daily N [--channel <slug>] --json`. |
+| `limits.daily_budget_usd` | `100` | API key only: no new Claude jobs start once today's API cost, across all channels, reaches this. Subscription use never counts. Channels can add their own limit (`budget.daily_usd`). `./studio.sh budget set --daily N [--channel slug]`, `off` removes it. |
+| `limits.plan_usage_percent` | empty (no limit) | Claude subscription only: no new Claude jobs start once this much of the plan is used (any window the CLI reports: 5-hour or weekly), until that window resets. It counts all your use of the account, not only the studio's. `./studio.sh budget set --plan-percent 40`, `off` removes it. |
 | `topics.bank_size` | `10` *(not in the file)* | The orchestrator keeps every enabled channel at this many unused topics (the fewest across its formats; a series counts premises). When a channel has fewer, a background refill researches the niche (research younger than three days is reused) and adds just enough ideas. They are stored in the database (`./channels` is read-only in the stack), not in `topics.txt`. A failed refill is retried after an hour; a channel with no unused topic left after a failure sends one `problem` notice a day. `0` turns the refill off. Channels can override it with `topic_bank`. |
 | `limits.max_videos_per_day` | none *(not in the file)* | At most this many stories start per day (since local midnight of the server) across all channels and formats. Previews do not count. None = no limit. |
 
@@ -151,7 +152,7 @@ The folder name is the channel's slug (`demo`). The first time the orchestrator 
 | `video.palette` | `["#0F172A", "#1E3A8A", "#7C3AED", "#0E7490", "#B45309"]` | Background colours for the scenes. |
 | `video.accent` | `#FACC15` | Accent colour (hook scene and headline bar). |
 | `video.text` | `#FFFFFF` | Text colour. |
-| `budget.daily_usd` | `3` (none when absent) | This channel's LLM spend per day. Reaching it holds the channel's LLM jobs until tomorrow; `limits.daily_budget_usd` still applies to the whole install. |
+| `budget.daily_usd` | none | API key only: this channel's Claude spend per day. Reaching it holds the channel's Claude jobs until tomorrow or until you raise it; `limits.daily_budget_usd` still applies to the whole install. |
 | `publish.timezone` | `Europe/London` (`UTC` when absent) | Time zone of the slot times. Must be a known zone name. |
 | `publish.slots` | `["10:30", "14:00", "17:00"]` (same when absent) | Local times a video may go out. |
 | `publish.days_ahead` | `7` (same when absent) | How many days ahead a video may be scheduled. When every slot in that window is taken, the job waits until one opens. |

@@ -233,7 +233,7 @@ def render_yaml(slug: str, *, niche: str, audience: str, formats: dict[str, Any]
         publish.update(slots=series["slots"], platforms=series["platforms"])
     # no voice picked: English gets the free narrator; another language has none yet (Kokoro is English only)
     narrator = voice or (VOICE["name"] if is_english(language) else "")
-    data.update(voice={**VOICE, "name": narrator}, budget={"daily_usd": 4},
+    data.update(voice={**VOICE, "name": narrator}, 
                 publish=publish, review={"max_rounds": 2})
     if series:
         data["pipeline"] = series["pipeline"]

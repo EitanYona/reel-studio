@@ -19,6 +19,7 @@ from typing import Any
 
 import psycopg
 
+from studio.config import live_limits
 from studio import bible, pipeline
 from studio.config import channel_view
 
@@ -273,13 +274,14 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
 
     titles = {v["id"]: v["title"] for k in ("production", "ready", "scheduled", "live", "attention")
               for v in out[k] if v.get("id")}
-    budget = (settings.get("limits") or {}).get("daily_budget_usd")
+    budget = live_limits(settings).get("daily_budget_usd")
     return {
         "now": now.isoformat(),
         "channels": _channel_cards(conn, channels, on, upnext, now),
         "activity": _activity(conn, channels, now, titles),
         "spend": {"today": round(pipeline.cost_today(conn), 4),
-                  "budget": float(budget) if budget not in (None, "") else None},
+                  "budget": float(budget) if budget not in (None, "") else None,
+                  "plan": _plan(conn, settings)},
         "services": services,
         "upnext": upnext,
         **out,
@@ -287,6 +289,16 @@ def overview(conn: psycopg.Connection, settings: dict[str, Any], channels: dict[
 
 
 # ---------- per channel ----------
+
+def _plan(conn, settings) -> dict[str, Any] | None:
+    """On a Claude subscription: how much of it is used and where videos stop. None with an API key."""
+    if (settings.get("llm") or {}).get("provider") != "claude-code":
+        return None
+    stop = live_limits(settings).get("plan_usage_percent")
+    return {"stop_percent": float(stop) if stop not in (None, "") else None,
+            "windows": [{"name": pipeline.PLAN_WINDOWS.get(n, n), "percent": round(w["used"] * 100),
+                         "resets_at": w["resets_at"].isoformat()} for n, w in pipeline.plan_usage(conn).items()]}
+
 
 def _channel_cards(conn: psycopg.Connection, channels: dict[str, dict[str, Any]], on: dict[str, bool],
                    upnext: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -415,7 +427,7 @@ def _upnext(conn: psycopg.Connection, settings: dict[str, Any],
                 room, reason = _room(conn, ch, view, fmt, settings)
                 over = pipeline.over_budget(conn, settings, ch)
                 why = (reason[:1].upper() + reason[1:] if room <= 0 else
-                       over[:1].upper() + over[1:] + ", starts tomorrow" if over else
+                       over[:1].upper() + over[1:] + ", starts when the limit clears" if over else
                        "Starts at the orchestrator's next check")
             per_day = view.get("per_day") if fmt else ch.get("max_per_day")
             per_day = int(per_day or len((view.get("publish") or {}).get("slots") or []) or 1)
@@ -576,7 +588,8 @@ def figures(data: dict[str, Any], needs_count: int) -> dict[str, Any]:
     return {"lines_on": sum(1 for c in chans if c.get("enabled")), "lines": len(chans),
             "made_today": sum(int(f.get("made_today") or 0) for f in fmts), "planned_today": planned,
             "spend_today": (data.get("spend") or {}).get("today", 0.0),
-            "budget_today": (data.get("spend") or {}).get("budget"), "needs": needs_count}
+            "budget_today": (data.get("spend") or {}).get("budget"), "plan": (data.get("spend") or {}).get("plan"),
+            "needs": needs_count}
 
 
 def media_key(conn: psycopg.Connection, story_id: int, name: str) -> str | None:

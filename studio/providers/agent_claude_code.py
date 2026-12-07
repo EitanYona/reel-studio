@@ -33,7 +33,7 @@ class ClaudeCodeAgent:
     def run(self, *, prompt: str, cwd: Path, model: str, effort: str, tools: list[str],
             timeout: float, resume: str | None = None, system: str | None = None,
             env: dict[str, str] | None = None) -> AgentResult:
-        args = [self.binary, "-p", "--output-format", "json", "--model", model,
+        args = [self.binary, "-p", "--output-format", "stream-json", "--verbose", "--model", model,
                 "--tools", ",".join(tools), "--permission-mode", "bypassPermissions",
                 "--strict-mcp-config"]
         if effort:
@@ -56,10 +56,8 @@ class ClaudeCodeAgent:
 
 
 def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) -> AgentResult:
-    try:
-        r = json.loads(stdout)
-    except json.JSONDecodeError:
-        r = None
+    from studio.providers.llm_claude_code import read_output
+    r, plan = read_output(stdout)
     if not isinstance(r, dict) or r.get("is_error") or r.get("subtype") != "success":
         msg = (r.get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"
@@ -75,4 +73,4 @@ def parse_agent_result(stdout: str, stderr: str, returncode: int, model: str) ->
                        input_tokens=inp,
                        output_tokens=out,
                        usd=float(r.get("total_cost_usd") or 0.0),
-                       cache_read_tokens=read, cache_write_tokens=write)
+                       cache_read_tokens=read, cache_write_tokens=write, plan=plan)

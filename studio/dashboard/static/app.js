@@ -286,18 +286,31 @@ function figures(d) {
   return h("div", { class: "figs" },
     fig("Autopilot", `${f.lines_on} of ${f.lines}`, "lines on", () => (location.hash = "#/floor/lines")),
     fig("Made today", `${f.made_today}`, f.planned_today ? `of ${f.planned_today}` : "", () => (location.hash = "#/floor/table")),
-    fig("Spend today", money(f.spend_today), f.budget_today != null ? `of ${money(f.budget_today)}` : "no limit", (e) => spendCard(e.currentTarget, d)),
+    fig(f.plan ? "Plan used" : "Spend today", f.plan ? (f.plan.windows.length ? `${Math.max(...f.plan.windows.map((w) => w.percent))}%` : "–") : money(f.spend_today),
+      f.plan ? (f.plan.stop_percent != null ? `stops at ${f.plan.stop_percent}%` : "no limit") : f.budget_today != null ? `of ${money(f.budget_today)}` : "no limit", (e) => spendCard(e.currentTarget, d)),
     fig("Needs you", `${f.needs}`, "", () => (location.hash = "#/floor/needs"), f.needs > 0));
 }
+/* A Claude subscription has no dollar limit: show how much of the plan is used instead. */
+function planText(plan) {
+  const used = (plan.windows || []).map((w) => `${w.percent}% ${w.name}`).join(", ") || "not known yet";
+  return `${used}${plan.stop_percent != null ? `, stops at ${plan.stop_percent}%` : ", no limit"}`;
+}
 function spendCard(anchor, d) {
-  popCard(anchor, h("h4", {}, "Spend today"), h("p", { class: "meta" }, `${money(d.figures.spend_today)}${d.figures.budget_today != null ? ` of ${money(d.figures.budget_today)}` : ", no daily limit"}`),
-    h("div", { class: "kv" }, (d.channels || []).map((c) => [h("span", {}, c.name), h("span", {}, `${money(c.spend_week)} this week`)])),
-    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => setBudget() }, "Set the daily limit")));
+  const plan = d.figures.plan;
+  popCard(anchor, h("h4", {}, plan ? "Claude plan used" : "Spend today"), h("p", { class: "meta" }, plan ? planText(plan) : `${money(d.figures.spend_today)}${d.figures.budget_today != null ? ` of ${money(d.figures.budget_today)}` : ", no daily limit"}`),
+    plan ? null : h("div", { class: "kv" }, (d.channels || []).map((c) => [h("span", {}, c.name), h("span", {}, `${money(c.spend_week)} this week`)])),
+    h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => (plan ? setPlanLimit() : setBudget()) }, plan ? "Set when to stop" : "Set the daily limit")));
 }
 async function setBudget(slug) {
-  const v = await promptBox({ title: slug ? `Daily limit for ${chName(slug)}` : "Daily spend limit", text: "US dollars a day. Scripts wait until midnight once it is reached.", value: String(RS.data?.figures?.budget_today ?? "") });
+  const v = await promptBox({ title: slug ? `Daily limit for ${chName(slug)}` : "Daily spend limit", text: "US dollars a day, or off. Videos wait until midnight once it is reached.", value: slug ? "" : String(RS.data?.figures?.budget_today ?? "") });
   if (v === null || v === "") return;
-  await attempt(() => run(["budget", "set", "--daily", v, ...(slug ? ["--channel", slug] : [])]), `Daily limit set to $${v}.`);
+  await attempt(() => run(["budget", "set", "--daily", v, ...(slug ? ["--channel", slug] : [])]), `Daily limit: ${v}.`);
+  refresh();
+}
+async function setPlanLimit() {
+  const v = await promptBox({ title: "Stop making videos at", text: "Percent of your Claude plan's usage, e.g. 40, or off. Videos wait until your usage resets.", value: String(RS.data?.figures?.plan?.stop_percent ?? "") });
+  if (v === null || v === "") return;
+  await attempt(() => run(["budget", "set", "--plan-percent", v]), `Plan limit: ${v}.`);
   refresh();
 }
 function gettingStarted(d) {
@@ -679,4 +692,4 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refresh();
   RS.timers.refresh = setInterval(refresh, REFRESH_MS);
 });
-Object.assign(RS, { h, icon, topbarFor: topbar, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, refresh, render, money, when, clock, len, tag, chName, chColor, isoDay, parseDay, dayName, pad, doAction, actionButton, stopVideo, setBudget, lineOn, PLAT_NAME, STAGE_WORDS, showCommand });
+Object.assign(RS, { h, icon, topbarFor: topbar, api, post, run, attempt, toast, dialog, confirmBox, promptBox, menu, popCard, closePops, refresh, render, money, when, clock, len, tag, chName, chColor, isoDay, parseDay, dayName, pad, doAction, actionButton, stopVideo, setPlanLimit, planText, setBudget, lineOn, PLAT_NAME, STAGE_WORDS, showCommand });

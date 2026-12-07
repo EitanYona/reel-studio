@@ -260,13 +260,17 @@ def advance(conn, story: dict[str, Any], channel: dict[str, Any], settings: dict
                      " where id = %s", (status, stage, detail, story["id"]))
         log.info("story %s: %s (%s)", story["id"], stage, detail)
         return status
-    run_after = None
-    if any(role in ("llm", "agent") for _, role in jobs) and pipeline.over_budget(conn, settings, channel):
-        run_after = pipeline.tomorrow()
+    run_after, why = None, None
+    if any(role in ("llm", "agent") for _, role in jobs):
+        why = pipeline.over_budget(conn, settings, channel)
+        if why:
+            run_after = pipeline.hold_until(conn, settings)
     conn.execute("update stories set stage = %s, note = %s, updated_at = now() where id = %s",
                  (stage, detail, story["id"]))
     for name, role in jobs:
-        queue.enqueue(conn, story["id"], name, role, run_after=run_after)
+        job_id = queue.enqueue(conn, story["id"], name, role, run_after=run_after)
+        if why and role in ("llm", "agent"):
+            pipeline.hold(conn, job_id, why)
     return stage
 
 

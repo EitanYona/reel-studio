@@ -39,6 +39,7 @@ def load_settings(path: str | Path = "studio.yaml") -> dict[str, Any]:
         raise ValueError(f"settings file not found: {path}")
     data = _expand(yaml.safe_load(path.read_text()) or {})
     _require(data, ["database_url", "storage", "llm", "tts"], str(path))
+    data["config_path"] = str(path.resolve())
     # STUDIO_CHANNELS_DIR: ./studio.sh mounts a writable channels/ there for commands that write to
     # it, because the stack's own /app/channels is read-only.
     channels_dir = Path(os.environ.get("STUDIO_CHANNELS_DIR") or data.get("channels_dir") or "channels")
@@ -380,6 +381,17 @@ def load_channels(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         ch = load_channel(file)
         channels[ch["slug"]] = ch
     return channels
+
+
+def live_limits(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """`limits:` as the settings file has it now, so a changed limit needs no restart."""
+    path = (settings or {}).get("config_path")
+    if path:
+        try:
+            return _expand(yaml.safe_load(Path(path).read_text()) or {}).get("limits") or {}
+        except (OSError, ValueError, yaml.YAMLError):
+            pass
+    return (settings or {}).get("limits") or {}
 
 
 def reload_channels(settings: dict[str, Any], last: dict[str, dict[str, Any]],

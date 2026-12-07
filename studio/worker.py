@@ -127,6 +127,9 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
         provider = settings.get("llm", {}).get("provider", "llm")
         if ledger.kind_of(result) == "agent":
             provider = (settings.get("agent") or {}).get("provider") or "claude-code"
+            # an agent on an API key reports no plan usage: its dollars are real
+            if settings.get("llm", {}).get("provider") == "anthropic" and not result.plan:
+                provider = "anthropic"
         ledger.insert(conn, result, provider=provider, stage=stage, channel=channel,
                       story_id=story_id, job_id=job_id)
 
@@ -181,7 +184,7 @@ def process_job(conn: psycopg.Connection, job: dict[str, Any], settings: dict[st
         if job["role"] in ("llm", "agent"):    # budget is enforced right before any LLM/agent work
             why = pipeline.over_budget(conn, settings, channel)
             if why:
-                raise Defer(pipeline.tomorrow(), why)
+                raise Defer(pipeline.hold_until(conn, settings), why)
         with tempfile.TemporaryDirectory(prefix=f"studio-{job['id']}-") as tmp, \
                 _Heartbeat(settings, job["id"]):
             workdir = Path(tmp)

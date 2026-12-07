@@ -33,6 +33,15 @@ not money charged. A provider with no price row counts 0.
 
 ## Budgets
 
-`limits.daily_budget_usd` and a channel's `budget.daily_usd` count the `llm` and `agent` rows,
-including the calls with no story (a channel's research counts against that channel). Voice is
-reported, not limited.
+Two kinds of limit, for the two ways of paying for Claude:
+
+- **API key:** `limits.daily_budget_usd` and a channel's `budget.daily_usd` count the `llm` and
+  `agent` rows paid by API key, including the calls with no story (a channel's research counts
+  against that channel).
+- **Claude subscription:** no dollar limit. `limits.plan_usage_percent` (off unless set) stops new
+  Claude jobs once that much of the plan is used, until the window resets. The figure is the one the
+  Claude Code CLI reports with each call, so it includes your own use of the account and is as fresh
+  as the studio's last call.
+
+Held work resumes within a minute of a limit being raised, removed or reset. Voice is reported, not
+limited.

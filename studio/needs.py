@@ -17,6 +17,7 @@ from typing import Any
 
 import psycopg
 
+from studio.config import live_limits
 from studio import bible, pipeline
 
 log = logging.getLogger("studio.needs")
@@ -197,8 +198,20 @@ def _seasons(channels) -> list[dict[str, Any]]:
 
 def _budget(conn, settings, channels) -> list[dict[str, Any]]:
     out = []
-    why = pipeline.over_budget(conn, settings)
-    limit = ((settings or {}).get("limits") or {}).get("daily_budget_usd")
+    plan = pipeline.over_plan(conn, settings)
+    if plan:
+        why, until = plan
+        stop = float(live_limits(settings)["plan_usage_percent"])
+        out.append({"kind": "spend_limit", "key": f"budget:plan:{until:%Y-%m-%d-%H}", "tag": "Budget",
+                    "title": "Claude plan limit reached",
+                    "what": f"{why}. Videos wait until {until:%a %H:%M}.",
+                    "channel": None, "limit_usd": None,
+                    "actions": [_act("Raise the limit", f"./studio.sh budget set --plan-percent {min(stop + 10, 100):g}",
+                                     "prompt", prompt="Stop at this percent of your plan", primary=True,
+                                     template="./studio.sh budget set --plan-percent {value}"),
+                                _act("Wait for the reset", "", "dismiss")]})
+    why = pipeline.over_dollars(conn, settings)
+    limit = live_limits(settings).get("daily_budget_usd")
     if why:
         spent = pipeline.cost_today(conn)
         out.append({"kind": "spend_limit", "key": f"budget:all:{date.today()}", "tag": "Budget",
@@ -210,7 +223,7 @@ def _budget(conn, settings, channels) -> list[dict[str, Any]]:
                                      template="./studio.sh budget set --daily {value}"),
                                 _act("Wait for tomorrow", "", "dismiss")]})
     for slug, ch in channels.items():
-        why = pipeline.over_budget(conn, {}, ch)
+        why = pipeline.over_dollars(conn, {}, ch)
         if not why:
             continue
         lim = float(((ch.get("budget") or {}).get("daily_usd")))

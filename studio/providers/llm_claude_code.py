@@ -65,7 +65,7 @@ class ClaudeCodeLLM:
         import httpx
         url, token = bridge
         body = {"system": system, "prompt": prompt, "schema": json.dumps(strict_schema(schema)),
-                "model": model, "effort": effort, "web": web, "timeout": timeout}
+                "model": model, "effort": effort, "web": web, "timeout": timeout, "stream": True}
         try:
             r = httpx.post(f"{url}/v1/complete", json=body, headers={"X-Bridge-Token": token},
                            timeout=timeout + 60)
@@ -120,7 +120,7 @@ class ClaudeCodeLLM:
             return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
                                     effort=effort, web=False, timeout=self.timeout)
         self._refuse_bare_container()
-        args = [self.binary, "-p", "--output-format", "json",
+        args = [self.binary, "-p", "--output-format", "stream-json", "--verbose",
                 "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
@@ -156,8 +156,7 @@ class ClaudeCodeLLM:
                                     effort=effort, web=True, timeout=float(timeout or self.timeout))
         self._refuse_bare_container()
         web = "WebSearch,WebFetch"
-        args = [self.binary, "-p", "--output-format", "stream-json" if progress else "json",
-                *(["--verbose"] if progress else []),
+        args = [self.binary, "-p", "--output-format", "stream-json", "--verbose",
                 "--tools", web, "--allowedTools", web, "--strict-mcp-config", "--setting-sources", "",
                 "--model", model, "--effort", effort,
                 "--system-prompt", system,
@@ -232,15 +231,37 @@ def _streamed(args: list[str], prompt: str, cwd: str, env: dict[str, str], limit
             raise ProviderError(f"research timed out after {limit:.0f}s")
         err.seek(0)
         progress("Claude is writing up what it found")
-        return parse_result(result or "".join(lines[-5:]), err.read(), code, model)
+        return parse_result("".join(lines) if result else "".join(lines[-5:]), err.read(), code, model)
+
+
+def read_output(stdout: str) -> tuple[Any, dict[str, Any] | None]:
+    """(result, plan usage) from `claude -p` output: stream-json lines, or one json object.
+    On a subscription the CLI sends rate_limit_event lines with how much of each window is used;
+    with an API key there are none."""
+    try:
+        return json.loads(stdout), None
+    except json.JSONDecodeError:
+        pass
+    result, plan = None, {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type") == "result":
+            result = ev
+        elif ev.get("type") == "rate_limit_event":
+            for name, w in ((ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}).items():
+                if isinstance(w, dict) and w.get("utilization") is not None and w.get("resetsAt"):
+                    plan[name] = {"used": float(w["utilization"]), "resets_at": float(w["resetsAt"])}
+    return result, plan or None
 
 
 def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMResult:
-    """Turn `claude -p --output-format json` output into an LLMResult (or a ProviderError)."""
-    try:
-        r = json.loads(stdout)
-    except json.JSONDecodeError:
-        r = None
+    """Turn `claude -p` output into an LLMResult (or a ProviderError)."""
+    r, plan = read_output(stdout)
     if not isinstance(r, dict) or r.get("is_error") or r.get("subtype") != "success":
         msg = ((r or {}).get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"
@@ -268,7 +289,7 @@ def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMRe
                      input_tokens=inp,
                      output_tokens=out,
                      usd=float(r.get("total_cost_usd") or 0.0),
-                     cache_read_tokens=read, cache_write_tokens=write)
+                     cache_read_tokens=read, cache_write_tokens=write, plan=plan)
 
 
 def cache_tokens(usage: dict[str, Any]) -> tuple[int, int]:
