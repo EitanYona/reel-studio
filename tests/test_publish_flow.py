@@ -91,6 +91,16 @@ def test_no_connected_account_holds_and_warns_once(conn, tmp_path):
 
     look_again()                                   # still unconnected: held, no second warning
     assert len([e for e, _ in sent if e == "problem"]) == 1 and not pub.calls
+    # a held story is not in flight, so the channel keeps making videos
+    from studio import pipeline
+    from studio.orchestrator import BOOKED
+    in_flight = conn.execute(f"select count(*) as n from stories where {pipeline.COUNTED} and status = 'active'"
+                             f"{BOOKED}", ("demo", None)).fetchone()["n"]
+    assert in_flight == 0
+    # a second video on the same unconnected channel: held too, but no second message
+    other = drive_story(conn, SETTINGS, channels, "demo", "y", providers=prov)
+    assert other["status"] == "active" and len([e for e, _ in sent if e == "problem"]) == 1
+    conn.execute("update jobs set run_after = now() + interval '1 day' where story_id = %s", (other["id"],))
     pub.has_target = lambda c, channel, platforms: True
     look_again()                                   # connected: the held video goes out
     assert pub.calls and conn.execute("select count(*) as n from posts").fetchone()["n"] == 1
