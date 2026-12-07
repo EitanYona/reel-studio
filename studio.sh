@@ -26,8 +26,9 @@ studio_paths        # `claude` and `docker` a fresh shell may not have on PATH y
 . scripts/python.sh
 # shellcheck source=scripts/image.sh
 . scripts/image.sh
-# the Python 3.9+ the host helpers run with (STUDIO_PYTHON overrides; empty when there is none)
-PY="$(studio_find_python || true)"
+# the Python 3.9+ the host helpers run with (STUDIO_PYTHON overrides; empty when there is none). One with
+# hashlib.scrypt comes first (the setup chat needs it); most helpers also run without, so don't lose them.
+PY="$(studio_find_python || studio_find_python any || true)"
 
 IMAGE="${STUDIO_IMAGE:-reel-studio:local}"
 AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
