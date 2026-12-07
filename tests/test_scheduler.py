@@ -153,10 +153,14 @@ def test_series_episode_stays_after_the_previous_one(conn):
 
 # ---------- the publish job waits for the time ----------
 
+# These tests run on the real clock. A lead longer than the handoff keeps the booked slot far enough
+# ahead that the publish job always waits, even just before one of PUBLISH's slots.
+WAITING = {"handoff_minutes": 10, "lead_minutes": 30}
+
 @needs_db
 def test_publish_job_waits_and_a_move_wakes_it(conn, tmp_path):
     from studio.worker import drive_story, run_worker
-    channels = channel_with_publish(tmp_path, handoff_minutes=10)
+    channels = channel_with_publish(tmp_path, **WAITING)
     pub = StubPublisher()
     prov = prov_with(tmp_path, pub)
     story = drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov)
@@ -179,7 +183,7 @@ def test_publish_job_waits_and_a_move_wakes_it(conn, tmp_path):
 def test_booked_story_does_not_block_the_next_one(conn, tmp_path):
     from studio.orchestrator import _fill
     from studio.worker import drive_story
-    channels = channel_with_publish(tmp_path, handoff_minutes=10)
+    channels = channel_with_publish(tmp_path, **WAITING)
     drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov_with(tmp_path, StubPublisher()))
     ch = channels["demo"]
     assert _fill(conn, ch, ch, None, SETTINGS, channels)            # a new story starts
@@ -188,7 +192,7 @@ def test_booked_story_does_not_block_the_next_one(conn, tmp_path):
 @needs_db
 def test_missed_time_is_rebooked(conn, tmp_path):
     from studio.worker import drive_story, run_worker
-    channels = channel_with_publish(tmp_path, handoff_minutes=10)
+    channels = channel_with_publish(tmp_path, **WAITING)
     pub = StubPublisher()
     prov = prov_with(tmp_path, pub)
     drive_story(conn, SETTINGS, channels, "demo", "x", providers=prov)
