@@ -118,8 +118,10 @@ def _fill(conn: psycopg.Connection, channel: dict[str, Any], view: dict[str, Any
 
 
 SEASON_KEY = "(meta->>'season')::int"
-# a booked video waiting for its posting time (studio/scheduler.py) is no longer in flight
-BOOKED = " and not exists (select 1 from posts p where p.story_id = stories.id)"
+# a booked video waiting for its posting time (studio/scheduler.py), or a finished one held until the
+# channel has an account (stages.publish), is no longer in flight
+BOOKED = (" and not exists (select 1 from posts p where p.story_id = stories.id)"
+          " and not coalesce((stories.meta->>'no_account_held')::boolean, false)")
 
 
 def _notice_once(conn: psycopg.Connection, slug: str, season: int, kind: str) -> bool:

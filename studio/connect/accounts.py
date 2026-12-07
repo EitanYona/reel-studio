@@ -239,6 +239,10 @@ def assign(conn, account_id, channels: list[str], include_booked: bool = False) 
                 cur = conn.execute("insert into post_targets (post_id, account_id, platform) values (%s, %s, %s)"
                                    " on conflict (post_id, account_id) do nothing", (p["id"], acc["id"], acc["platform"]))
                 added += cur.rowcount
+        # finished videos held for want of an account (stages.publish) post now
+        conn.execute("update jobs set run_after = now() from stories s where jobs.story_id = s.id"
+                     " and jobs.stage = 'publish' and jobs.status = 'queued' and s.channel = any(%s)",
+                     (channels,))
     return {"account": public(conn, get(conn, acc["id"])), "channels": public(conn, acc)["channels"],
             "booked_added": added}
 

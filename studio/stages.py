@@ -951,9 +951,19 @@ def publish(ctx: StageContext) -> None:
     if has_target and not has_target(ctx.conn, ctx.channel["slug"], conf["platforms"]):
         first = str(conf["platforms"][0].get("platform") or "youtube")
         why = f"no account connected: ./studio.sh account connect {first} --channel {ctx.channel['slug']}"
-        ctx.save_artifact(kind_of(ctx.stage), {"publish.json": _write_json(ctx, "publish.json", {"posted": False, "reason": why})},
-                          {"posted": False, "reason": why})
-        return
+        # hold the finished video instead of finishing "done" with nothing posted: it goes out once an
+        # account is connected (accounts.assign wakes this job). A held story is not in flight
+        # (orchestrator.BOOKED), so the channel keeps making videos; the owner is told once per channel.
+        if not (ctx.story.get("meta") or {}).get("no_account_held"):
+            told = ctx.conn.execute("select 1 from stories where channel = %s and status = 'active' and id <> %s"
+                                    " and coalesce((meta->>'no_account_held')::boolean, false)",
+                                    (ctx.channel["slug"], ctx.story["id"])).fetchone()
+            ctx.conn.execute("update stories set meta = meta || '{\"no_account_held\": true}'::jsonb"
+                             " where id = %s", (ctx.story["id"],))
+            if ctx.notify and not told:
+                ctx.notify("problem", f"{ctx.channel['name']}: \"{req_title(found[1], ctx)}\" is ready but not"
+                                      f" posted, {why}")
+        raise Defer(_now() + timedelta(hours=6), f"held, {why}")
     _wait_for_previous_episode(ctx)
     provider = str((ctx.settings.get("publish") or {}).get("provider") or type(ctx.publisher).__name__)
     now = _now()
