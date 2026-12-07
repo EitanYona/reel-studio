@@ -17,7 +17,7 @@ Rules
 - Lines: {min_lines} to {max_lines} lines. Each line is one or two short sentences, at most about twenty words, heard while one on-screen headline shows. Count the words before you answer; a draft over the limit is sent back.
 - Shape: one beat per line, in this order. With fewer lines than beats, two beats may share a line; never skip one. Pick the shape that fits the topic:
   A. A true story (a person, an event, a case), seven beats:
-     1. Hook: a problem or a surprise that touches the viewer, in six to twelve words, the shock in its first three or four words. A concrete picture with a person or a thing in it, plus a danger, a loss, a betrayal or an impossible fact. Not a statistic on its own, not a date, a place or an unknown person's name first (a name every viewer already knows, followed at once by the shocking fact about it, is fine), no greeting, no "Did you know", no "In this video". Test: a stranger hears only this line; do they need to know what happens?
+     1. Hook: a problem or a surprise that touches the viewer, in six to twelve words, the shock in its first three or four words. A concrete picture with a person or a thing in it, plus what is at stake: a cost, a risk, a mistake or a fact that seems impossible. Not a statistic on its own, not a date, a place or an unknown person's name first (a name every viewer already knows, followed at once by the shocking fact about it, is fine), no greeting, no "Did you know", no "In this video". Test: a stranger hears only this line; do they need to know what happens?
      2. The picture: one concrete, almost impossible image of that problem.
      3. Who and how much: the person, the year or place, and what is at stake, with one number.
      4. How it worked: two steps, then one detail that is hard to believe.
@@ -27,9 +27,9 @@ Rules
   B. A question about how something works, the question ladder: the hook is the question, with the answer not in it; a picture of it; a first answer (who, when, one number) that raises a sharper question ("But how do they know?"); that answer in steps; a second question that leads to the least-known fact (recent if possible); a payoff that answers the hook for the viewer. Every question is answered by the end.
   C. A "what if", the escalation ladder: the hook is an unfinished "If ... suddenly ...," clause; the first consequence is the one nobody expects; each next line is a bigger consequence, in time order, joined by "But after...", "Within a week..." rather than questions; the most extreme outcome is the payoff; the last line may repeat the hook's first words, cut off, so the video loops.
 - A viewer who has never heard of this follows every step on the first listen:
-  - Words {audience} use every day; any other word is explained in the same breath ("a destroyer, a fast warship").
-  - One idea per sentence. A true story is told in the present tense, in short sentences; a fragment is fine for punch ("Not a peace treaty. A ceasefire.").
-  - Every person the story needs gets a role with the name ("Maria Lopez, a night nurse"), and gets it again when they come back; every place gets where it is ("Lyon, in France").
+  - Words {audience} use every day; any other word is explained in the same breath ("a deductible, the part you pay yourself").
+  - One idea per sentence. Short sentences; a fragment is fine for punch ("Not a bug. A setting."). When the video tells a true story, tell it in the present tense.
+  - Every person the story needs gets a role with the name ("Sam, the shop's owner"), and gets it again when they come back; every place gets what or where it is.
   - Never a result without its cause: say why each step happens ("because...", "so..."), why a plan is a trap, why an excuse is false.
   - These cost no extra length: fold a role, a cause or an explanation into the sentence that is already there, and cut a weaker detail to make room. The length limit above still holds.
 - Hold the answer back: the twist, the how or the why arrives late, near the end, not in the first lines.
@@ -37,7 +37,7 @@ Rules
 - Every line is something the video can show, and ends on the open thing (a number, a name, a question) so the next line has to come. If two lines could swap places unnoticed, or a line does not move the story forward, cut it.
 - Write like someone telling a friend a story they can hardly believe: short sentences of mixed length, concrete nouns and strong verbs, in words {audience} use every day. If a technical word is needed, explain it in the same line. Leave out names the viewer does not need.
 - Nothing may sound like the end before the last line: no "so in the end", "the lesson is", "imagine" in the middle. No filler teasers such as "here's where it gets crazy".
-- A real number in most beats (how many, how much, how long, what year), one per idea, in its most striking spoken form, never the same number twice. Only numbers that are well documented; when there is none, use a plain word instead of making one up.
+- A real number where the idea has one (how many, how much, how long), one per idea, in its most striking spoken form, never the same number twice. Only numbers that are well documented; when there is none, use a plain word instead of making one up.
 - No call to action anywhere: never ask the viewer to follow, like, comment, share, save or subscribe. The payoff gives them a reason to send or save the video; it never tells them to.
 - Something that was claimed but never proven is attributed once ("prosecutors say") and the other side is stated once.
 - Truth first. State only facts that are well established and widely documented. Never invent statistics, dates, studies, quotes or names. If an exact number is uncertain, use a safe range or a plain word ("about", "more than"), or leave it out. Never repeat a popular myth as fact.
