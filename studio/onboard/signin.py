@@ -173,6 +173,8 @@ class Gate:
             return token
         got = self._ask("POST", "/auth/login", {"email": email, "password": password})
         if got is None:
+            if held.get("password_hash"):    # the only account known is the one kept here, and it isn't this
+                raise SignInError(401, "wrong email or password")
             raise SignInError(503, OFFLINE, OFFLINE_HINT)
         code, data, cookie = got
         token = auth.token_from(cookie.split(";")[0])
