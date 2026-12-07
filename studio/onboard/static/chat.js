@@ -611,7 +611,72 @@ function channelParams() {
     per_day: a.perDay, episodes: a.format === "series" ? a.episodes : undefined, platforms: a.platforms,
     look: a.look || undefined, skill: a.skill || undefined, voice: a.voice || undefined };
 }
+// ---- the head start: from the end of the channel chat, the slow work runs while the user answers ----
+// The channel is made, Claude researches the niche and proposes the first ideas, then writes the first
+// video's script, all in the background. Each screen takes what is ready, waits on what still runs (with
+// its card) and falls back to running it itself if the head start failed.
+const PRE = { chan: null, ideas: null, sample: null };
+function preStart() {
+  if (MODE !== "setup" || PRE.ideas || S.ideas.length) return;
+  const cur = {};
+  const run = async (action, params) => { cur.id = null; const id = await startJob(action, params); cur.id = id; return waitJob(id); };
+  PRE.chan = S.slug ? Promise.resolve() : run("channel_create", channelParams()).then((r) => {
+    S.slug = r.channel || S.slug;
+    S.endingLines = r.ending_lines || S.endingLines;
+    save();
+  });
+  const ideas = { t0: Date.now(), cur, promise: (async () => {
+    await PRE.chan;
+    await run("research", { slug: S.slug });
+    const r = await run("propose", { slug: S.slug, count: 2, avoid: [] });   // two first ideas: the rest come once the studio runs
+    return (r.ideas || []).filter((x) => x && x.topic);
+  })() };
+  PRE.ideas = ideas;
+  ideas.promise.then((fresh) => {
+    if (!S.ideas.length && fresh.length) {
+      S.ideas = fresh;
+      S.picked = S.ans.format === "series" ? [fresh[0].topic] : fresh.slice(0, 2).map((x) => x.topic);
+      save();
+    }
+    preSample();
+  }).catch(() => { if (PRE.ideas === ideas) PRE.ideas = null; });
+}
+// The first video's script, for the idea at the top of the list (a series waits for its season instead).
+function preSample() {
+  if (MODE !== "setup" || S.ans.format === "series" || !S.picked.length || PRE.sample || S.sample || !S.slug) return;
+  const topic = S.picked[0];
+  const cur = {};
+  const job = { topic, t0: Date.now(), cur, promise: (async () => {
+    const id = await startJob("sample", { slug: S.slug, topic, standalone: true });
+    cur.id = id;
+    return waitJob(id);
+  })() };
+  PRE.sample = job;
+  job.promise.catch(() => { if (PRE.sample === job) PRE.sample = null; });
+}
+// Wait on a head start with the same card a screen's own run shows, fed by whichever job it runs now.
+async function waitPre(where, pre, title, flavour, opts = {}) {
+  const fl = WAIT_FLAVOUR[flavour];
+  const w = fl ? waitCard(title, opts.sub, opts.img || fl[0], fl[1], flavour) : waitRow(title, opts.sub, opts.img);
+  where.append(w.node);
+  let on = true;
+  (async () => {
+    while (on) {
+      if (pre.cur.id) {
+        try {
+          const v = await (await fetch(`/api/job/${pre.cur.id}`)).json();
+          const lines = (v.log || []).filter((l) => !/^\s*[{[]/.test(l));
+          if (w.line) w.line(lines, lines.slice(-1)[0], (Date.now() - pre.t0) / 1000);
+          else w.sub.textContent = (lines.slice(-1)[0] || opts.sub || "").slice(0, 140);
+        } catch (_) { /* the next poll */ }
+      }
+      await sleep(1000);
+    }
+  })();
+  try { return await pre.promise; } finally { on = false; if (w.stop) w.stop(); w.node.remove(); }
+}
 async function saveChannel(where, title) {
+  if (PRE.chan && !S.slug) { try { await PRE.chan; } catch (_) { /* made below */ } }
   const r = await work(where, title || (S.slug ? "Saving the channel" : "Making your channel"), "channel_create", channelParams());
   S.slug = r.channel || S.slug;
   S.endingLines = r.ending_lines || S.endingLines;
@@ -1019,6 +1084,7 @@ SCREENS.channel = () => {
       const fresh = !(S.parsed && S.parsed.text === a.text);
       await readText(holder);
       if (fresh) { if (readAs) readAs.remove(); showReadAs(); setPrimary("Looks right", next); return; }
+      preStart();
       go("language");
     } catch (e) { errBox(holder, e); setPrimary("Continue", next); }
   };
@@ -1030,7 +1096,7 @@ SCREENS.channel = () => {
       S.parsed = null;
       save();
       setPrimary("Reading…", null, true);
-      try { await readText(holder); go("language"); }
+      try { await readText(holder); preStart(); go("language"); }
       catch (e) { errBox(holder, e); setPrimary("Continue", next); }
     }), fromChat],
     primary: { label: "Continue", fn: next, disabled: !a.text.trim() } });
@@ -1128,6 +1194,7 @@ function setLanguage(code) {
     delete a.voiceWay;
     delete a.story;
     S.ideas = []; S.picked = []; S.sample = null;
+    PRE.ideas = null; PRE.sample = null;         // the head start was for the old language
   }
   a.language = code;
 }
@@ -1567,7 +1634,7 @@ SCREENS.story = () => {
       const fresh = (r.ideas || []).filter((x) => x && x.topic);
       S.ideas = series ? fresh.concat(S.ideas.filter((x) => S.picked.includes(x.topic))) : S.ideas.concat(fresh);
       if (series && !S.picked.length && fresh[0]) S.picked = [fresh[0].topic];
-      if (!series && !S.picked.length) S.picked = fresh.slice(0, 3).map((x) => x.topic);
+      if (!series && !S.picked.length) S.picked = fresh.slice(0, 2).map((x) => x.topic);
       save();
       draw();
     } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => more(count)]]); }
@@ -1586,8 +1653,10 @@ SCREENS.story = () => {
     try {
       const keep = series ? [S.picked[0], ...S.ideas.map((x) => x.topic).filter((t) => t !== S.picked[0])] : S.picked;
       await work(holder, "Saving the ideas", "topics_add", { slug: S.slug, topics: keep.slice(0, 10) });
-      startJob("propose", { slug: S.slug, count: 7, add: true, avoid: S.ideas.map((x) => x.topic).slice(-40) }).catch(() => {});
+      // only the four first ideas during setup: the topic bank fills up later, once the channel runs
       S.sample = null;
+      if (PRE.sample && PRE.sample.topic !== S.picked[0]) PRE.sample = null;   // they picked another first idea
+      preSample();
       if (series) {
         const r = await work(holder, "Planning the season", "season_draft", { slug: S.slug, premise: S.picked[0] },
           { sub: "The cast, the places and every episode's cliffhanger. A few minutes." });
@@ -1603,9 +1672,16 @@ SCREENS.story = () => {
     body: [list, el("div", { class: "row", style: "margin-top:12px;justify-content:flex-start" },
       el("button", { class: "link", type: "button", onclick: () => { own.hidden = false; own.focus(); } }, "+ Write my own"),
       el("span", { class: "note" }, "·"),
-      el("button", { class: "link", type: "button", onclick: () => more(3) }, series ? "↻ Three others" : "↻ More ideas"), queued), own],
+      el("button", { class: "link", type: "button", onclick: () => more(2) }, series ? "↻ Two others" : "↻ More ideas"), queued), own],
     primary: { label: "Write the sample", disabled: true, fn: next } });
-  if (S.ideas.length) draw(); else more(series ? 3 : 4);
+  if (S.ideas.length) draw();
+  else if (PRE.ideas) (async () => {
+    try { await waitPre(holder, PRE.ideas, "Claude is digging up story ideas", "propose"); }
+    catch (_) { if (live(gen)) more(2); return; }
+    if (!live(gen)) return;
+    if (S.ideas.length) draw(); else more(2);
+  })();
+  else more(2);
 };
 
 // 11 / 11b The sample: every line tagged with its job, a timeline, and the checks on the right.
@@ -1713,11 +1789,25 @@ SCREENS.sample = () => {
     setPrimary("Saving…", null, true);
     try {
       if (series) await work(holder, "Approving the season", "season_approve", { slug: S.slug });
+      else quick("sample_keep", { slug: S.slug }).catch(() => { /* the first video writes its own script then */ });
       save();
       go("golive");
     } catch (e) { errBox(holder, e); setPrimary("Looks good", approve); }
   };
   if (S.sample) return show(S.sample);
+  if (!series && PRE.sample && PRE.sample.topic === a.story) {
+    const pre = PRE.sample;
+    (async () => {
+      try {
+        const r = await waitPre(holder, pre, "Writing the first video", null, { sub: "Line by line, with each line's job.", img: "clap" });
+        if (!live(gen)) return;
+        S.sample = r;
+        save();
+        show(r);
+      } catch (_) { if (PRE.sample === pre) PRE.sample = null; if (live(gen)) SCREENS.sample(); }
+    })();
+    return;
+  }
   (async () => {
     try {
       const topic = series ? ((S.bible && (S.bible.logline || S.bible.premise)) || a.story) : a.story;
@@ -2062,8 +2152,10 @@ SCREENS.congrats = () => {
   renderSide("none");
   try { localStorage.removeItem(SAVE_KEY); } catch (_) { /* nothing kept */ }
   const finish = async (hash) => {
-    try { await post("/api/finish"); } catch (_) { /* already stopped */ }
-    location.href = S.dashboard + (hash || "");
+    if (!(await reachable(S.dashboard))) return cantReach(() => finish(hash));   // setup stays up meanwhile
+    try { await post("/api/finish", { setup: MODE === "setup" }); } catch (_) { /* already stopped */ }
+    if (MODE === "setup") S.left = true;
+    location.replace(S.dashboard + "/" + (hash || ""));   // replace: Back from the floor doesn't return here
   };
   const channel = MODE === "channel";
   // The first video's real stage, from `status`, polled while this screen is up. Before a story exists: "Starting".
@@ -2102,8 +2194,8 @@ SCREENS.congrats = () => {
       channel ? el("button", { class: "ghost", type: "button", onclick: async (e) => {
         e.target.disabled = true;
         try { await quick("channel_on", { slug: S.slug }); e.target.textContent = "✓ It's on"; } catch (err) { e.target.disabled = false; e.target.textContent = cap(err.error || "That didn't work"); }
-      } }, "Switch it on now") : el("button", { class: "ghost", type: "button", onclick: () => finish("#floor") }, "Watch it being made"),
-      el("button", { class: "go cgbig", type: "button", id: "primary", onclick: () => finish(channel ? "" : "") }, channel ? "Back to the floor" : "Open the dashboard", el("kbd", {}, "↵"))));
+      } }, "Switch it on now") : el("button", { class: "ghost", type: "button", onclick: () => finish("#/floor") }, "Watch it being made"),
+      el("button", { class: "go cgbig", type: "button", id: "primary", onclick: () => finish("#/floor") }, channel ? "Back to the floor" : "Go to the Factory floor", el("kbd", {}, "↵"))));
   const col = el("div", { class: "cgcol" }, hero, making, foot);
   const wrap = el("div", { class: "cgwrap" }, confetti("40%", "40%"), col);
   $("main").style.padding = "0";
@@ -2112,6 +2204,24 @@ SCREENS.congrats = () => {
   renderSide("phone");
   [["30%", "34%", 1600], ["52%", "30%", 3200]].forEach(([l, t, ms]) => setTimeout(() => { if (S.screen === "congrats" && wrap.isConnected) wrap.prepend(confetti(l, t)); }, ms));
 };
+
+// Can this browser open the dashboard? Not when the studio runs on a server and only setup's port was
+// brought over SSH: then the page says how to bring the dashboard's port too, and tries again.
+async function reachable(url) {
+  if (S.fake) return true;
+  try {
+    await fetch(url + "/", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return true;
+  } catch (_) { return false; }
+}
+function cantReach(retry) {
+  const where = $("main").querySelector(".cgcol") || $("main");
+  where.querySelectorAll(".err").forEach((n) => n.remove());
+  errBox(where, { error: `Your browser can't open ${S.dashboard} yet`,
+    hint: "Your studio runs on a server. On your own computer, run this in a new terminal and leave it open, then try again.",
+    command: S.ssh || `ssh -L ${S.dashboard.split(":").pop()}:localhost:${S.dashboard.split(":").pop()} <you>@<your server>` },
+  [["Try again", retry]]);
+}
 
 // Finish later: answers stay in this browser; ./setup.sh picks them up again.
 function finishLater() {
@@ -2189,6 +2299,8 @@ async function signOut() {
 }
 
 // ---- start --------------------------------------------------------------------------------
+// Back from the floor into a page the browser kept: setup is over, so on to the floor again.
+window.addEventListener("pageshow", (e) => { if (e.persisted && S.left) location.replace(S.dashboard + "/#/floor"); });
 (async () => {
   $("later").addEventListener("click", finishLater);
   $("signout").addEventListener("click", signOut);
@@ -2198,6 +2310,8 @@ async function signOut() {
     S.token = h.token;
     S.fake = !!h.fake;
     S.dashboard = h.dashboard || S.dashboard;
+    S.ssh = h.ssh || "";
+    if (h.finished && MODE === "setup") { location.replace(S.dashboard + "/#/floor"); return; }   // setup is over
     track("$pageview", { path: "/", mode: MODE });
     document.addEventListener("click", (e) => {
       const t = e.target.closest && e.target.closest("button, a");

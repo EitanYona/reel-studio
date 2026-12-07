@@ -96,6 +96,30 @@ def dashboard_port(root: Path) -> str:
     return "4020"
 
 
+def dashboard_public_url(root: Path) -> str:
+    """The dashboard's own address on the creator's domain (`tunnel dashboard`), or ""."""
+    try:
+        for line in (root / ".env").read_text().splitlines():
+            if line.startswith("DASHBOARD_PUBLIC_URL="):
+                url = line.split("=", 1)[1].strip().strip('"').rstrip("/")
+                return url if url.startswith(("https://", "http://")) else ""
+    except OSError:
+        pass
+    return ""
+
+
+def ssh_forward(*ports: str) -> str:
+    """On a server reached over SSH: the command that brings these ports to the creator's own computer,
+    so localhost:4019 and the dashboard open there. "" on the creator's own computer."""
+    parts = (os.environ.get("SSH_CONNECTION") or "").split()
+    if len(parts) < 3:
+        return ""
+    import getpass
+    host = parts[2] if ":" not in parts[2] else f"[{parts[2]}]"
+    forwards = " ".join(f"-L {p}:localhost:{p}" for p in ports)
+    return f"ssh {forwards} {getpass.getuser()}@{host}"
+
+
 def host_timezone() -> str:
     try:
         target = os.readlink("/etc/localtime")
@@ -684,7 +708,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "research":
         return Spec(studio("topics", "research", slug(p)))
     if name == "propose":
-        count = choice(p, "count", {1, 3, 4, 7})
+        count = choice(p, "count", {1, 2, 3, 4, 7})
         argv = ["topics", "propose", slug(p), "--count", str(count)]
         if p.get("add"):
             argv.append("--add")
@@ -717,6 +741,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             if change:
                 argv.append(f"--change={change}")
         return Spec(studio(*argv), parse=sample_rows)
+    if name == "sample_keep":           # "Looks good" on the sample: the first video starts from it
+        return Spec(studio("topics", "keep-sample", slug(p)))
     if name == "channel_on":
         return Spec(studio("channel", "on", slug(p)))
     # -- go live (12): accounts connected directly

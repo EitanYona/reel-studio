@@ -72,6 +72,7 @@ never appear in any output.
 | [`topics research`](#topics-research) | Find what is trending in the channel's niche now; write research.md | stack-write |
 | [`topics propose`](#topics-propose) | Suggest a few topics, each with a reason, from the research | stack-write |
 | [`topics sample`](#topics-sample) | Write a sample script for a topic, as the channel's writer would | stack-write |
+| [`topics keep-sample`](#topics-keep-sample) | Approve the last sample: the first video of its topic uses it | stack |
 | [`topics move`](#topics-move) | Change the Up next order: put an idea at place N (1 = made next) | stack |
 | [`season draft`](#season-draft) | Write the next season's bible (or rewrite the unapproved latest one) | stack-write |
 | [`season revise`](#season-revise) | Rewrite the latest season's bible with notes (only while not approved) | stack-write |
@@ -933,6 +934,20 @@ Uses the channel's own writer prompt (a series: its outline, then episode one). 
 | `topic` | yes |  |  | topic text |
 | `--script` |  |  |  | the sample as it is now, edited or not, as JSON: {"title", "lines": [{"say", "screen", ...}]} |
 | `--change` |  |  |  | what Claude should change in --script (it keeps the rest) |
+
+### topics keep-sample
+
+Approve the last sample: the first video of its topic uses it.
+
+Marks the sample `topics sample` wrote last as approved. When the channel starts a video of the same topic, that video starts from this script (it is still reviewed) instead of writing a new one. Used once; a new sample replaces it.
+
+```sh
+./studio.sh topics keep-sample <channel>
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `channel` | yes |  |  | channel |
 
 ### topics move
 

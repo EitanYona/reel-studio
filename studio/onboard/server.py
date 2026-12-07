@@ -40,6 +40,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,11 @@ def last_json(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+# Written when the creator leaves setup for the Factory floor. Not .setup-done: `up --onboarded` writes
+# that one halfway through the chat, and the head start makes a channel before the chat ends.
+FINISHED = ".setup-finished"
+
+
 class App:
     def __init__(self, port: int, fake_mode: bool = False):
         self.port = port
@@ -193,6 +199,7 @@ class App:
         self.image_job: Optional[Job] = None
         self.init_job: Optional[Job] = None
         self.init_spec: "Optional[actions.Spec]" = None
+        self.claude_job: Optional[Job] = None
         self.stop = threading.Event()
         if fake_mode:       # an account of its own, in a throwaway folder: nothing real is read or written
             self.gate = signin.Gate(Path(tempfile.mkdtemp(prefix="reel-setup-")), lambda: None)
@@ -232,6 +239,25 @@ class App:
         env = dict(os.environ, STUDIO_NO_TTY="1")
         self.image_job = Job(actions.Spec(["bash", "scripts/image.sh", "prefetch"]), env, "get_image")
 
+    def finished(self) -> bool:
+        """Setup ran to its end (the creator went to the Factory floor): the chat sends them back there."""
+        return (self.gate.root / FINISHED).exists()
+
+    def install_claude_early(self) -> None:
+        """Claude Code is installed the moment setup starts, while the user signs in: the welcome screen
+        and the Claude step then find it there (or join this install) instead of waiting for it."""
+        if self.fake or shutil.which("claude"):
+            return
+        env = dict(os.environ, STUDIO_NO_TTY="1")
+        self.claude_job = Job(actions.install_deps("claude"), env, "install_claude")
+
+    def _early_claude(self, name: str) -> "Optional[Job]":
+        """The early install, while it runs or once it worked, for the steps that would install it again."""
+        job = self.claude_job
+        if job is None or name not in ("install_claude", "install_deps"):
+            return None
+        return job if job.thread.is_alive() or job.ok else None
+
     def _stands_on(self, name: str, spec: "actions.Spec", env: Dict[str, str]) -> List[Job]:
         """Commands that run in the studio image wait for the download; all but `init` also wait for
         `init`, which the chat no longer waits for. A failed `init` is tried again."""
@@ -247,12 +273,17 @@ class App:
 
     def start(self, name: str, params: Dict[str, Any]) -> str:
         spec = actions.build(name, params, ROOT)          # ValueError for anything not allowed
+        actions.local_bin_on_path()                       # finds a `claude` the early install just put there
+        early = self._early_claude(name)
         if self.fake:
             spec = actions.Spec(func=fake.job(name, params if isinstance(params, dict) else {}, spec))
         env = dict(os.environ)
         env.update(spec.env)
         env["STUDIO_NO_TTY"] = "1"
-        job = Job(spec, env, name, self.fake, self._stands_on(name, spec, env))
+        if early is not None and name == "install_claude":
+            job = early                                   # the same install, not a second one
+        else:                                             # install_deps: Docker after it (the script skips claude)
+            job = Job(spec, env, name, self.fake, ([early] if early else []) + self._stands_on(name, spec, env))
         if name == "init":
             self.init_job, self.init_spec = job, spec
         jid = secrets.token_hex(6)
@@ -333,15 +364,17 @@ def make_handler(app: App):
         def do_GET(self) -> None:  # noqa: N802
             if not self._host_ok():
                 return
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
             if path in ("/", "/index.html"):
+                if app.finished() and "mode=" not in query:       # setup is over: back to the floor
+                    return self._redirect(self._dashboard() + "/#/floor")
                 return self._static("index.html")
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             if path == "/api/hello":
-                name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]   # the cookie's host name
-                return self._json({"token": app.token, "fake": app.fake,
-                                   "dashboard": "http://%s:%s" % (name, actions.dashboard_port(ROOT)),
+                return self._json({"token": app.token, "fake": app.fake, "finished": app.finished(),
+                                   "ssh": actions.ssh_forward(actions.dashboard_port(ROOT)),
+                                   "dashboard": self._dashboard(),
                                    "waiting": app.gate.waiting(), **app.gate.state(self._token())})
             if path == "/api/term/read":
                 return self._term_read()
@@ -383,6 +416,11 @@ def make_handler(app: App):
                 telemetry.page_event("setup", body, env_file=ROOT / ".env", fake=app.fake)
                 return self._json({"ok": True})
             if path == "/api/finish":
+                if body.get("setup"):                        # the first setup, not "add a channel"
+                    try:
+                        (app.gate.root / FINISHED).touch()
+                    except OSError:
+                        pass
                 self._json({"ok": True})
                 app.terms.stop_all()
                 app.stop.set()
@@ -425,6 +463,22 @@ def make_handler(app: App):
                 return self._json({"ok": False, "error": "the terminal has ended"}, 409)
             return self._json({"error": "not found"}, 404)
 
+        def _dashboard(self) -> str:
+            """Its address on the creator's domain when it has one (works from anywhere), else next to
+            this page's host name (the cookie's host name)."""
+            public = actions.dashboard_public_url(ROOT)
+            if public:
+                return public
+            name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
+            return "http://%s:%s" % (name, actions.dashboard_port(ROOT))
+
+        def _redirect(self, url: str) -> None:
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def _static(self, name: str) -> None:
             if name not in STATIC_FILES:
                 return self._json({"error": "not found"}, 404)
@@ -462,9 +516,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if not app.fake:
         app.prefetch()
+        app.install_claude_early()
     if app.fake:
         print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
     print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)
+    if forward := actions.ssh_forward(str(args.port), actions.dashboard_port(ROOT)):
+        print(f"This is a server: on your own computer run\n  {forward}\nthen open {url} there "
+              "(the same command opens the dashboard when setup ends).", file=sys.stderr)
     if telemetry.enabled(ROOT / ".env"):
         print("Reel Studio sends anonymous usage counts (docs/telemetry.md). "
               "Turn them off: STUDIO_TELEMETRY=0 ./setup.sh", file=sys.stderr)
