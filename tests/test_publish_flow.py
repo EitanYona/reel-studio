@@ -10,8 +10,9 @@ pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 # handoff_minutes: hand every booked post to the publisher at once (these tests are about publishing;
 # tests/test_scheduler.py covers waiting for the time)
+# lead_minutes: more than a minute, or a slot booked just before its time is moved to now + 1 minute
 PUBLISH = {"timezone": "UTC", "slots": ["00:00", "06:00", "12:00", "18:00"], "days_ahead": 2,
-           "lead_minutes": 0, "handoff_minutes": 10 ** 6, "platforms": [{"platform": "youtube"}]}
+           "lead_minutes": 5, "handoff_minutes": 10 ** 6, "platforms": [{"platform": "youtube"}]}
 
 
 class StubPublisher:
@@ -118,10 +119,13 @@ def test_non_retryable_publish_frees_slot(conn, tmp_path):
 
 def test_full_slots_defer_without_using_attempts(conn, tmp_path):
     from studio.worker import drive_story
-    channels = channel_with_publish(tmp_path, slots=["12:00"], days_ahead=1)
+    # one slot in the one-day window, hours past the lead whatever the time of day
+    slot = f"{datetime.now(timezone.utc) + timedelta(hours=3):%H:%M}"
+    channels = channel_with_publish(tmp_path, slots=[slot], days_ahead=1)
     prov = prov_with(tmp_path, StubPublisher(), reviews=(True, True))
-    drive_story(conn, SETTINGS, channels, "demo", "a", providers=prov)
+    a = drive_story(conn, SETTINGS, channels, "demo", "a", providers=prov)
     b = drive_story(conn, SETTINGS, channels, "demo", "b", providers=prov)
+    assert [r["story_id"] for r in conn.execute("select story_id from posts")] == [a["id"]]   # a took it
     assert b["status"] == "active"
     job = conn.execute("select * from jobs where story_id = %s and stage = 'publish'", (b["id"],)).fetchone()
     assert job["status"] == "queued" and job["attempts"] == 0 and job["run_after"] > datetime.now(timezone.utc)
