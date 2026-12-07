@@ -133,10 +133,11 @@ claude_code_signin() {
   fi
   out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
   if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
-  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: claude   (sign in), then ./setup.sh again"
-  ui_note "Sign in to Claude Code: run  claude  in another terminal and follow its steps."
+  local cl; cl="$(command -v claude)"      # the full path: a new terminal may not have ~/.local/bin on PATH
+  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: $cl   (sign in), then ./setup.sh again"
+  ui_note "Sign in to Claude Code: in another terminal (on a server, ssh in again) run  $cl  and follow its steps."
   while :; do
-    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: claude, then ./setup.sh again"
+    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: $cl, then ./setup.sh again"
     out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
     if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
     ui_warn "still not signed in"

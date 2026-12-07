@@ -19,7 +19,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
@@ -181,6 +181,29 @@ def install_deps(*what: str) -> Spec:
     return Spec(["bash", "scripts/install-deps.sh", *what, "--json"])
 
 
+def can_open_window() -> bool:
+    """Only macOS can be asked to open a Terminal window; on a Linux server the page shows the command."""
+    return sys.platform == "darwin" and bool(shutil.which("osascript"))
+
+
+def claude_command() -> str:
+    """How to type `claude` in any shell: by its full path, because Claude Code's installer does not
+    put ~/.local/bin on PATH."""
+    path = shutil.which("claude")
+    return shlex.quote(path) if path else "claude"
+
+
+def terminal_info(root: Path, argv: List[str]) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Where a step that needs a terminal happens, and the command to copy when the user must run it."""
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        out = {"ok": True, "window": can_open_window(), "here": bool(sys.stdin is not None and sys.stdin.isatty()),
+               "claude": claude_command()}
+        if argv:
+            out["command"] = f"cd {shlex.quote(str(root))} && {' '.join(shlex.quote(a) for a in argv)}"
+        return out
+    return run
+
+
 def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
     """Open a Terminal window running the user's own `claude`, so they can log in there (macOS).
     The chat never sees, reads or stores a Claude token: `auth claude-code` only asks whether the
@@ -189,10 +212,10 @@ def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]
         if not shutil.which("claude"):
             return {"ok": False, "error": "Claude Code is not installed on this computer",
                     "hint": "run ./setup.sh again (it installs Claude Code), or use an API key"}
-        if sys.platform != "darwin" or not shutil.which("osascript"):
-            return {"ok": False, "error": "I can't open a Terminal here: open one on this computer (or ssh in) and run claude",
-                    "command": "claude"}
-        cmd = f"cd {shlex.quote(str(root))} && clear && claude"
+        if not can_open_window():
+            return {"ok": False, "error": "I can't open a Terminal here: open one on this computer (or ssh in) and run this",
+                    "command": claude_command()}
+        cmd = f"cd {shlex.quote(str(root))} && clear && {claude_command()}"
         subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
                         "-e", 'tell application "Terminal" to activate'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -256,8 +279,9 @@ def _front_terminal() -> None:
 
 def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
     """Ask for a key with `./studio.sh auth ...`'s own hidden prompt in a terminal, so the key never
-    passes through the browser. In the terminal that runs ./setup.sh when there is one; else (macOS)
-    in a new Terminal window, then wait until .env has the key."""
+    passes through the browser. In the terminal that runs ./setup.sh when there is one; else in a new
+    Terminal window (macOS) or one the user opens and runs the shown command in, then wait until .env
+    has the key."""
     args, var, words = TERMINAL_AUTH[which]
     argv = ["./studio.sh", *args, *extra]
 
@@ -277,21 +301,24 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
                 return {"ok": False, "refused": True, "error": f"the {words} was not saved",
                         "hint": "the Terminal says why. Copy the whole key again and try once more."}
             return {"ok": True, "where": "this terminal"}
-        if sys.platform != "darwin" or not shutil.which("osascript"):
-            return {"ok": False, "error": "no terminal to ask in", "command": " ".join(argv)}
         env_file = root / ".env"
         before = env_file.stat().st_mtime if env_file.is_file() else 0.0
-        cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
-        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
-                        "-e", 'tell application "Terminal" to activate'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        note(f"Opened a Terminal window: paste your {words} there")
+        window = can_open_window()
+        if window:
+            cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
+            subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                            "-e", 'tell application "Terminal" to activate'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            note(f"Opened a Terminal window: paste your {words} there")
+        else:
+            note(f"Waiting for your {words}: run the command below in a terminal")
         deadline = time.time() + TERMINAL_WAIT
         while time.time() < deadline:
             time.sleep(2)
             if env_file.is_file() and env_file.stat().st_mtime > before and _secret_set(root, var):
                 return {"ok": True, "where": "a new Terminal window"}
-        return {"ok": False, "error": f"no {words} arrived in 15 minutes"}
+        return {"ok": False, "error": f"no {words} arrived in 15 minutes",
+                **({} if window else {"command": f"cd {shlex.quote(str(root))} && {' '.join(shlex.quote(a) for a in argv)}"})}
     return run
 
 
@@ -347,7 +374,23 @@ def import_now(root: Path, runner: Callable[..., Any] = subprocess.run) -> bool:
     return True
 
 
+def held_email(root: Path) -> Optional[str]:
+    """The email of the account made earlier and still waiting in .studio-account for the studio to
+    start. Only the email is ever read out of that file for the page, never the password hash."""
+    from studio.dashboard import auth
+    try:
+        return auth.email_ok(str(json.loads((root / auth.HELD).read_text())["email"]))
+    except (OSError, ValueError, KeyError, TypeError, auth.AuthError):
+        return None
+
+
 def studio_accounts(root: Path, runner: Callable[..., Any] = subprocess.run) -> Dict[str, Any]:
+    """`emails`: who can already sign in. `held`: the account this setup made before (a refresh or a
+    restart must not ask for it again)."""
+    return {**_stack_accounts(root, runner), "held": held_email(root)}
+
+
+def _stack_accounts(root: Path, runner: Callable[..., Any]) -> Dict[str, Any]:
     """The emails that can already sign in, when the stack runs (the account may have been made in the
     dashboard first): the setup chat then offers to keep it instead of making a second one.
     `emails` is None when that can't be known (the stack isn't running yet)."""
@@ -408,13 +451,14 @@ def tunnel_ngrok(root: Path, domain: str) -> Callable[[Callable[[str], None]], D
             if rc != 0 or not saved():
                 return {"ok": False, "error": "the ngrok address was not saved", "hint": "the Terminal says why"}
             return {"ok": True, "url": f"https://{domain}", "where": "this terminal"}
-        if sys.platform != "darwin" or not shutil.which("osascript"):
-            return {"ok": False, "error": "no terminal to ask in", "command": " ".join(argv)}
-        cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
-        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
-                        "-e", 'tell application "Terminal" to activate'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        note("Opened a Terminal window: paste your ngrok authtoken there")
+        if can_open_window():
+            cmd = f"cd {shlex.quote(str(root))} && clear && {' '.join(shlex.quote(a) for a in argv)}"
+            subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                            "-e", 'tell application "Terminal" to activate'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            note("Opened a Terminal window: paste your ngrok authtoken there")
+        else:
+            note("Waiting for your ngrok authtoken: run the command below in a terminal")
         deadline = time.time() + TERMINAL_WAIT
         while time.time() < deadline:
             time.sleep(2)
@@ -496,6 +540,20 @@ def ending_flags(p: Dict[str, Any]) -> List[str]:
     return argv
 
 
+def key_params(p: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """Which key is asked for, and the checked extra arguments of its auth command."""
+    which = choice(p, "which", set(TERMINAL_AUTH))
+    extra: List[str] = []
+    if which == "elevenlabs" and p.get("language"):
+        lang = str(p["language"])
+        if not LANGUAGE.match(lang):
+            raise ValueError("bad language")
+        extra = ["--language", lang.split("-")[0]]
+    if which == "postiz":
+        extra = ["--url", web_url(p)]
+    return which, extra
+
+
 # ---- the table -------------------------------------------------------------------------------
 
 def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
@@ -517,16 +575,16 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "install_claude":        # the Claude screen's retry
         return install_deps("claude")
     if name == "key_in_terminal":
-        which = choice(p, "which", set(TERMINAL_AUTH))
-        extra: List[str] = []
-        if which == "elevenlabs" and p.get("language"):
-            lang = str(p["language"])
-            if not LANGUAGE.match(lang):
-                raise ValueError("bad language")
-            extra = ["--language", lang.split("-")[0]]
-        if which == "postiz":
-            extra = ["--url", web_url(p)]
+        which, extra = key_params(p)
         return Spec(func=terminal_auth(root, which, extra))
+    if name == "terminal_info":         # for the page: can I open a Terminal, and what to type if not
+        argv: List[str] = []
+        if p.get("which"):
+            which, extra = key_params(p)
+            argv = ["./studio.sh", *TERMINAL_AUTH[which][0], *extra]
+        elif p.get("domain"):
+            argv = ["./studio.sh", "tunnel", "auto", "--tool", "ngrok", "--domain", hostname(p, "domain")]
+        return Spec(func=terminal_info(root, argv))
     if name == "account_hold":          # the first screen: email + password, kept as a hash until `up`
         return Spec(func=account_hold(root, str(p.get("email") or ""), str(p.get("password") or "")))
     if name == "studio_address":        # where the studio opens with the account (`tunnel auto` on Cloudflare)

@@ -435,6 +435,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         return {"ok": True, "url": "https://studio.example.com" if CONNECT.get("tool") == "cloudflare" else None}
     if name == "account_state":
         return {"ok": True, "emails": [CONNECT["account"]] if CONNECT.get("account") else []}
+    if name == "terminal_info":
+        return {"ok": True, "window": True, "here": False, "claude": "claude", "command": "./studio.sh auth key"}
     if name == "account_held":
         return {"ok": True, "held": bool(CONNECT.get("account"))}
     if name == "tunnel_auto":

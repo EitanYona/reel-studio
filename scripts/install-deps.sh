@@ -250,7 +250,7 @@ studio_ensure_claude() {
   rm -rf "$tmp"
   studio_paths; hash -r
   if [ "$rc" != 0 ] || ! command -v claude >/dev/null 2>&1; then _deps_fail "Claude Code didn't install" "$hint"; return 1; fi
-  _deps_say "Claude Code is installed"
+  _deps_say "Claude Code is installed: $(command -v claude)"
 }
 
 _deps_json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
