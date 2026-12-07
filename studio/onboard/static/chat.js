@@ -71,7 +71,8 @@ async function post(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Setup-Token": S.token },
     body: JSON.stringify(body || {}) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw { error: data.error || `HTTP ${r.status}` };
+  if (data.signin) signInAgain();
+  if (!r.ok) throw { error: data.error || `HTTP ${r.status}`, hint: data.hint };
   return data;
 }
 function track(event, props) {   // anonymous usage counts (docs/telemetry.md): steps and buttons, never answers
@@ -83,6 +84,7 @@ async function startJob(action, params) { return (await post("/api/do", { action
 async function waitJob(id, onLog) {
   for (;;) {
     const v = await (await fetch(`/api/job/${id}`)).json();
+    if (v.signin) { signInAgain(); throw { error: v.error }; }
     if (onLog) onLog(v);
     if (v.done) {
       if (!v.ok) throw { error: (v.result && v.result.error) || "it didn't work", hint: v.result && v.result.hint,
@@ -151,7 +153,7 @@ function errBox(where, e, acts) {
 // ---- state kept in this browser, so "Finish later" can pick up again (no secrets are ever in it) ----
 const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history", "endingLines"];
 function save() {
-  if (MODE !== "setup" || ["hello", "later", "finish", "congrats", ""].includes(S.screen)) return;
+  if (MODE !== "setup" || ["hello", "later", "finish", "congrats", "signin", ""].includes(S.screen)) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]])))); } catch (_) { /* private mode */ }
 }
 function saved() {
@@ -537,7 +539,7 @@ SCREENS.account = () => {
   $("body").classList.add("solo");
   $("main").replaceChildren(el("div", { class: "center" }, el("form", { class: "signup" },
     el("img", { class: "rocco", src: "/static/rocco-wave.png", alt: "" }),
-    el("h1", {}, "Create your studio account"),
+    el("h1", {}, S.ans.account ? "Your studio account" : "Create your studio account"),
     el("p", { class: "lead" }, "You'll sign in with it to open your studio from anywhere, on your phone too."),
     S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null,
     holder, emailRow, pwRow, pw2Row, btn,
@@ -576,7 +578,8 @@ SCREENS.account = () => {
     if (p1 !== p2) { errBox(holder, { error: "The two passwords are not the same." }); return pw2.focus(); }
     setPrimary("Saving…", null, true);
     try {
-      const r = await work(holder, "Saving your account", "account_hold", { email: e, password: p1 });
+      const r = await post("/api/signup", { email: e, password: p1 });     // saved and signed in
+      showSignOut();
       pw.value = ""; pw2.value = "";
       if (!live(gen)) return;
       S.ans.account = r.email || e.toLowerCase();
@@ -1807,11 +1810,66 @@ SCREENS.connected = () => {
     primary: { label: "Open the dashboard", fn: () => { location.href = S.dashboard; } } });
 };
 
+// The studio has an account and this browser has no session (none yet, signed out, or 24 hours passed).
+SCREENS.signin = () => {
+  const field = (label, attrs) => {
+    const input = el("input", { ...attrs, "aria-label": label });
+    return [input, el("label", {}, label, input)];
+  };
+  const [email, emailRow] = field("Email", { type: "email", autocomplete: "username", placeholder: "you@example.com", value: S.ans.account || "" });
+  const [pw, pwRow] = field("Password", { type: "password", autocomplete: "current-password" });
+  const holder = el("div", { class: "msgs" });
+  const btn = el("button", { class: "go", type: "submit", id: "primary" }, "Sign in", el("kbd", {}, "↵"));
+  const submit = async (ev) => {
+    ev.preventDefault();
+    if (btn.disabled) return;
+    holder.replaceChildren();
+    if (!email.value.trim() || !pw.value) return errBox(holder, { error: "Enter your email and password." });
+    btn.disabled = true;
+    try {
+      await post("/api/login", { email: email.value.trim(), password: pw.value });
+      location.reload();
+    } catch (e) {
+      btn.disabled = false;
+      errBox(holder, e);
+    }
+  };
+  $("body").classList.add("solo");
+  $("main").replaceChildren(el("div", { class: "center" }, el("form", { class: "signup", onsubmit: submit },
+    el("img", { class: "rocco", src: "/static/rocco-wave.png", alt: "" }),
+    el("h1", {}, "Sign in to your studio"),
+    el("p", { class: "lead" }, "You stay signed in for 24 hours."),
+    holder, emailRow, pwRow, btn,
+    // not in the database yet: `users password` can't reach it, so it is made again
+    el("p", { class: "fine" }, S.waiting ? "Forgot the password? In the studio folder: rm .studio-account .studio-signin, then reload and create the account again."
+      : "Forgot the password? In the studio folder: ./studio.sh users password <email>"))));
+  $("signout").hidden = true;
+  $("later").hidden = true;
+  $("rail").replaceChildren();
+  renderSide("none");
+  setTimeout(() => (email.value ? pw : email).focus(), 0);
+};
+function signInAgain() {
+  if (S.screen === "signin") return;
+  S.screen = "signin";
+  S.gen++;
+  stopAudio();
+  closeDrawer();
+  SCREENS.signin();
+}
+function showSignOut() { $("signout").hidden = false; }
+async function signOut() {
+  try { await post("/api/logout", {}); } catch (_) { /* gone anyway */ }
+  location.reload();
+}
+
 // ---- start --------------------------------------------------------------------------------
 (async () => {
   $("later").addEventListener("click", finishLater);
+  $("signout").addEventListener("click", signOut);
+  let h;
   try {
-    const h = await (await fetch("/api/hello")).json();
+    h = await (await fetch("/api/hello")).json();
     S.token = h.token;
     S.fake = !!h.fake;
     S.dashboard = h.dashboard || S.dashboard;
@@ -1824,6 +1882,15 @@ SCREENS.connected = () => {
     $("main").replaceChildren(el("div", { class: "err" }, el("b", {}, "I can't reach the setup server."), el("div", { class: "hint" }, "Is ./setup.sh still running?")));
     return;
   }
+  S.waiting = !!h.waiting;
+  if (h.account && !h.signed_in) {          // signed out: nothing but the sign-in screen
+    renderSide("none");
+    return signInAgain();
+  }
+  if (h.signed_in) {
+    showSignOut();
+    if (h.email) S.ans.account = h.email;   // the first screen shows the account, not "create"
+  }
   if (MODE === "connect") {
     const ch = new URLSearchParams(location.search).get("channel") || "";
     if (/^[a-z0-9][a-z0-9-]{0,29}$/.test(ch)) S.slug = ch;     // which channel posts to what is connected
@@ -1834,5 +1901,5 @@ SCREENS.connected = () => {
     S.history = [];
     track("onboarding_started", { mode: MODE });
     go("channel", false);
-  } else go("account", false);
+  } else go("account", false);       // also: add a channel or connect with no account yet -> the first screen
 })();

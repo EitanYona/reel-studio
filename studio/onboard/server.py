@@ -1,7 +1,10 @@
 """`./setup.sh` (or `python3 -m studio.onboard`): the setup chat in the browser.
 
   GET  /                    the chat (static/index.html, chat.css, chat.js, Rocco's pictures)
-  GET  /api/hello           {"token": ...} the per-run token every POST must carry (X-Setup-Token)
+  GET  /api/hello           {"token": ...} the per-run token every POST must carry (X-Setup-Token), and
+                            {"account", "signed_in", "email"}
+  POST /api/signup          {"email", "password"}: make (or, signed in, change) the account; signs you in
+  POST /api/login           {"email", "password"}; POST /api/logout
   POST /api/do              {"action": NAME, "params": {...}} -> {"job": ID}; NAME is one of ACTIONS
   GET  /voice/<name>.mp3     a voice sample from previews/voices (only plain names, no folders)
   GET  /api/job/<id>        {"done", "ok", "result", "log"}: the command's --json object and the
@@ -20,6 +23,7 @@ and the Telegram bot token are asked by `./studio.sh auth ...`'s hidden prompt i
 can't use that login, so for them the skill screen asks for a `claude setup-token` token the same way
 as an API key: in the terminal's hidden prompt (`./studio.sh auth claude`), saved in .env.
 It listens on 127.0.0.1 only and refuses requests whose Host is not localhost (DNS rebinding).
+Once the studio has an account, running anything needs a signed-in session (onboard/signin.py).
 
 `--fake` (or SETUP_FAKE=1) runs nothing: every action is still checked by actions.build, then
 studio/onboard/fake.py answers with canned results, so the chat can be clicked through without
@@ -33,6 +37,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -41,7 +46,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from studio import telemetry
-from studio.onboard import actions, fake
+from studio.dashboard import auth
+from studio.onboard import actions, fake, signin
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
@@ -159,8 +165,24 @@ class App:
         self.jobs: Dict[str, Job] = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
+        if fake_mode:       # an account of its own, in a throwaway folder: nothing real is read or written
+            self.gate = signin.Gate(Path(tempfile.mkdtemp(prefix="reel-setup-")), lambda: None)
+        else:
+            self.gate = signin.Gate(ROOT, signin.running_dashboard(ROOT))
         if telemetry.enabled(ROOT / ".env"):
             telemetry.ensure_id_file(ROOT / ".env")  # the funnel needs an id before `init` writes .env
+
+    def sign_up(self, email: str, password: str) -> str:
+        """Keep the account (saved in the studio at once when it runs) and sign in. The cookie value."""
+        if self.fake:
+            fake.CONNECT["account"] = auth.hold(self.gate.root, email, password)
+        else:
+            data = actions.account_hold(ROOT, email, password)(lambda line: None)
+            if not data.get("ok"):
+                raise auth.AuthError(data.get("error") or "that didn't work", data.get("hint") or "")
+        telemetry.capture("onboarding_action", {"action": "account_hold", "ok": True, "fake": self.fake or None},
+                          env_file=ROOT / ".env")
+        return self.gate.sign_in(email, password)
 
     def start(self, name: str, params: Dict[str, Any]) -> str:
         if self.fake and name == "postiz_start":
@@ -192,8 +214,10 @@ def make_handler(app: App):
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
 
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, cookie: str = "") -> None:
             self.send_response(code)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -203,8 +227,35 @@ def make_handler(app: App):
             self.end_headers()
             self.wfile.write(body)
 
-        def _json(self, data: Any, code: int = 200) -> None:
-            self._send(code, json.dumps(data, default=str).encode(), "application/json; charset=utf-8")
+        def _json(self, data: Any, code: int = 200, cookie: str = "") -> None:
+            self._send(code, json.dumps(data, default=str).encode(), "application/json; charset=utf-8", cookie)
+
+        def _token(self) -> str:
+            return auth.token_from(self.headers.get("Cookie") or "")
+
+        def _allowed(self) -> bool:
+            """No account yet, or signed in. Else 401."""
+            who = app.gate.state(self._token())
+            if who["signed_in"] or not who["account"]:
+                return True
+            self._json({"error": "sign in first", "signin": True}, 401)
+            return False
+
+        def _auth_post(self, path: str, body: Dict[str, Any]) -> None:
+            if path == "/api/logout":
+                app.gate.sign_out(self._token())
+                return self._json({"ok": True}, cookie=auth.cookie("", max_age=0, secure=False))
+            if path == "/api/signup" and not self._allowed():
+                return None
+            email, password = str(body.get("email") or ""), str(body.get("password") or "")
+            try:
+                token = (app.sign_up if path == "/api/signup" else app.gate.sign_in)(email, password)
+            except signin.SignInError as exc:
+                return self._json({"error": str(exc), "hint": exc.hint}, exc.code)
+            except auth.AuthError as exc:
+                return self._json({"error": str(exc), "hint": exc.hint}, 400)
+            return self._json({"ok": True, "email": email.strip().lower()},
+                              cookie=auth.cookie(token, secure=False))
 
         def _host_ok(self) -> bool:
             if (self.headers.get("Host") or "") not in allowed_hosts:
@@ -221,8 +272,12 @@ def make_handler(app: App):
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             if path == "/api/hello":
+                name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]   # the cookie's host name
                 return self._json({"token": app.token, "fake": app.fake,
-                                   "dashboard": "http://localhost:%s" % actions.dashboard_port(ROOT)})
+                                   "dashboard": "http://%s:%s" % (name, actions.dashboard_port(ROOT)),
+                                   "waiting": app.gate.waiting(), **app.gate.state(self._token())})
+            if (VOICE.match(path) or JOB.match(path)) and not self._allowed():
+                return None
             if m := VOICE.match(path):
                 return self._voice(m.group(1))
             if m := JOB.match(path):
@@ -241,6 +296,12 @@ def make_handler(app: App):
             except ValueError:
                 return self._json({"error": "bad JSON"}, 400)
             path = self.path.split("?", 1)[0]
+            if not isinstance(body, dict):
+                return self._json({"error": "bad JSON"}, 400)
+            if path in ("/api/signup", "/api/login", "/api/logout"):
+                return self._auth_post(path, body)
+            if path != "/api/track" and not self._allowed():
+                return None
             if path == "/api/do":
                 try:
                     jid = app.start(str(body.get("action") or ""), body.get("params") or {})

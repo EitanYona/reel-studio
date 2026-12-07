@@ -203,12 +203,16 @@ def test_post_frames_cover_caption(repo, capsys, conn):  # noqa: F811
 
 # ---------- the HTTP API ----------
 
+SESSION: list[str] = []   # the signed-in cookie every request carries
+
+
 @pytest.fixture
 def server(repo, conn):  # noqa: F811
     from studio.dashboard.server import App, make_handler
     settings = config.load_settings(repo / "studio.yaml")
     from studio.dashboard import auth
     auth.add_user(conn, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
+    SESSION[:] = [f"{auth.COOKIE}={auth.sign_in(conn, 'owner@example.com', 'correct horse battery')}"]
     app = App(settings, config_path=str(repo / "studio.yaml"))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -221,7 +225,9 @@ def call(port, path, method="GET", body=None, headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
     try:
         data = json.dumps(body).encode() if body is not None else None
-        c.request(method, path, body=data, headers={"Content-Type": "application/json", **(headers or {})})
+        headers = {"Content-Type": "application/json", **(headers or {})}
+        headers["Cookie"] = "; ".join(SESSION + [headers[k] for k in ["Cookie"] if k in headers])
+        c.request(method, path, body=data, headers=headers)
         r = c.getresponse()
         raw = r.read()
         return r.status, dict(r.getheaders()), (json.loads(raw) if raw[:1] in (b"{", b"[") else raw)

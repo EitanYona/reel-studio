@@ -124,8 +124,8 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 
 A read-only status page at **http://localhost:4020**: for every channel, what is up next, in production, ready,
 scheduled and live, what needs attention, and whether each post really went out in Postiz. It starts with the stack.
-It has **no login**, so it listens on this machine only (`127.0.0.1`); keep it that way unless you put your own login
-or tunnel in front. Details: [docs/dashboard.md](docs/dashboard.md).
+You sign in with your studio account (a sign-in lasts 24 hours), and it listens on this machine only (`127.0.0.1`).
+Details: [docs/dashboard.md](docs/dashboard.md#signing-in).
 
 ## Notifications
 

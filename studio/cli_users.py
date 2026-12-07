@@ -1,4 +1,4 @@
-"""`studio users ...`: who may sign in to the dashboard on its public address (studio/dashboard/auth.py).
+"""`studio users ...`: who may sign in to the dashboard and the setup chat (studio/dashboard/auth.py).
 
 Passwords are typed in a hidden prompt in the terminal, never passed as an argument or printed.
 The first account can also be made in the browser on this computer (http://localhost:4020/login)."""
@@ -76,7 +76,7 @@ def cmd_users(args, out: Out) -> int:
 
 
 def add_parsers(sub, leaf) -> None:
-    u = sub.add_parser("users", help="Who may sign in to the dashboard on its own address (email and password)")
+    u = sub.add_parser("users", help="Who may sign in to the studio (email and password)")
     usub = u.add_subparsers(dest="users_cmd", required=True, metavar="{list,add,password,import,remove}")
     leaf(usub, "list", cmd_users, "The dashboard's accounts and their last sign-in",
          "--json: {users: [{email, created_at, last_login_at}]}")

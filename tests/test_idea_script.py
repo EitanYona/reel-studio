@@ -270,6 +270,9 @@ def test_dashboard_shows_script_previews(conn, tmp_path):  # noqa: F811
     assert status.video(conn, {}, channels, scripts, FakePostiz(), real)["script_only"] is False
 
 
+SESSION: list[str] = []   # the signed-in cookie every request carries
+
+
 @pytest.fixture
 def server(conn, tmp_path):  # noqa: F811
     import threading
@@ -284,6 +287,7 @@ def server(conn, tmp_path):  # noqa: F811
     (tmp_path / "channels").mkdir(exist_ok=True)
     from studio.dashboard import auth
     auth.add_user(conn, "owner@example.com", "correct horse battery")   # the studio is set up (else /login)
+    SESSION[:] = [f"{auth.COOKIE}={auth.sign_in(conn, 'owner@example.com', 'correct horse battery')}"]
     app = App(settings)
     app._channels, app._channels_at = channels, float("inf")
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
@@ -300,7 +304,7 @@ def post(port, path, body, page=True):
     if page:  # the page's own token (GET /api/hello) as header and cookie, from its own origin
         h = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         try:
-            h.request("GET", "/api/hello")
+            h.request("GET", "/api/hello", headers={"Cookie": SESSION[0]})
             token = json.loads(h.getresponse().read())["token"]
         finally:
             h.close()
@@ -308,6 +312,7 @@ def post(port, path, body, page=True):
                         "Origin": f"http://127.0.0.1:{port}"})
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
+        headers["Cookie"] = "; ".join(SESSION + [headers[k] for k in ["Cookie"] if k in headers])
         c.request("POST", path, body=data, headers=headers)
         r = c.getresponse()
         return r.status, json.loads(r.read() or b"{}")

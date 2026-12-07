@@ -23,6 +23,7 @@ makes `setup.sh` use the terminal.
 | Screen | What you do | What runs |
 |---|---|---|
 | 01 Your account | The first screen, like signing up: email and password (twice), what opens the studio on its own address, like Postiz. An account made earlier is shown with **Continue** after a refresh or a restart (only its email is sent to the page). When the running studio already has an account (made in the dashboard), it offers to keep it instead of making another. **Pick up where you left off** is here too | kept as email + scrypt hash in `.studio-account` (mode 600), saved at once when the studio runs, else by `up` as soon as the stack starts, before its checks (`users import`), then the file is deleted; `users list` finds an account that already exists |
+| Sign in | Instead of every screen when the studio has an account and this browser has no session (none yet, **Sign out**, or 24 hours passed). Creating the account signs you in. [dashboard.md#signing-in](dashboard.md#signing-in) | `POST /api/login`, `/api/logout` |
 | 01b Hello | Rocco says hi; three checks under the button. A missing Docker or Claude Code is installed (or a stopped Docker started) right there, without asking; if that fails, the command to run by hand is shown | `detect` (and `auth status` when `.env` exists); `scripts/install-deps.sh docker claude` when something is missing ([what it does](install.md#what-setup-installs); `./setup.sh` already runs it in the terminal before the chat opens) |
 | 02 Connect Claude | **Use my Claude Code** (your own `claude` login) or **Use an API key** | `init --llm claude-code`, then `auth claude-code`: if `claude` is not logged in, the page shows the command to run (with its full path; on a server, ssh in first), offers to open a Terminal where it can (macOS), and checks again every 15 s |
 | 02b / 02c API key | Paste the key in the Terminal window the page opened; a refused key shows why and that nothing was saved | `init --llm anthropic`, `auth key` (hidden prompt, in the Terminal) |
@@ -78,6 +79,9 @@ to the dashboard.
   to this server on localhost only, and turned into a scrypt hash at once: only the email and the hash are
   kept (`.studio-account`, mode 600, gitignored) until `./studio.sh up` saves them. It is never logged and
   never kept in the page's saved state.
+- **Once there is an account, nothing runs without a sign-in**: `/api/do`, jobs, voice samples and changing
+  the account all need the session (`studio/onboard/signin.py`). Its token is random; only the hash is kept
+  (`.studio-account` before the stack runs, then the database; `.studio-signin` remembers it while stopped).
 - **No Claude token is captured or stored.** With "Use my Claude Code", you log in to your own `claude`
   yourself; reel-studio only asks `auth claude-code` whether that login works.
 

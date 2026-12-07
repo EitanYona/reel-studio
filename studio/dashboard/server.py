@@ -28,11 +28,11 @@ Writes (POST, JSON body; refused without the token):
                               (`post add <id> --to WHEN [--yes]`; the answer is that command's --json)
   /oauth/..., /api/accounts...   handed to studio.connect.web (Direct Connect) when it is installed
 
-Security (no login; docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must
-name a local Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps
-out DNS rebinding. The one exception is the public address `./studio.sh tunnel dashboard` sets up
-(DASHBOARD_PUBLIC_URL): there every request needs a signed-in session (email and password,
-studio/dashboard/auth.py); without one, pages go to /login and the API answers 401.
+Security (docs/dashboard.md): compose publishes it on 127.0.0.1 only. Every request must name a local
+Host (localhost, 127.0.0.1, [::1], *.localhost; DASHBOARD_HOSTS adds more), which keeps out DNS
+rebinding, or the public address `./studio.sh tunnel dashboard` sets up (DASHBOARD_PUBLIC_URL).
+Once the studio has an account every request, local or public, needs a signed-in session (email and
+password, 24 hours, studio/dashboard/auth.py); without one, pages go to /login and the API answers 401.
 Writes need the per-run token from /api/hello, which only this page can read
 (no CORS), plus a SameSite=Strict cookie with the same token, and a same-origin Origin when sent."""
 from __future__ import annotations
@@ -317,7 +317,7 @@ def static_version() -> str:
 # the views that list channels: the shipped demo channel stays out of them until it is used (status.shown)
 LISTS = {"/api/status", "/api/needs", "/api/upnext", "/api/calendar", "/api/analytics"}
 
-# what the public address answers without a session: the login page and what it needs
+# what is answered without a session: the login page and what it needs
 OPEN_PATHS = {"/login", "/auth/state", "/auth/login", "/auth/logout", "/static/login.css", "/static/login.js",
               "/static/favicon.svg", "/static/rocco-wave.png"}
 SESSION_CACHE = 60.0   # seconds a checked session is trusted before the database is asked again
@@ -325,14 +325,14 @@ SESSION_CACHE = 60.0   # seconds a checked session is trusted before the databas
 
 def make_handler(app: App):
     limiter = auth.Limiter()
-    sessions: dict[str, tuple[str, float]] = {}
+    sessions: dict[str, tuple[str, float]] = {}   # token -> (email, trusted until)
     sessions_lock = threading.Lock()
 
     has_account: list[bool] = []   # set once an account exists; accounts are never all removed in use
 
     def account_made() -> bool:
         """Does the studio have its first account yet? A database that can't answer counts as yes,
-        so a hiccup never locks this computer out of its own dashboard."""
+        so a hiccup never opens the dashboard without a sign-in."""
         if has_account:
             return True
         try:
@@ -365,18 +365,18 @@ def make_handler(app: App):
             return hit[0]
         try:
             with app.conn() as c:
-                email = auth.session_email(c, token)
+                found = auth.session(c, token)
         except Exception:  # noqa: BLE001 - no database answer means no entry
             log.exception("session check failed")
             return None
         with sessions_lock:
             if len(sessions) > 5000:
                 sessions.clear()
-            if email:
-                sessions[token] = (email, now + SESSION_CACHE)
+            if found:   # never trusted past the session's own end
+                sessions[token] = (found[0], now + min(SESSION_CACHE, found[1]))
             else:
                 sessions.pop(token, None)
-        return email
+        return found[0] if found else None
 
     def forget_sessions() -> None:
         with sessions_lock:
@@ -421,28 +421,31 @@ def make_handler(app: App):
             return host_ok(self.headers.get("Host") or "")
 
         def _who(self) -> str | None:
-            """The signed-in email on the public address, else None."""
+            """The signed-in email, else None."""
             return session_email(auth.token_from(self.headers.get("Cookie") or ""))
 
         def _host_ok(self) -> bool:
-            """localhost: open once the studio has an account; until then every page leads to making it
-            (the login page's first-account form). The public address: the login page, else a signed-in
-            session. Else 403."""
+            """A local or the public Host, else 403. Then: the login page and its files, or a signed-in
+            session. On this computer, while there is no account yet, every page leads to making it."""
             path = self.path.partition("?")[0]
-            if self._local():
-                if path in OPEN_PATHS or path in ("/auth/setup", "/setup") or account_made():
+            local = self._local()
+            if not local and not self._public():
+                self._error(403, "open this page at http://localhost (this machine only)")
+                return False
+            if path in OPEN_PATHS or self._who():
+                return True
+            # a platform's sign-in coming back: guarded by its one-time `state`, as on port 4021
+            if self.command == "GET" and CALLBACK_PATH.fullmatch(path):
+                return True
+            if local and not account_made():
+                if path in ("/auth/setup", "/setup"):
                     return True
                 if self._page(path) and not studio_used():   # never set up: the setup chat does it all
                     self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/setup", "Cache-Control": "no-store"})
                     return False
                 return self._to_login(path, "make the studio's account first",
                                       "open http://localhost:4020/login on this computer")
-            if self._public():
-                if path in OPEN_PATHS or self._who():
-                    return True
-                return self._to_login(path, "sign in first", "open the dashboard's address and sign in")
-            self._error(403, "open this page at http://localhost (this machine only)")
-            return False
+            return self._to_login(path, "sign in first", "open the dashboard and sign in")
 
         def _page(self, path: str) -> bool:
             return self.command in ("GET", "HEAD") and not path.startswith(("/api/", "/media/"))
@@ -473,7 +476,8 @@ def make_handler(app: App):
 
         def _client(self) -> str:
             """The visitor's address: Cloudflare's header through the tunnel, else the socket's."""
-            return (self.headers.get("CF-Connecting-IP") or self.client_address[0] or "").strip()[:64]
+            sent = self.headers.get("CF-Connecting-IP") if self._public() else None
+            return (sent or self.client_address[0] or "").strip()[:64]
 
         def _auth_state(self) -> None:
             try:
@@ -483,8 +487,14 @@ def make_handler(app: App):
                 log.exception("auth state")
                 return self._error(503, "the studio's database isn't ready", "./studio.sh up")
             url = os.environ.get("DASHBOARD_PUBLIC_URL") or ""
-            self._json({"ok": True, "users": users, "local": self._local(),
-                        "signed_in": bool(self._public() and self._who()), "public_url": url or None})
+            token = auth.token_from(self.headers.get("Cookie") or "")
+            found = None
+            if token:
+                with app.conn() as c:
+                    found = auth.session(c, token)
+            self._json({"ok": True, "users": users, "local": self._local(), "signed_in": bool(found),
+                        "email": found[0] if found else None,
+                        "expires_in": int(found[1]) if found else 0, "public_url": url or None})
 
         def _auth_post(self, path: str) -> None:
             """POST /auth/login, /auth/setup (first account, this computer only), /auth/logout."""
@@ -499,7 +509,8 @@ def make_handler(app: App):
                 except Exception:  # noqa: BLE001
                     log.exception("sign out")
                 forget_sessions()
-                return self._json({"ok": True}, extra={"Set-Cookie": auth.cookie("", max_age=0)})
+                return self._json({"ok": True}, extra={
+                    "Set-Cookie": auth.cookie("", max_age=0, secure=self._public())})
             try:
                 body = self._body(8 * 1024)
                 email, password = str(body.get("email") or ""), str(body.get("password") or "")
@@ -512,13 +523,17 @@ def make_handler(app: App):
                 try:
                     with app.write_conn() as c:
                         made = auth.first_user(c, email, password)
+                        token = auth.sign_in(c, made, password)   # making the account signs you in
                 except auth.AuthError as e:
                     return self._error(400, str(e), e.hint)
                 except Exception:  # noqa: BLE001
                     log.exception("first account")
                     return self._error(503, "the studio's database isn't ready", "./studio.sh up")
-                return self._json({"ok": True, "email": made})
-            keys = ("ip:" + self._client(), "email:" + email.strip().lower())
+                return self._json({"ok": True, "email": made},
+                                  extra={"Set-Cookie": auth.cookie(token, secure=self._public())})
+            # counted apart, so wrong tries on the public address never lock out this computer
+            where = "public " if self._public() else "local "
+            keys = (where + "ip:" + self._client(), where + "email:" + email.strip().lower())
             if limiter.blocked(*keys):
                 return self._error(429, "too many tries: wait 15 minutes and try again")
             try:
@@ -531,7 +546,7 @@ def make_handler(app: App):
                 limiter.fail(*keys)
                 return self._error(401, "wrong email or password")
             limiter.clear(*keys)
-            return self._json({"ok": True}, extra={"Set-Cookie": auth.cookie(token)})
+            return self._json({"ok": True}, extra={"Set-Cookie": auth.cookie(token, secure=self._public())})
 
         def _token_ok(self) -> bool:
             """The per-run token in the header and in the SameSite cookie, and no other site's Origin."""
@@ -779,7 +794,7 @@ def make_handler(app: App):
                     return self._connect(_connect_web(), "GET", path, query)
                 if path == "/api/hello":
                     return self._json({"token": app.token, "setup": "/setup?mode=channel",
-                                       "user": self._who() if self._public() else None},
+                                       "user": self._who()},
                                       extra={"Set-Cookie": f"rs_token={app.token}; Path=/; SameSite=Strict; HttpOnly"
                                                            + ("; Secure" if self._public() else "")})
                 if m := MEDIA.match(path):
@@ -1091,7 +1106,7 @@ def serve(settings: dict[str, Any], host: str = "0.0.0.0", port: int = 4020) -> 
     server = ThreadingHTTPServer((host, port), make_handler(app))
     server.daemon_threads = True
     callbacks = _serve_callbacks(host, int(os.environ.get("DASHBOARD_SIGNIN_PORT") or 4021))
-    log.info("dashboard on http://localhost:%s (this machine only, no login; writes need the page's key)", port)
+    log.info("dashboard on http://localhost:%s (this machine only; sign-in, writes need the page's key)", port)
     try:
         server.serve_forever()
     finally:
