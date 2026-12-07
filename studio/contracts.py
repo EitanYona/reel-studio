@@ -136,10 +136,11 @@ class Notifier(Protocol):
 
 
 class ProviderError(Exception):
-    """A provider failed. retryable=True means the job may run again."""
-    def __init__(self, message: str, retryable: bool = True):
+    """A provider failed. retryable=True means the job may run again. `hint`: what the person can do."""
+    def __init__(self, message: str, retryable: bool = True, hint: str = ""):
         super().__init__(message)
         self.retryable = retryable
+        self.hint = hint
 
 
 class Defer(Exception):

@@ -20,6 +20,7 @@ from studio import cli_tunnel
 from studio import cli_users
 from studio import cli_analytics
 from studio.cli_common import CliError, Out, Parser
+from studio.contracts import ProviderError
 
 log = logging.getLogger("studio.cli")
 
@@ -191,9 +192,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         log.debug("command failed", exc_info=True)
         text = str(exc).strip()
-        hint = ("is the stack running? ./studio.sh up" if "connect" in text.lower()
-                else "LOG_LEVEL=DEBUG shows the traceback")
-        out.emit(False, f"{type(exc).__name__}: {text.splitlines()[0] if text else ''}", hint)
+        first = text.splitlines()[0] if text else ""
+        stack_hint = "is the stack running? ./studio.sh up" if "connect" in text.lower() else ""
+        if isinstance(exc, ProviderError):  # written for people (the setup chat shows it as it is)
+            out.emit(False, first, exc.hint or stack_hint)
+            return 1
+        out.emit(False, f"{type(exc).__name__}: {first}", stack_hint or "LOG_LEVEL=DEBUG shows the traceback")
         return 1
     if rc:
         out.emit(False, out.data.pop("error", "") or "failed", out.data.pop("hint", ""))

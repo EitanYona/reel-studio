@@ -369,8 +369,21 @@ async function voiceFile(id) {           // the preloaded sample, or one made no
 // ---- background start of the studio ---------------------------------------------------------
 function startUp() {
   if (S.upJob || MODE !== "setup") return;
-  startJob("up", {}).then((id) => { S.upJob = id; }).catch(() => { S.upJob = null; });
+  startJob("up", {}).then((id) => {
+    S.upJob = id;
+    return waitJob(id).catch((e) => { if (S.upJob === id) { S.upJob = null; upFailed(e); } });
+  }).catch((e) => { S.upJob = null; upFailed(e); });
 }
+// A failed background start is said at once, on whatever screen is up (the last step shows its own).
+function upFailed(e) {
+  clearUpFailed();
+  if (S.screen === "finish") return;
+  const box = errBox(document.body, { error: `The studio didn't start: ${(e && (e.error || e.message)) || "no reason given"}`,
+    hint: (e && e.hint) || "You can go on; it is tried again at the last step." },
+    [["Try again", startUp], ["Close", () => {}]]);
+  box.classList.add("upfail");
+}
+function clearUpFailed() { document.querySelectorAll(".upfail").forEach((n) => n.remove()); }
 async function init(llm) {
   if (S.initDone === llm) return;
   await quick("init", { llm });
@@ -1625,6 +1638,7 @@ SCREENS.finish = () => {
           if (S.upJob) { try { await work(holder, "Finishing the first start", null, null, { job: S.upJob }); } catch (_) { /* started again below */ } }
           S.upJob = null; S.upStale = false;
         }
+        clearUpFailed();
         if (!S.upJob) S.upJob = await startJob("up", {});
         try { await work(holder, "Starting the studio", null, null, { job: S.upJob, sub: "Building and starting the services." }); } catch (e) { S.upJob = null; throw e; }
         await work(holder, "Switching your channel on", "channel_on", { slug: S.slug });
