@@ -373,6 +373,7 @@ def make_handler(app: App):
                 return self._static(path[len("/static/"):])
             if path == "/api/hello":
                 return self._json({"token": app.token, "fake": app.fake, "finished": app.finished(),
+                                   "ssh": actions.ssh_forward(actions.dashboard_port(ROOT)),
                                    "dashboard": self._dashboard(),
                                    "waiting": app.gate.waiting(), **app.gate.state(self._token())})
             if path == "/api/term/read":
@@ -463,7 +464,12 @@ def make_handler(app: App):
             return self._json({"error": "not found"}, 404)
 
         def _dashboard(self) -> str:
-            name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]   # the cookie's host name
+            """Its address on the creator's domain when it has one (works from anywhere), else next to
+            this page's host name (the cookie's host name)."""
+            public = actions.dashboard_public_url(ROOT)
+            if public:
+                return public
+            name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
             return "http://%s:%s" % (name, actions.dashboard_port(ROOT))
 
         def _redirect(self, url: str) -> None:
@@ -514,6 +520,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if app.fake:
         print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
     print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)
+    if forward := actions.ssh_forward(str(args.port), actions.dashboard_port(ROOT)):
+        print(f"This is a server: on your own computer run\n  {forward}\nthen open {url} there "
+              "(the same command opens the dashboard when setup ends).", file=sys.stderr)
     if telemetry.enabled(ROOT / ".env"):
         print("Reel Studio sends anonymous usage counts (docs/telemetry.md). "
               "Turn them off: STUDIO_TELEMETRY=0 ./setup.sh", file=sys.stderr)

@@ -2152,6 +2152,7 @@ SCREENS.congrats = () => {
   renderSide("none");
   try { localStorage.removeItem(SAVE_KEY); } catch (_) { /* nothing kept */ }
   const finish = async (hash) => {
+    if (!(await reachable(S.dashboard))) return cantReach(() => finish(hash));   // setup stays up meanwhile
     try { await post("/api/finish", { setup: MODE === "setup" }); } catch (_) { /* already stopped */ }
     if (MODE === "setup") S.left = true;
     location.replace(S.dashboard + "/" + (hash || ""));   // replace: Back from the floor doesn't return here
@@ -2203,6 +2204,24 @@ SCREENS.congrats = () => {
   renderSide("phone");
   [["30%", "34%", 1600], ["52%", "30%", 3200]].forEach(([l, t, ms]) => setTimeout(() => { if (S.screen === "congrats" && wrap.isConnected) wrap.prepend(confetti(l, t)); }, ms));
 };
+
+// Can this browser open the dashboard? Not when the studio runs on a server and only setup's port was
+// brought over SSH: then the page says how to bring the dashboard's port too, and tries again.
+async function reachable(url) {
+  if (S.fake) return true;
+  try {
+    await fetch(url + "/", { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return true;
+  } catch (_) { return false; }
+}
+function cantReach(retry) {
+  const where = $("main").querySelector(".cgcol") || $("main");
+  where.querySelectorAll(".err").forEach((n) => n.remove());
+  errBox(where, { error: `Your browser can't open ${S.dashboard} yet`,
+    hint: "Your studio runs on a server. On your own computer, run this in a new terminal and leave it open, then try again.",
+    command: S.ssh || `ssh -L ${S.dashboard.split(":").pop()}:localhost:${S.dashboard.split(":").pop()} <you>@<your server>` },
+  [["Try again", retry]]);
+}
 
 // Finish later: answers stay in this browser; ./setup.sh picks them up again.
 function finishLater() {
@@ -2291,6 +2310,7 @@ window.addEventListener("pageshow", (e) => { if (e.persisted && S.left) location
     S.token = h.token;
     S.fake = !!h.fake;
     S.dashboard = h.dashboard || S.dashboard;
+    S.ssh = h.ssh || "";
     if (h.finished && MODE === "setup") { location.replace(S.dashboard + "/#/floor"); return; }   // setup is over
     track("$pageview", { path: "/", mode: MODE });
     document.addEventListener("click", (e) => {
