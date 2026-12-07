@@ -60,6 +60,15 @@ def test_create_refuses_kokoro_for_hebrew(repo, capsys, monkeypatch):
     assert data["ending_lines"] == ending.default_lines("he")
 
 
+def test_create_update_to_another_language_drops_the_old_research(repo, capsys, monkeypatch):
+    provider(monkeypatch, "fake")
+    assert create(capsys)[0] == 0
+    research = next(repo.rglob("c/channel.yaml")).parent / topics.RESEARCH_FILE
+    research.write_text("english research")
+    assert create(capsys, "--update")[0] == 0 and research.exists()
+    assert create(capsys, "--language", "he", "--update")[0] == 0 and not research.exists()
+
+
 def test_changing_the_language_or_voice_keeps_them_consistent(repo, capsys, monkeypatch):
     provider(monkeypatch, "kokoro")
     assert create(capsys, "--ending", "follow")[0] == 0
@@ -161,6 +170,9 @@ def test_doctor_and_channel_on_refuse_a_voice_that_cannot_speak(tmp_path, monkey
     provider(monkeypatch, "fake")
     assert create(capsys, "--language", "he", "--voice", "af_heart")[0] == 0
     provider(monkeypatch, "kokoro")                                       # a channel from before the rule
+    checks = {c["name"]: c for c in run(capsys, "doctor")[1]["checks"]}
+    assert checks["voice language: c"]["warning"]                         # off: `up` is not held back
+    conn.execute("insert into channels (slug, enabled) values ('c', true) on conflict (slug) do update set enabled = true")
     checks = {c["name"]: c for c in run(capsys, "doctor")[1]["checks"]}
     assert checks["voice language: c"]["ok"] is False and "Hebrew" in checks["voice language: c"]["detail"]
     rc, data = run(capsys, "channel", "on", "c")

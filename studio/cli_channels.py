@@ -188,6 +188,9 @@ def cmd_channel_create(args, out: Out) -> int:
                                          ending=new_ending, website=site)
     except skills.SkillError as e:
         raise CliError(str(e), e.hint) from None
+    if existed and languages.code(prev.get("language")) != languages.code(args.language):
+        from studio import topics          # the research was for the old language's audience
+        (dest / topics.RESEARCH_FILE).unlink(missing_ok=True)
     look = config.load_channel(dest / "channel.yaml").get("look")
     uses = isinstance(look, dict) and look.get("skill")
     from studio import ending
