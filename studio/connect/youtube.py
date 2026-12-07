@@ -1,7 +1,8 @@
 """YouTube (Data API v3) with the user's own Desktop-app OAuth client, PKCE S256.
 
-Upload: resumable `videos.insert` as private with `status.publishAt` (YouTube publishes it itself, so
-a sleeping machine doesn't miss the slot), then `thumbnails.set` once processing succeeded.
+Upload: at the slot, resumable `videos.insert` as public (owner 2026-12-07: never schedule on YouTube,
+upload at the right time, so a move is only our own calendar and needs no edit permission), then
+`thumbnails.set` once processing succeeded.
 """
 from __future__ import annotations
 
@@ -132,7 +133,7 @@ def _status(slot: datetime, now: datetime, ai: bool, s: dict[str, Any] | None = 
     st: dict[str, Any] = {"selfDeclaredMadeForKids": bool(s.get("made_for_kids", False)), "containsSyntheticMedia": ai}
     if s.get("privacy") in ("unlisted", "private"):      # `post settings --privacy`: never goes public by itself
         st["privacyStatus"] = s["privacy"]
-    elif slot - now > timedelta(minutes=2):
+    elif s.get("publish_at") and slot - now > timedelta(minutes=2):   # held under the old rule: keep it held
         st.update(privacyStatus="private", publishAt=iso(slot))
     else:
         st["privacyStatus"] = "public"
@@ -144,6 +145,8 @@ def step(http: httpx.Client, t: dict[str, Any], secret: dict[str, Any], req, slo
     s = dict(t.get("settings") or {})
     ai = bool(s.get("ai_disclosure", True))
     if not t.get("remote_id"):
+        if now < slot - timedelta(minutes=1):        # uploaded at its time, never scheduled on YouTube
+            return {"status": "queued", "run_after": slot - timedelta(minutes=1), "settings": s}
         size = req.video.stat().st_size
         body = {"snippet": {"title": (s.get("title") or req.title)[:100],
                             "description": (s.get("caption") or req.caption)[:5000],

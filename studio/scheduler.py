@@ -272,8 +272,9 @@ def held(conn: psycopg.Connection, row: dict[str, Any], now: datetime | None = N
     if conn.execute("select to_regclass('post_targets') as t").fetchone()["t"] is None:
         return []
     return [r["platform"] for r in conn.execute(
-        "select platform from post_targets where post_id = %s and status = 'scheduled'"
-        " and settings->>'publish_at' is not null order by id", (row["id"],))]
+        "select platform from post_targets where post_id = %s and ((status = 'scheduled'"
+        " and settings->>'publish_at' is not null) or (status = 'queued' and remote_id is null))"
+        " order by id", (row["id"],))]   # not uploaded yet: it goes at the post's time (2026-12-07)
 
 
 def _need_movable(conn: psycopg.Connection, row: dict[str, Any], now: datetime) -> list[str]:

@@ -139,23 +139,28 @@ The story's publish job hands a post to Direct Connect **six hours before its ti
 
 | Platform | At handoff | At the slot |
 |---|---|---|
-| YouTube | Resumable upload as private with `publishAt`; custom thumbnail once processing succeeded | YouTube publishes it itself |
-| Facebook | Reels start → upload → finish with `video_state=SCHEDULED` + `scheduled_publish_time`; cover via `/thumbnails` | Facebook publishes it itself |
+| YouTube | nothing | Resumable upload as public; custom thumbnail once processing succeeded |
+| Facebook | nothing | Reels start → upload → finish with `video_state=PUBLISHED`; cover via `/thumbnails` |
 | Instagram | Container built and the video uploaded (at most 23 hours ahead: containers expire after 24) | `media_publish`, after checking `content_publishing_limit` |
 | TikTok | nothing | `creator_info`, then upload (`FILE_UPLOAD`) and publish |
 
-For Instagram and TikTok reel-studio itself must be running at the slot: the publish job waits
-(`Defer`) until the next step is due and comes back. A post that is late by more than
-`publish.late_minutes` (stack was down) gets a new slot. YouTube and Facebook go out even if the
-machine sleeps.
+We post every video ourselves at its time; nothing is scheduled on a platform (owner 2026-12-07:
+moving a post is then only our own calendar, and YouTube needs no edit permission for it).
+reel-studio itself must be running at the slot: the publish job waits (`Defer`) until the next
+step is due and comes back. A post that is late by more than `publish.late_minutes` (stack was
+down) gets a new slot.
 
-Until every platform is done the post stays `scheduled`, so `post move` still works: YouTube follows
-the new time (`videos.update`); Facebook is asked for it too (not documented for Reels, best effort:
+Until every platform is done the post stays `scheduled`, so `post move` still works. A platform
+that does not have the video yet simply goes at the new time. A video uploaded before 2026-12-07
+and still held by YouTube follows the new time (`videos.update`, which needs the
+`youtube.force-ssl` scope; a 403 `insufficientPermissions` means: change it in YouTube Studio);
+a held Facebook Reel is asked for it too (not documented for Reels, best effort:
 the target's `move_error` keeps Facebook's answer when it kept the old time). `post unschedule` after the handoff does not pull
 back a video YouTube or Facebook already hold for their time.
 
 After the post is `handed`, `post move`, `post now` and `post undo` still work while a platform
-holds it for its time (`scheduler.held`): the command asks that platform first (YouTube: a new
+holds it for its time or has not received it yet (`scheduler.held`). A platform without the video
+needs no call; one holding it is asked first (YouTube: a new
 `publishAt`, or public at once for `post now`; Facebook: a new time, at least 10 minutes ahead) and
 changes the post's time here only when at least one platform took it. A platform that kept the old
 time is named in the answer; when none could, nothing changes and the command says why.
