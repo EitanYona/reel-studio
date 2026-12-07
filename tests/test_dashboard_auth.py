@@ -222,6 +222,26 @@ def test_a_new_studio_goes_to_the_setup_chat(server, conn, monkeypatch):  # noqa
 
 
 @needs_db
+def test_a_new_account_with_no_channel_goes_to_the_first_channel_chat(server, conn, monkeypatch):  # noqa: F811
+    """Signed in with only the demo (even used): the dashboard opens the setup chat's first-channel step,
+    once, so skipping it lands on the dashboard. With a channel of its own, or in public, never."""
+    from studio.dashboard import server as S
+    conn.execute("delete from ui_state where key = %s", (S.FIRST_CHANNEL_KEY,))
+    monkeypatch.setattr(S.App, "channels", lambda self, fresh=False: {"demo": {"slug": "demo", "enabled": True}})
+    monkeypatch.setattr(S.App, "host", lambda self, m, p, body=None, timeout=620.0: {"ok": True, "port": 4019})
+    local = "localhost:4020"
+    code, hdrs, _ = call(server, "/auth/setup", host=local, method="POST", body={"email": "o@example.com", "password": PW})
+    mine = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+    assert call(server, "/", headers=mine)[0] == 200                   # the public address: the dashboard
+    code, hdrs, _ = call(server, "/", host=local, headers=mine)
+    assert code == 303 and hdrs["Location"] == "http://localhost:4019/?mode=channel"
+    assert call(server, "/", host=local, headers=mine)[0] == 200       # offered once
+    conn.execute("delete from ui_state where key = %s", (S.FIRST_CHANNEL_KEY,))
+    monkeypatch.setattr(S.App, "channels", lambda self, fresh=False: {"mine": {"slug": "mine", "enabled": True}})
+    assert call(server, "/", host=local, headers=mine)[0] == 200       # a channel of its own: no chat
+
+
+@needs_db
 def test_a_studio_with_channels_but_no_account_asks_for_one(server, conn, monkeypatch):  # noqa: F811
     from studio.dashboard import server as S
     monkeypatch.setattr(S.App, "channels", lambda self, fresh=False: {"mine": {"slug": "mine", "enabled": False}})

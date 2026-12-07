@@ -319,6 +319,7 @@ LISTS = {"/api/status", "/api/needs", "/api/upnext", "/api/calendar", "/api/anal
 OPEN_PATHS = {"/login", "/auth/state", "/auth/login", "/auth/logout", "/static/login.css", "/static/login.js",
               "/static/favicon.svg", "/static/rocco-wave.png"}
 SESSION_CACHE = 60.0   # seconds a checked session is trusted before the database is asked again
+FIRST_CHANNEL_KEY = "first_channel_offered"   # ui_state: the first-channel chat was opened after sign-in
 
 
 def make_handler(app: App):
@@ -462,15 +463,46 @@ def make_handler(app: App):
             and go there. Without the helper, a studio with no account goes to its first-account form."""
             if not self._local():
                 return self._error(403, "the setup chat runs on the studio computer")
-            res = app.host("POST", "/v1/setup", timeout=20)
-            if res.get("ok") and isinstance(res.get("port"), int):
-                name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0] or "localhost"
-                where = f"http://{name}:{res['port']}/" + ("?mode=channel" if mode == "channel" else "")
+            where = self._chat_at(mode)
+            if where:
                 return self._send(303, b"", "text/plain; charset=utf-8", {"Location": where, "Cache-Control": "no-store"})
             if not account_made():
                 return self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/login", "Cache-Control": "no-store"})
             msg = "The setup chat can't be started from here. On the studio computer, run ./setup.sh in the reel-studio folder.\n"
             return self._send(503, msg.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+
+        def _chat_at(self, mode: str) -> str | None:
+            """Start the setup chat through the channel helper; its address, or None without a helper."""
+            res = app.host("POST", "/v1/setup", timeout=20)
+            if not (res.get("ok") and isinstance(res.get("port"), int)):
+                return None
+            name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0] or "localhost"
+            return f"http://{name}:{res['port']}/" + ("?mode=channel" if mode == "channel" else "")
+
+        def _first_channel_chat(self) -> str | None:
+            """Signed in on this computer with no channel of its own yet (the demo doesn't count, even
+            used): the setup chat's first-channel step, once per studio, so every new account starts
+            with onboarding. None when it was offered already, or the chat can't start here."""
+            if not self._local() or any(s != status.DEMO for s in app.channels()):
+                return None
+            try:
+                with app.conn() as c:
+                    row = c.execute("select 1 from ui_state where key = %s", (FIRST_CHANNEL_KEY,)).fetchone()
+            except Exception:  # noqa: BLE001
+                log.exception("first channel check failed")
+                return None
+            if row:
+                return None
+            where = self._chat_at("channel")
+            if where:   # offered once: skipping the chat comes back to the dashboard, not here again
+                try:
+                    from studio import cli_floor
+                    with app.write_conn() as c:
+                        cli_floor.ui_set(c, FIRST_CHANNEL_KEY, True)
+                except Exception:  # noqa: BLE001
+                    log.exception("first channel mark failed")
+                    return None
+            return where
 
         def _client(self) -> str:
             """The visitor's address: Cloudflare's header through the tunnel, else the socket's."""
@@ -785,6 +817,9 @@ def make_handler(app: App):
                 if path == "/setup":
                     return self._setup_chat(q.get("mode") or "")
                 if path in ("/", "/index.html"):
+                    if where := self._first_channel_chat():
+                        return self._send(303, b"", "text/plain; charset=utf-8",
+                                          {"Location": where, "Cache-Control": "no-store"})
                     return self._static("index.html")
                 if path.startswith("/static/"):
                     return self._static(path[len("/static/"):])

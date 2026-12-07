@@ -17,6 +17,13 @@ to `/setup`, which starts the setup chat with Rocco on this computer (through th
 `./setup.sh` makes the account in its chat; when the stack already runs, the chat saves it at once.
 The dashboard's *New channel* links go through `/setup?mode=channel` the same way.
 
+**First channel after sign-in.** Signed in on this computer with no channel of its own yet (the demo
+doesn't count, even after it made a video), the dashboard opens the setup chat's first-channel step
+(`/setup?mode=channel`) instead of the empty page. This covers an account made on the dashboard after a
+scripted `./setup.sh --yes`, which skips the chat. It happens once per studio (`ui_state` key
+`first_channel_offered`), so closing the chat and coming back lands on the dashboard. Without the channel
+helper, or on the public address, the dashboard opens as usual.
+
 **The demo channel.** The shipped sample channel (`channels/demo`, *Tiny Facts*) is not listed while it
 is off and has made no videos, so a new studio shows only the channels you made. Turn it on with
 `./studio.sh channel on demo` to try it; from then on it is listed like any other.
