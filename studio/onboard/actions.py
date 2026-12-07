@@ -4,8 +4,9 @@ Claude Code in a Terminal). Anything else is refused with ValueError, so nothing
 reaches a shell. No Claude token is ever captured by the chat: the user logs in to their own
 `claude`, and `auth claude-code` only reports whether that login works. One exception: a channel
 whose videos a skill makes runs `claude` inside the agent workers, which that login can't reach, so
-the skill screen asks for a `claude setup-token` token, typed only into `./studio.sh auth claude`'s
-hidden prompt in a terminal (TERMINAL_AUTH["claude"]) and kept in .env."""
+they need a token of their own, kept in .env. The Claude step makes it once for every install (owner
+2026-12-07): `./studio.sh auth claude --create` runs the user's own `claude setup-token` in a
+terminal (TERMINAL_AUTH["claude_new"]) and saves the token itself; the chat never sees it."""
 from __future__ import annotations
 
 import json
@@ -246,6 +247,8 @@ def skill_source(v: str) -> str:
 TERMINAL_AUTH = {
     # only for a channel whose videos a skill makes: the agent workers need a token of their own
     "claude": (["auth", "claude"], "CLAUDE_CODE_OAUTH_TOKEN", "Claude token (from `claude setup-token`)"),
+    # the same token, made by `claude setup-token` in the terminal and saved without a paste
+    "claude_new": (["auth", "claude", "--create"], "CLAUDE_CODE_OAUTH_TOKEN", "Claude sign-in"),
     "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
     "postiz": (["auth", "postiz"], "POSTIZ_API_KEY", "Postiz API key"),
@@ -289,8 +292,10 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
         if sys.stdin is not None and sys.stdin.isatty():
             with _terminal_lock:
                 note(f"Waiting for your {words} in the Terminal")
-                sys.stderr.write(f"\n=== Rocco needs your {words}. Paste it below and press Enter "
-                                 "(it stays hidden, and never goes to the browser) ===\n")
+                sys.stderr.write(f"\n=== Rocco needs your {words}. " + (
+                    "Approve it in the browser that opens; the token is saved here by itself ===\n"
+                    if which == "claude_new" else
+                    "Paste it below and press Enter (it stays hidden, and never goes to the browser) ===\n"))
                 sys.stderr.flush()
                 _front_terminal()
                 rc = subprocess.run(argv, cwd=str(root), check=False).returncode
@@ -299,7 +304,8 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
                 # The command's own words (e.g. Anthropic's "invalid x-api-key") are in the Terminal: its
                 # output can't be captured without taking the terminal away from the hidden prompt.
                 return {"ok": False, "refused": True, "error": f"the {words} was not saved",
-                        "hint": "the Terminal says why. Copy the whole key again and try once more."}
+                        "hint": "the Terminal says why. " + ("Try once more." if which == "claude_new"
+                                         else "Copy the whole key again and try once more.")}
             return {"ok": True, "where": "this terminal"}
         env_file = root / ".env"
         before = env_file.stat().st_mtime if env_file.is_file() else 0.0
@@ -309,7 +315,8 @@ def terminal_auth(root: Path, which: str, extra: List[str]) -> Callable[[Callabl
             subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
                             "-e", 'tell application "Terminal" to activate'],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            note(f"Opened a Terminal window: paste your {words} there")
+            note("Opened a Terminal window: approve the Claude sign-in in the browser" if which == "claude_new"
+                 else f"Opened a Terminal window: paste your {words} there")
         else:
             note(f"Waiting for your {words}: run the command below in a terminal")
         deadline = time.time() + TERMINAL_WAIT

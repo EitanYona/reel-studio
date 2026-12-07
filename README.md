@@ -91,7 +91,7 @@ docker compose cp orchestrator:/data/stories ./out
 | `LLM_PROVIDER` | Needs | Notes |
 |---|---|---|
 | `anthropic` | `ANTHROPIC_API_KEY` | Calls the Anthropic API directly. Fastest; billed per token. |
-| `claude-code` | `CLAUDE_CODE_OAUTH_TOKEN` | Runs `claude -p` (Claude Code, bundled in the image) on your Claude plan. Create the token once with `claude setup-token`. The `$` in `studio status` is then a usage gauge, not money. |
+| `claude-code` | `CLAUDE_CODE_OAUTH_TOKEN` | Runs `claude -p` (Claude Code, bundled in the image) on your Claude plan. Sign in once with `./studio.sh auth claude --create` (setup does it; no copy and paste). The `$` in `studio status` is then a usage gauge, not money. |
 | `fake` | nothing | Canned script, for a first run. |
 
 Details, cost table and how the `claude -p` call is locked down: [docs/providers/llm.md](docs/providers/llm.md).

@@ -20,8 +20,8 @@ checked parameters; nothing from the page reaches a shell. No key is ever typed 
 and the Telegram bot token are asked by `./studio.sh auth ...`'s hidden prompt in the terminal
 (actions.key_in_terminal). The page never captures a Claude token: the user logs in to their own
 `claude` and `auth claude-code` only reports whether that login works. A skill channel's agent workers
-can't use that login, so for them the skill screen asks for a `claude setup-token` token the same way
-as an API key: in the terminal's hidden prompt (`./studio.sh auth claude`), saved in .env.
+can't use that login, so the Claude step also runs `./studio.sh auth claude --create` in the terminal:
+the user's own `claude setup-token`, approved once in the browser, its token saved in .env by the CLI.
 It listens on 127.0.0.1 only and refuses requests whose Host is not localhost (DNS rebinding).
 Once the studio has an account, running anything needs a signed-in session (onboard/signin.py).
 

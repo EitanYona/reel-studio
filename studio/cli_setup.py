@@ -248,6 +248,13 @@ def _read_claude_token(args) -> str:
     raise AssertionError("unreachable")
 
 
+def _create_claude_token(out: Out) -> str:
+    """`auth claude --create` reaching the container: it runs on the host (./studio.sh routes it to
+    studio.hostcli, studio/claudetoken.py), where the browser and the user's own `claude` are."""
+    raise CliError("making the Claude token runs on your computer, not here",
+                   "run ./studio.sh auth claude --create in a terminal")
+
+
 def _need_env(path) -> dict[str, str]:
     if not path.is_file():
         raise CliError(f"no {path} yet", "run ./studio.sh init first")
@@ -430,7 +437,7 @@ def cmd_auth(args, out: Out) -> int:
     if which == "unset":
         return _unset_key(args, out, path, env)
     if which == "claude":
-        tok = _read_claude_token(args)
+        tok = _create_claude_token(out) if getattr(args, "create", False) else _read_claude_token(args)
         return _save(out, path, {"CLAUDE_CODE_OAUTH_TOKEN": tok, "LLM_PROVIDER": "claude-code"},
                      ("CLAUDE_CODE_OAUTH_TOKEN",))
     if which == "key":
@@ -686,9 +693,13 @@ def add_parsers(sub, leaf) -> None:
                            "variable instead of a prompt (scripts, CI)")
         return a
 
-    auth_leaf("claude", "Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code",
-              "Kept for installs that already use a token. New installs need none: log in with `claude` on "
-              "this computer (./studio.sh auth claude-code checks it) and ./studio.sh up runs Claude Code here.")
+    a = auth_leaf("claude", "Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code",
+                  "The agent workers' own Claude login, needed by channels whose videos a skill makes. "
+                  "--create runs your own `claude setup-token` here (one approval in the browser) and saves "
+                  "the token it prints, checked first; the setup chat does this once. Without --create, "
+                  "paste a token from `claude setup-token` at the hidden prompt.")
+    a.add_argument("--create", action="store_true",
+                   help="make the token with `claude setup-token` in this terminal and save it (no paste)")
     auth_leaf("key", "Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic",
               "Create a key at https://console.anthropic.com/settings/keys. The key is checked with Anthropic "
               "(GET /v1/models) before it is saved; a refused key is not saved (in a terminal it asks again).")

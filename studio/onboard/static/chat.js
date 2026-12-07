@@ -507,6 +507,12 @@ async function checkMac(checks, btn, installError) {
   }
 }
 function helloNext() {
+  if (S.secrets.CLAUDE_CODE_OAUTH_TOKEN) {      // signed in before: nothing to do at the Claude step
+    S.ans.claude = "Claude Code";
+    S.initDone = "claude-code";
+    startUp();
+    return go("channel");
+  }
   if (S.secrets.ANTHROPIC_API_KEY) {            // connected before: nothing to do at the Claude step
     S.ans.claude = "API key";
     S.initDone = "anthropic";
@@ -620,7 +626,7 @@ SCREENS.claude = () => {
   const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this computer.",
     body: [el("div", { class: "opts" },
       opt("code", "Use my Claude Code", S.claudeCode
-        ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
+        ? "Uses your Claude plan. You approve one sign-in in your browser; I never see the token."
         : "Its install didn't finish. I'll try again, then you log in with your Claude plan.",
         "Recommended", false),
       opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
@@ -649,6 +655,21 @@ async function useClaudeCode(holder) {
   try {
     await work(holder, "Getting the studio ready", "init", { llm: "claude-code" }, { sub: "The first time takes a minute." });
     S.initDone = "claude-code";
+    // One sign-in covers everything (owner 2026-12-07): `claude setup-token` runs in the Terminal, the user
+    // approves it in the browser, and the token is saved in .env by the CLI. The video workers of a skill
+    // channel need it, and with it every Claude job works. The page never sees the token.
+    if (!S.secrets.CLAUDE_CODE_OAUTH_TOKEN) {
+      try {
+        await work(holder, "Sign in to Claude in your browser", "key_in_terminal", { which: "claude_new" },
+          { sub: "Approve it once; I save the token myself" });
+        if (!live(gen)) return;
+        S.secrets.CLAUDE_CODE_OAUTH_TOKEN = true;
+      } catch (_) {
+        if (!live(gen)) return;                       // no token: Claude Code on this computer still works
+        holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
+      }
+    }
+    if (S.secrets.CLAUDE_CODE_OAUTH_TOKEN) { S.ans.claude = "Claude Code"; startUp(); return go("channel"); }
     for (let i = 0; i < 40 && live(gen); i++) {
       const r = await work(holder, i ? "Checking again" : "Asking your Claude Code for one word", "claude_check", {});
       if (!live(gen)) return;
@@ -1084,26 +1105,23 @@ SCREENS.skillok = () => {
     else if (checks.some((c) => c.name === "agent_login" && !c.ok)) {
       // The video workers run the skill with `claude` inside their own container: your Claude Code login on
       // this computer can't reach them, so they need a token of their own, saved in .env (it survives restarts).
-      // It goes in through the Terminal's hidden prompt, never through this page.
-      const tokenCmd = el("div", {}, copyRow("claude setup-token"));
-      quick("terminal_info", {}).then((t) => tokenCmd.replaceChildren(copyRow(`${t.claude} setup-token`))).catch(() => {});
+      // `claude setup-token` makes it in the Terminal and the CLI saves it: the token never reaches this page.
       holder.append(el("div", { class: "tip" }, el("b", {}, "ONE MORE STEP"),
-        `The video workers need a Claude token of their own. In a terminal ${SSH_FIRST} run this:`,
-        tokenCmd, "Copy the whole token it prints (it starts with sk-ant-oat01- and may wrap over two lines), then paste it in the Terminal."));
-      const paste = async () => {
+        "The video workers need their own Claude sign-in. Press the button and approve it in your browser; I save it myself."));
+      const signIn = async () => {
         holder.querySelectorAll(".err").forEach((n) => n.remove());
-        setPrimary("Waiting for the token…", null, true);
+        setPrimary("Waiting for the sign-in…", null, true);
         try {
-          await work(holder, "Waiting for the Terminal…", "key_in_terminal", { which: "claude" },
-            { sub: "Paste the token there; it stays hidden" });
+          await work(holder, "Sign in to Claude in your browser", "key_in_terminal", { which: "claude_new" },
+            { sub: "Approve it once; I save the token myself" });
           if (live(gen)) SCREENS.skillok();
         } catch (e) {
           if (!live(gen)) return;
           errBox(holder, e, [["Check again", () => SCREENS.skillok()]]);
-          setPrimary("Paste the token in the Terminal", paste);
+          setPrimary("Sign in to Claude", signIn);
         }
       };
-      setPrimary("Paste the token in the Terminal", paste);
+      setPrimary("Sign in to Claude", signIn);
     }
     else setPrimary("Check again", () => SCREENS.skillok());
   })();

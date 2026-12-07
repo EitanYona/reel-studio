@@ -47,7 +47,7 @@ git clone <this repo> reel-studio && cd reel-studio
 
 `setup.sh` is a guided wrapper over `./studio.sh`. It [installs what is missing](#what-setup-installs), asks the questions below, then runs `./studio.sh init` (which generates every password and URL) and `./studio.sh auth ...` for each secret. At the end it starts the stack and sets up your first channel, so the first video starts during setup. Choose with the arrow keys and Enter, or press an option's number. The first option is the default. Long steps show a spinner; their full output goes to `.setup-logs/`.
 
-**Connecting Claude.** With a Claude subscription and Claude Code installed on this machine, pick *Sign in with the browser*: setup runs `claude setup-token`, you approve in the browser, and setup reads the token from its output and saves it. You don't copy anything. Afterwards setup clears the screen and the scrollback, so the token is not left on screen. Without Claude Code here (or if you prefer), pick *Paste a token*: run `claude setup-token` wherever you use Claude Code and paste the token. The prompt shows a dot for each character so you can see the paste arrived. Press Enter once to finish. A token wrapped over two lines is fine, and a value with the wrong prefix (an API key where a token belongs) is refused and asked again.
+**Connecting Claude.** With a Claude subscription and Claude Code installed on this machine, pick *Use my Claude Code*: setup runs `./studio.sh auth claude --create` in the Terminal, which runs your own `claude setup-token`. You approve once in the browser, and the token is saved in `.env` without a copy or paste (the terminal shows it as `sk-ant-oat01-…`). That one sign-in covers every channel, including channels whose videos your own skill makes. Without Claude Code here (or if you prefer), run `claude setup-token` wherever you use Claude Code and paste the token into `./studio.sh auth claude`. The prompt shows a dot for each character so you can see the paste arrived. Press Enter once to finish. A token wrapped over two lines is fine, and a value with the wrong prefix (an API key where a token belongs) is refused and asked again.
 
 Esc (or the left arrow) goes back one question, in the menus and in the typed answers; the screen is redrawn from there. Ctrl-C quits.
 
@@ -84,7 +84,7 @@ You can also skip `setup.sh` and run the same steps yourself:
 
 ```sh
 ./studio.sh init                 # writes .env (mode 600), tells you which secrets are missing
-./studio.sh auth claude          # paste the token from `claude setup-token` (hidden)
+./studio.sh auth claude --create # sign in once in the browser; the token is saved for you
 ./studio.sh up                   # build, start, wait for doctor
 ```
 

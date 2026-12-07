@@ -354,7 +354,7 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
              "detail": ("the agent workers have a Claude login (a token or an API key in .env)" if login else
                         "the agent workers need a Claude token of their own: your `claude` login on this computer"
                         " can't run a skill"),
-             "fix": "" if login else "run `claude setup-token` on your computer, then ./studio.sh auth claude"},
+             "fix": "" if login else "run ./studio.sh auth claude --create in a terminal"},
             {"name": "format", "ok": True, "required": False, "detail": "9:16, under 60 seconds", "fix": ""},
             {"name": "follows_folder", "ok": True, "required": False,
              "detail": "Follows the folder: edit the skill, the next video uses it", "fix": ""}]}
@@ -425,6 +425,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     if name == "key_in_terminal":
         if p.get("which") in ("meta", "youtube", "tiktok", "claude"):
             CONNECT["app"].add(p["which"])
+        if p.get("which") == "claude_new":
+            CONNECT["app"].add("claude")
         return {"ok": True, "where": "this terminal"}
     if name == "connect_check":
         return _connect_check(str(p.get("platform")))

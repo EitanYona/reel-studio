@@ -25,7 +25,7 @@ channel), an agent starts it first with `./setup.sh --gui` and sends the user to
 | What does this machine have? | `./studio.sh detect --json` |
 | First setup, in the browser | `./setup.sh` (chat with Rocco; `--terminal` for the old flow, `python3 -m studio.onboard --fake` to try it without installing) |
 | First install (writes `.env`, starts the stack) | `./studio.sh init --llm claude-code --json` |
-| Connect Claude (user runs it in a terminal) | `./studio.sh auth claude-code --json` (is the user's own `claude` login usable; no token is read or stored) or `./studio.sh auth key` (checked with Anthropic before saving; `auth check anthropic --json` re-checks); older installs: `auth claude` |
+| Connect Claude (user runs it in a terminal) | `./studio.sh auth claude --create` (runs the user's own `claude setup-token`, one approval in the browser, saves the token itself; skill channels' agent workers need it, and the setup chat does it at the Claude step), `./studio.sh auth claude-code --json` (is the user's own `claude` login usable) or `./studio.sh auth key` (checked with Anthropic before saving; `auth check anthropic --json` re-checks) |
 | Start / stop the stack | `./studio.sh up --json` / `./studio.sh down --json` |
 | Is everything working? | `./studio.sh doctor --json` (each failed check has a `fix`) |
 | New channel from a niche | `./studio.sh channel create <slug> --niche "..." --audience "..." --format shorts --per-day 3 --look midnight --json` |

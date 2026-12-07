@@ -715,6 +715,16 @@ if [ "$1" = apply ]; then   # internal: hand changed .env values to the running 
   if stack_running; then compose_env; docker compose up -d 1>&2; fi; exit $?
 fi
 if has_flag --help "$@" || has_flag -h "$@"; then run_plain "$@"; exit $?; fi   # usage needs no stack
+if [ "${1:-}" = auth ] && [ "${2:-}" = claude ] && has_flag --create "$@"; then
+  # the Claude token is made on this computer: its browser and the user's own `claude setup-token`
+  host_python auth claude --env-file "$PWD/.env" "${@:3}" || exit $?
+  if stack_running; then
+    say "applying the new settings to the running stack (docker compose up -d)"
+    compose_env; if uses_skill || agent_running; then with_agent_compose; fi
+    docker compose up -d 1>&2 || say "warning: docker compose up -d failed; run it yourself"
+  fi
+  exit 0
+fi
 case "$(transport_of "$1" "${2:-}")" in
   host)
     case "$1" in

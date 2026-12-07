@@ -294,8 +294,8 @@ def _docker_status() -> tuple[bool, str]:
 
 
 AGENT_LOGIN_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
-AGENT_LOGIN_FIX = ("run `claude setup-token` on your computer, then ./studio.sh auth claude (it asks for the"
-                   " token in a hidden prompt); or ./studio.sh auth key for an API key")
+AGENT_LOGIN_FIX = ("run ./studio.sh auth claude --create in a terminal (approve the Claude sign-in in the"
+                   " browser; the token is saved by itself), or ./studio.sh auth key for an API key")
 
 
 def agent_login(env: Any) -> bool:

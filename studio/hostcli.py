@@ -4,6 +4,7 @@ need this computer: its ~/.claude/skills, its folders and git, its Docker, its o
     python3 -m studio.hostcli skills list [--all] [--json]
     python3 -m studio.hostcli channel skill-check SRC [--format shorts|long|series] [--json]
     python3 -m studio.hostcli auth claude-code [--json]
+    python3 -m studio.hostcli auth claude --create [--env-file .env] [--json]   (studio.claudetoken)
     python3 -m studio.hostcli tunnel auto|start|stop|dashboard ... [--json]     (studio.tunnelhost)
     python3 -m studio.hostcli connect check meta|youtube|tiktok [--json]
 
@@ -68,6 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     au = sub.add_parser("auth").add_subparsers(dest="cmd", required=True)
     a = au.add_parser("claude-code")
     a.add_argument("--json", action="store_true")
+    a = au.add_parser("claude")                 # only --create runs here; a pasted token goes to the container
+    a.add_argument("--create", action="store_true", required=True)
+    a.add_argument("--env-file", default=".env")
+    a.add_argument("--json", action="store_true")
     tu = sub.add_parser("tunnel").add_subparsers(dest="cmd", required=True)
     a = tu.add_parser("auto")
     a.add_argument("--tool", required=True, choices=("cloudflare", "ngrok"))
@@ -93,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
             data = skills_list(args.all)
         elif args.group == "channel":
             data = skill_check(args.source, args.format)
+        elif args.cmd == "claude":
+            from studio import claudetoken
+            data = claudetoken.create(args.env_file)
         else:
             data = claude_code()
     except ValueError as e:
@@ -107,7 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps({"ok": True, **data}, default=str))
     else:
-        _say(args.cmd if args.group != "auth" else "claude-code", data)
+        if args.group == "auth" and args.cmd == "claude":
+            print("saved the Claude token in .env (the agent workers and every Claude job use it)", file=sys.stderr)
+        else:
+            _say(args.cmd if args.group != "auth" else "claude-code", data)
     return 0
 
 
