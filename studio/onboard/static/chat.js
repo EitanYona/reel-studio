@@ -151,13 +151,22 @@ function errBox(where, e, acts) {
 }
 
 // ---- state kept in this browser, so "Finish later" can pick up again (no secrets are ever in it) ----
-const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history", "endingLines"];
+const KEEP = ["ans", "slug", "parsed", "site", "picked", "bible", "postiz", "initDone", "screen", "history", "endingLines", "ideas", "sample"];
 function save() {
-  if (MODE !== "setup" || ["hello", "later", "finish", "congrats", "signin", ""].includes(S.screen)) return;
+  if (MODE !== "setup" || ["account", "hello", "later", "finish", "congrats", "signin", ""].includes(S.screen)) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(Object.fromEntries(KEEP.map((k) => [k, S[k]])))); } catch (_) { /* private mode */ }
 }
 function saved() {
   try { return JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); } catch (_) { return null; }
+}
+const resumable = (r) => !!(r && r.screen && !["account", "hello", "congrats", "finish", "later"].includes(r.screen));
+// A new account starts clean (what this browser kept is an earlier install's); a changed one keeps its progress.
+function keepProgressFor(email, isNew) {
+  try {
+    const r = saved();
+    if (isNew) localStorage.removeItem(SAVE_KEY);
+    else if (r) localStorage.setItem(SAVE_KEY, JSON.stringify({ ...r, ans: { ...r.ans, account: email } }));
+  } catch (_) { /* private mode */ }
 }
 
 // ---- the frame: stage rail, screens, side panel ---------------------------------------------
@@ -436,7 +445,7 @@ const SCREENS = {};
 SCREENS.hello = () => {
   const checks = el("div", { class: "chk", "aria-live": "polite" }, el("span", {}, el("span", { class: "spin", style: "display:inline-block;vertical-align:-3px;margin-right:8px" }), "Checking this Mac…"));
   const resume = saved();
-  const canResume = resume && resume.screen && !["account", "hello", "congrats", "finish", "later"].includes(resume.screen);
+  const canResume = resumable(resume);
   const btn = el("button", { class: "go", type: "button", id: "primary", disabled: true, style: "margin-bottom:40px" },
     "Get started", el("kbd", {}, "↵"));
   btn.onclick = () => helloNext();
@@ -531,8 +540,9 @@ SCREENS.account = () => {
   const [pw, pwRow] = field("Password", { type: "password", autocomplete: "new-password", placeholder: "At least 10 characters" });
   const [pw2, pw2Row] = field("Password again", { type: "password", autocomplete: "new-password" });
   const resume = saved();
-  const canResume = !S.history.length && resume && resume.screen && !["account", "hello", "congrats", "finish", "later"].includes(resume.screen);
+  const canResume = !S.history.length && resumable(resume);
   if (!S.history.length) track("onboarding_started", {});
+  const note = S.ans.account ? el("p", { class: "note" }, "Type a new password to change it, or go on.") : null;
   const btn = el("button", { class: "go", type: "button", id: "primary" }, S.ans.account ? "Continue" : "Create my account", el("kbd", {}, "↵"));
   btn.onclick = () => submit();
   const holder = el("div", { class: "msgs" });
@@ -541,26 +551,19 @@ SCREENS.account = () => {
     el("img", { class: "rocco", src: "/static/rocco-wave.png", alt: "" }),
     el("h1", {}, S.ans.account ? "Your studio account" : "Create your studio account"),
     el("p", { class: "lead" }, "You'll sign in with it to open your studio from anywhere, on your phone too."),
-    S.ans.account ? el("p", { class: "note" }, `Your account: ${S.ans.account}. Type a new password to change it, or go on.`) : null,
+    note,
     holder, emailRow, pwRow, pw2Row, btn,
     el("p", { class: "fine" }, "Your password stays on this computer, saved only as a hash."),
     canResume ? el("button", { class: "linkish", type: "button", onclick: () => pickUp(resume) }, "Pick up where you left off") : null)));
   renderSide("none");
-  setTimeout(() => (S.ans.account ? pw : email).focus(), 0);
-  // The studio already has an account (made in the dashboard before this chat): keep it, don't make a second.
-  // Nor ask again for the one this chat made before a refresh or a restart (kept in .studio-account).
-  if (!S.ans.account) quick("account_state", {}).then((r) => {
-    const running = (r && r.emails) || [];
-    const emails = running.length ? running : r && r.held ? [r.held] : [];
-    if (!emails.length || !live(gen) || S.ans.account) return;
+  // An account that exists is shown with Continue; the password boxes only on request, so it never reads as "make it again".
+  const keepAccount = (emails, said, rest) => {
     const form = $("main").querySelector("form.signup");
-    const rows = [emailRow, pwRow, pw2Row];
+    const rows = [note, emailRow, pwRow, pw2Row].filter(Boolean);
     const keep = el("button", { class: "go", type: "button" }, "Continue", el("kbd", {}, "↵"));
     const other = el("button", { class: "linkish", type: "button" }, "Use another email or a new password");
-    const box = el("div", { class: "note", role: "status" }, running.length ? "Your studio already has an account: " : "You already made your account: ",
-      el("b", {}, emails.join(", ")), running.length ? ". Sign in with it on your studio's address; there's no need to make another."
-        : ". It is saved on this computer and goes into your studio when it starts.");
-    keep.onclick = () => { S.ans.account = emails[0]; save(); afterAccount(); };
+    const box = el("div", { class: "note", role: "status" }, said, el("b", {}, emails.join(", ")), rest);
+    keep.onclick = () => { S.ans.account = emails[0]; afterAccount(); };
     other.onclick = () => { box.remove(); keep.remove(); other.remove(); rows.forEach((n) => { n.hidden = false; }); btn.hidden = false; btn.disabled = false; email.focus(); };
     rows.forEach((n) => { n.hidden = true; });
     btn.hidden = true;
@@ -568,7 +571,21 @@ SCREENS.account = () => {
     form.querySelector("h1").textContent = "Your studio account";
     btn.before(box, keep, other);
     keep.focus();
-  }).catch(() => { /* the stack isn't running yet: the form is right */ });
+  };
+  if (S.ans.account) keepAccount([S.ans.account], "Your account: ", ". It's already made.");
+  else {
+    setTimeout(() => email.focus(), 0);
+    // The studio already has an account (made in the dashboard before this chat): keep it, don't make a second.
+    // Nor ask again for the one this chat made before a restart (kept in .studio-account).
+    quick("account_state", {}).then((r) => {
+      const running = (r && r.emails) || [];
+      const emails = running.length ? running : r && r.held ? [r.held] : [];
+      if (!emails.length || !live(gen) || S.ans.account) return;
+      keepAccount(emails, running.length ? "Your studio already has an account: " : "You already made your account: ",
+        running.length ? ". Sign in with it on your studio's address; there's no need to make another."
+          : ". It is saved on this computer and goes into your studio when it starts.");
+    }).catch(() => { /* the stack isn't running yet: the form is right */ });
+  }
   async function submit() {
     holder.querySelectorAll(".err").forEach((n) => n.remove());
     const e = email.value.trim(), p1 = pw.value, p2 = pw2.value;
@@ -582,8 +599,9 @@ SCREENS.account = () => {
       showSignOut();
       pw.value = ""; pw2.value = "";
       if (!live(gen)) return;
+      const isNew = !S.ans.account;
       S.ans.account = r.email || e.toLowerCase();
-      save();
+      keepProgressFor(S.ans.account, isNew);
       afterAccount();
     } catch (err) {
       if (!live(gen)) return;
@@ -1277,6 +1295,7 @@ SCREENS.story = () => {
       S.ideas = series ? fresh.concat(S.ideas.filter((x) => S.picked.includes(x.topic))) : S.ideas.concat(fresh);
       if (series && !S.picked.length && fresh[0]) S.picked = [fresh[0].topic];
       if (!series && !S.picked.length) S.picked = fresh.slice(0, 3).map((x) => x.topic);
+      save();
       draw();
     } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => more(count)]]); }
   };
@@ -1387,6 +1406,7 @@ SCREENS.sample = () => {
         if (!live(gen)) return;
         S.sample = r;
         save();
+        save();
         show(r);
       } catch (err) { errBox(holder, err); holder.append(box); }
     };
@@ -1432,6 +1452,7 @@ SCREENS.sample = () => {
         { sub: "Line by line, with each line's job.", img: "clap" });
       if (!live(gen)) return;
       S.sample = r;
+      save();
       show(r);
     } catch (e) { if (live(gen)) errBox(holder, e, [["Try again", () => SCREENS.sample()]]); }
   })();
@@ -1901,5 +1922,13 @@ async function signOut() {
     S.history = [];
     track("onboarding_started", { mode: MODE });
     go("channel", false);
-  } else go("account", false);       // also: add a channel or connect with no account yet -> the first screen
+  } else if (!h.signed_in) go("account", false);   // also: add a channel or connect with no account yet -> the first screen
+  else {                                // a refresh: back to the step they were on, never the account form
+    const r = saved();
+    if (!resumable(r) || (r.ans || {}).account !== h.email) return go("hello", false);
+    if (r.screen === "claude" || r.screen === "apikey") {     // normally learned on the welcome screen
+      try { S.claudeCode = !!(await quick("detect", {})).claude_on_path; } catch (_) { /* the screen offers to install it */ }
+    }
+    pickUp(r);
+  }
 })();
