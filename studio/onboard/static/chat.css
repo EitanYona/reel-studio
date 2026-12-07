@@ -228,13 +228,14 @@ a { color: inherit; }
 .drawer .hd { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line2); font-weight: 500; }
 .drawer .hd b { color: var(--claude); font-weight: 400; margin-right: 8px; }
 .drawer .msgs { flex: 1; overflow-y: auto; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
-.bub { max-width: 88%; padding: 8px 12px; border-radius: 12px; font-size: 14px; }
+.bub { max-width: 88%; padding: 8px 12px; border-radius: 12px; font-size: 14px; white-space: pre-wrap; }
 .bub.claude { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
 .bub.user { align-self: flex-end; background: #2C2D33; }
 .bub.claude.err { background: var(--badbg); border-color: var(--bad); }
 .draft { border: 1px solid var(--claude); border-radius: 12px; padding: 12px; font-size: 14px; }
 .draft .acts { display: flex; gap: 8px; margin-top: 10px; }
 .drawer form { border-top: 1px solid var(--line2); padding: 12px 20px 14px; }
+.drawer textarea.inp { display: block; resize: none; overflow-y: hidden; max-height: 160px; }
 .drawer .note { margin-top: 6px; }
 
 /* Rocco in motion: three nested layers (enter, hop, sway), one pose, a shadow that follows the jump */

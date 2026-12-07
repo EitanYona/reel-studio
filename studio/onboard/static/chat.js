@@ -743,7 +743,18 @@ function closeDrawer() { $("drawer-root").replaceChildren(); }
 function openDrawer(ta) {
   drawerTurns = drawerTurns || [{ role: "claude", text: OPENER }];
   const msgs = el("div", { class: "msgs", "aria-live": "polite" });
-  const input = el("input", { class: "inp", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude" });
+  // A one-line box that wraps and grows with its text (up to the CSS max-height), in either direction.
+  const fit = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;   // + the border
+    input.style.overflowY = input.scrollHeight > input.clientHeight ? "auto" : "hidden";
+  };
+  const input = el("textarea", { class: "inp", rows: 1, dir: "auto", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude", oninput: fit,
+    onkeydown: (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;   // 229: Safari ending an IME word
+      e.preventDefault();
+      input.form.requestSubmit();
+    } });
   const draw = () => {
     msgs.replaceChildren(...drawerTurns.map((t) => t.draft ? el("div", { class: "draft" }, el("div", {}, t.text), el("div", { style: "margin-top:6px" }, t.draft),
       el("div", { class: "acts" }, el("button", { class: "go", type: "button", onclick: () => {
@@ -752,8 +763,8 @@ function openDrawer(ta) {
         S.parsed = null;
         closeDrawer();
         SCREENS.channel();
-      } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; input.focus(); } }, "Make it darker")))
-      : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null }, t.text)));
+      } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; fit(); input.focus(); } }, "Make it darker")))
+      : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null, dir: "auto" }, t.text)));
     msgs.scrollTop = msgs.scrollHeight;
   };
   const send = async (e) => {
@@ -761,6 +772,7 @@ function openDrawer(ta) {
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
+    fit();
     drawerTurns.push({ role: "user", text });
     draw();
     const w = waitRow("Claude is thinking");
