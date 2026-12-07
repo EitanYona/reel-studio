@@ -24,6 +24,8 @@ studio_paths        # `claude` and `docker` a fresh shell may not have on PATH y
 
 # shellcheck source=scripts/python.sh
 . scripts/python.sh
+# shellcheck source=scripts/image.sh
+. scripts/image.sh
 # the Python 3.9+ the host helpers run with (STUDIO_PYTHON overrides; empty when there is none). One with
 # hashlib.scrypt comes first (the setup chat needs it); most helpers also run without, so don't lose them.
 PY="$(studio_find_python || studio_find_python any || true)"
@@ -67,10 +69,7 @@ need_docker() {
 
 ensure_image() {
   need_docker
-  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    say "building $IMAGE (the first time takes a few minutes)"
-    docker build -t "$IMAGE" . 1>&2 || fail "docker build failed" "see the build output above"
-  fi
+  image_get || fail "docker build failed" "see the build output above"
 }
 
 need_env() {
@@ -577,7 +576,9 @@ host_up() {
     gpu_stop
   fi
   say "starting the stack (the first time builds the image and downloads the voice model: a few minutes)"
-  docker compose up -d --build 1>&2 || fail "docker compose up failed" "see the output above"
+  local build=--build
+  image_pull && build=--no-build     # the ready-made image of this code: nothing to build
+  docker compose up -d "$build" 1>&2 || fail "docker compose up failed" "see the output above"
   import_held_account || true
   if uses_skill; then gpu_reach_check; fi
   say "waiting for doctor (up to 5 minutes)..."

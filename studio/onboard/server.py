@@ -67,8 +67,10 @@ JOB_KEEP = 3600.0
 
 
 class Job:
-    def __init__(self, spec: "actions.Spec", env: Dict[str, str], action: str = "", fake_mode: bool = False):
+    def __init__(self, spec: "actions.Spec", env: Dict[str, str], action: str = "", fake_mode: bool = False,
+                 after: Optional[List["Job"]] = None):
         self.action = action
+        self.after = after or []
         self.fake = fake_mode
         self.argv = spec.argv
         self._func = spec.func
@@ -80,14 +82,31 @@ class Job:
         self.started = time.time()
         self._parse = parse
         self._lock = threading.Lock()
-        threading.Thread(target=self._run, args=(env,), daemon=True).start()
+        self.thread = threading.Thread(target=self._run, args=(env,), daemon=True)
+        self.thread.start()
 
     def _note(self, line: str) -> None:
         with self._lock:
             self.log.append(line[:300])
             del self.log[:-LOG_LINES]
 
+    def _wait(self) -> bool:
+        """Let the jobs this one stands on finish, showing their progress. False when `init` failed.
+        A failed image download is not fatal: the command gets or builds the image itself."""
+        for job in self.after:
+            while job.thread.is_alive():
+                if job.log:
+                    with self._lock:
+                        self.log[-1:] = [job.log[-1]]
+                job.thread.join(timeout=1)
+            if job.action == "init" and not job.ok:
+                self._finish(False, job.result)
+                return False
+        return True
+
     def _run(self, env: Dict[str, str]) -> None:
+        if not self._wait():
+            return
         if self._func:
             try:
                 data = self._func(self._note)
@@ -164,6 +183,9 @@ class App:
         self.token = secrets.token_hex(16)
         self.jobs: Dict[str, Job] = {}
         self.lock = threading.Lock()
+        self.image_job: Optional[Job] = None
+        self.init_job: Optional[Job] = None
+        self.init_spec: "Optional[actions.Spec]" = None
         self.stop = threading.Event()
         if fake_mode:       # an account of its own, in a throwaway folder: nothing real is read or written
             self.gate = signin.Gate(Path(tempfile.mkdtemp(prefix="reel-setup-")), lambda: None)
@@ -184,6 +206,24 @@ class App:
                           env_file=ROOT / ".env")
         return self.gate.sign_in(email, password)
 
+    def prefetch(self) -> None:
+        """Get the studio image while the user answers the first questions."""
+        env = dict(os.environ, STUDIO_NO_TTY="1")
+        self.image_job = Job(actions.Spec(["bash", "scripts/image.sh", "prefetch"]), env, "get_image")
+
+    def _stands_on(self, name: str, spec: "actions.Spec", env: Dict[str, str]) -> List[Job]:
+        """Commands that run in the studio image wait for the download; all but `init` also wait for
+        `init`, which the chat no longer waits for. A failed `init` is tried again."""
+        argv = spec.argv
+        if argv[:1] != ["./studio.sh"] or argv[1:2] == ["detect"] or argv[1:3] == ["auth", "claude-code"]:
+            return []
+        waits = [self.image_job] if self.image_job else []
+        if name != "init" and self.init_job and self.init_spec:
+            if self.init_job.done and not self.init_job.ok:
+                self.init_job = Job(self.init_spec, env, "init", self.fake, list(waits))
+            waits.append(self.init_job)
+        return waits
+
     def start(self, name: str, params: Dict[str, Any]) -> str:
         if self.fake and name == "postiz_start":
             spec = actions.Spec()                         # real check needs postiz.env, which fake never writes
@@ -194,7 +234,9 @@ class App:
         env = dict(os.environ)
         env.update(spec.env)
         env["STUDIO_NO_TTY"] = "1"
-        job = Job(spec, env, name, self.fake)
+        job = Job(spec, env, name, self.fake, self._stands_on(name, spec, env))
+        if name == "init":
+            self.init_job, self.init_spec = job, spec
         jid = secrets.token_hex(6)
         with self.lock:
             now = time.time()
@@ -352,6 +394,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     server.daemon_threads = True
     url = f"http://localhost:{args.port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    if not app.fake:
+        app.prefetch()
     if app.fake:
         print("FAKE MODE: nothing is installed, nothing is run; every answer is canned.", file=sys.stderr)
     print(f"Setup is open in your browser: {url}\n(leave this window open; Ctrl-C stops it)", file=sys.stderr)

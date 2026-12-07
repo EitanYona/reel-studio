@@ -43,7 +43,7 @@ def install(tmp_path):
     repo, bin_ = tmp_path / "repo", tmp_path / "bin"
     for d in (repo / "scripts", repo / "studio", bin_, tmp_path / "home"):
         d.mkdir(parents=True)
-    for f in ("studio.sh", "scripts/python.sh", "scripts/install-deps.sh", "studio/__init__.py", "studio/claudehost.py"):
+    for f in ("studio.sh", "scripts/python.sh", "scripts/install-deps.sh", "scripts/image.sh", "studio/__init__.py", "studio/claudehost.py"):
         shutil.copy(ROOT / f, repo / f)
     _stub(bin_ / "docker", DOCKER)
     (repo / ".setup-done").touch()
