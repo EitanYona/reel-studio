@@ -181,7 +181,7 @@ Worked out from the tables on every refresh, the same way the pipeline does it. 
 |---|---|
 | **Up next** | Topics in the channel's `topics.txt`, then the ones the stack added itself, in order, that have no story yet (per format, like the orchestrator). The first 10 per channel, how many are left, and why nothing is starting right now: channel off, out of topics, "2 of 2 already in production", the day's limit, or "daily budget reached, starts tomorrow". Series made from season bibles are not listed: topics never start their episodes. |
 | **In production** | Story `active` with no video yet. Shows the stage (e.g. script → review → voice → render), whether the job is running, queued, retrying or waiting and why, and the review round. |
-| **Ready** | The video exists but has not been posted yet: waiting for a free slot, or publishing is off (`PUBLISH_PROVIDER=none`). |
+| **Ready** | The video exists but has not been posted yet: waiting for a free slot, publishing is off (`PUBLISH_PROVIDER=none`), or the channel has no account connected yet. |
 | **Scheduled** | Booked into a slot and not published yet. Countdown and platforms. |
 | **Live** | Published on at least one platform. Posts of the last 24 hours. |
 | **Needs attention** | A story `parked` or `failed` (with its note); a platform where the post failed (with the platform's error); a post still queued more than 15 minutes after its slot; a channel with less than about 2 days of topics left, or none; jobs of one role ready for more than 10 minutes with no worker taking them. |

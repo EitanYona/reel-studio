@@ -652,7 +652,7 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
         fmt = choice(p, "format", {"series", "shorts", "both", "long"})
         argv += ["--format", fmt]
         if fmt != "long":
-            argv += ["--per-day", str(choice(p, "per_day", {1, 2, 3, 5}))]
+            argv += ["--per-day", str(choice(p, "per_day", {1, 2, 3, 4, 5, 6}))]
         if fmt in ("both", "long"):
             argv += ["--per-week", str(choice(p, "per_week", {1, 2, 3}))]
         if fmt == "series":

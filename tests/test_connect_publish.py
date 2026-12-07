@@ -88,6 +88,16 @@ FB = {"POST graph.facebook.com/v27.0/P1/video_reels": lambda r: httpx.Response(2
       "POST graph.facebook.com/v27.0/FBV/thumbnails": {"success": True}}
 
 
+def test_has_target_needs_an_account_for_the_channel(conn, store):  # noqa: F811
+    setup(conn, store, ["youtube"])
+    p = pub(conn, store, Mock({}), SLOT)
+    assert p.has_target(conn, "space", [{"platform": "youtube"}])
+    assert not p.has_target(conn, "space", [{"platform": "tiktok"}])
+    assert not p.has_target(conn, "other", [{"platform": "youtube"}])
+    conn.execute("update accounts set status = 'disconnected'")
+    assert not p.has_target(conn, "space", [{"platform": "youtube"}])
+
+
 def held_on_youtube(conn, at=SLOT, cover="set"):
     """The YouTube target as a video uploaded before 2026-12-07 left it: private, publishAt = `at`."""
     conn.execute("update post_targets set status = %s, remote_id = 'VID',"

@@ -60,7 +60,7 @@ Every optional setting has a default in `compose.yaml` and in `studio.yaml`. An 
 
 | Variable | Default when absent | Effect |
 |---|---|---|
-| `PUBLISH_PROVIDER` | `none` | Nothing is posted. Videos stay in storage. |
+| `PUBLISH_PROVIDER` | `direct` | Posts to the accounts you connect; with none connected, videos stay in storage. Run `./studio.sh init` once to add `ACCOUNTS_KEY`. |
 | `STORAGE_PROVIDER` | `local` | The `studio-data` volume. |
 | `S3_ADDRESSING_STYLE` | `path` | Used only with `s3`. |
 | `NOTIFY_PROVIDERS` | empty | No messages are sent. |

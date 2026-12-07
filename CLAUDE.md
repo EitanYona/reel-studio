@@ -8,7 +8,7 @@ start the setup chat right away, before anything else and without asking first:
 1. Run `./setup.sh --gui` in the background. It serves the chat with Rocco at http://localhost:4019
    and opens it in the user's browser.
 2. Tell the user in one or two lines: the setup chat is open in their browser (give the link), they
-   answer Rocco there, and keys go into the Terminal window it opens, never into this chat.
+   answer Rocco there, and keys go into the terminal on that page (or a Terminal window it opens), never into this chat.
 3. Stay out of the way while they answer. If they ask something, answer it here.
 
 The chat installs Docker and Claude Code itself when they are missing. If it can't start (it says why: no Python 3.9+, a remote machine with no browser),

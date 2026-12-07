@@ -12,7 +12,7 @@ from studio.cli_common import CliError, Out, env_path
 
 LLMS = ("claude-code", "anthropic", "fake")
 TTSS = ("kokoro", "openai", "elevenlabs", "fake")
-PUBLISHERS = ("none", "fake")
+PUBLISHERS = ("direct", "none", "fake")
 
 # every secret `auth status` reports on (as booleans only)
 SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
@@ -81,7 +81,9 @@ def cmd_init(args, out: Out) -> int:
     created = not path.is_file()
     # never rotate an existing password: a bundled Postgres keeps the one its volume was made with
     password = env.get("POSTGRES_PASSWORD") or secrets.token_hex(24)
-    wanted = {"POSTGRES_PASSWORD": password}
+    from studio.connect.store import new_key
+    # encrypts the connected accounts' tokens (direct publishing); never replaced, even with --force
+    wanted = {"POSTGRES_PASSWORD": password, "ACCOUNTS_KEY": env.get("ACCOUNTS_KEY") or new_key()}
     # the database keys change only when asked (--database-url) or when there is no database yet:
     # --force never swaps your own Postgres for the bundled one
     if args.database_url:
@@ -94,7 +96,7 @@ def cmd_init(args, out: Out) -> int:
                                 ("PUBLISH_PROVIDER", args.publish)) if v}
     args.llm = args.llm or env.get("LLM_PROVIDER") or "claude-code"
     args.tts = args.tts or env.get("TTS_PROVIDER") or "kokoro"
-    args.publish = args.publish or env.get("PUBLISH_PROVIDER") or "none"
+    args.publish = args.publish or env.get("PUBLISH_PROVIDER") or "direct"
     wanted.update(LLM_PROVIDER=args.llm, TTS_PROVIDER=args.tts, PUBLISH_PROVIDER=args.publish)
     if created:
         envfile.write_text(path, f"# Written by `studio init` on {datetime.now():%Y-%m-%d %H:%M}. "

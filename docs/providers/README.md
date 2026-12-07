@@ -7,7 +7,7 @@ Every external service sits behind a provider interface (`studio/contracts.py`).
 | LLM | `LLM_PROVIDER` / `llm.provider` | `anthropic` (API key), `claude-code` (Claude subscription), `fake` (canned scripts) | `anthropic` | [llm.md](llm.md) |
 | TTS | `TTS_PROVIDER` / `tts.provider` | `kokoro` (bundled), `openai` (OpenAI-compatible), `fake` (silent audio) | `kokoro` | [tts.md](tts.md) |
 | Storage | `STORAGE_PROVIDER` / `storage.provider` | `local` (the `studio-data` volume), `s3` (any S3-compatible bucket) | `local` | [s3.md](s3.md) |
-| Publish | `PUBLISH_PROVIDER` / `publish.provider` | `none` (videos stay in storage), `direct` (your own app per platform), `fake` (takes a slot, posts nothing) | `none` | [direct.md](direct.md) |
+| Publish | `PUBLISH_PROVIDER` / `publish.provider` | `direct` (your own app per platform), `none` (videos stay in storage), `fake` (takes a slot, posts nothing) | `direct` | [direct.md](direct.md) |
 | Notify | `NOTIFY_PROVIDERS` / `notify.providers` | Comma list: `telegram`, `email`. Empty sends nothing. | empty | [notifications.md](notifications.md) |
 
 The keys and defaults for every setting are in [configuration.md](../configuration.md).

@@ -11,14 +11,19 @@
                             last lines it printed on stderr
   POST /api/track           {"event", "props"}: an anonymous usage event (studio/telemetry.py)
   POST /api/finish          stop this server (the stack's dashboard takes over at localhost:4020)
+  POST /api/term/start      {"which", ["language"]} -> {"ok", "id"}: one `./studio.sh auth ...` from
+                            actions.TERMINAL_AUTH in a pty (onboard/pty_term.py); one session at a time
+  GET  /api/term/read       ?id=&since=N -> {"ok", "out", "next", "done", "exit_ok"} (needs X-Setup-Token)
+  POST /api/term/input      {"id", "data"}: written to the command's stdin only, never logged or kept
+  POST /api/term/stop       {"id"}
 
 The page is one question per screen (static/chat.js); `/?mode=channel` is the same chat for adding
 another channel (no machine check, no Claude or key steps; the accounts already connected are offered).
 
 Only the actions in onboard/actions.py run, each as a fixed `./studio.sh` command line built from
-checked parameters; nothing from the page reaches a shell. No key is ever typed in the page: API keys
-and the Telegram bot token are asked by `./studio.sh auth ...`'s hidden prompt in the terminal
-(actions.key_in_terminal). The page never captures a Claude token: the user logs in to their own
+checked parameters; nothing from the page reaches a shell. Keys are asked by `./studio.sh auth ...`'s
+own hidden prompt: in the page's terminal box (/api/term/*, a pty running only a TERMINAL_AUTH command;
+what is typed goes to its stdin and nowhere else), or in a Terminal window (actions.key_in_terminal). The page never captures a Claude token: the user logs in to their own
 `claude` and `auth claude-code` only reports whether that login works. A skill channel's agent workers
 can't use that login, so the Claude step also runs `./studio.sh auth claude --create` in the terminal:
 the user's own `claude setup-token`, approved once in the browser, its token saved in .env by the CLI.
@@ -40,6 +45,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,13 +53,14 @@ from typing import Any, Dict, List, Optional
 
 from studio import telemetry
 from studio.dashboard import auth
-from studio.onboard import actions, fake, signin
+from studio.onboard import actions, fake, pty_term, signin
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8", "chat.css": "text/css; charset=utf-8",
-    "chat.js": "text/javascript; charset=utf-8", "rocco-icon.svg": "image/svg+xml",
+    "chat.js": "text/javascript; charset=utf-8", "term.js": "text/javascript; charset=utf-8",
+    "rocco-icon.svg": "image/svg+xml",
     **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read", "clap", "listen")},
 }
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' "
@@ -193,6 +200,20 @@ class App:
             self.gate = signin.Gate(ROOT, signin.running_dashboard(ROOT))
         if telemetry.enabled(ROOT / ".env"):
             telemetry.ensure_id_file(ROOT / ".env")  # the funnel needs an id before `init` writes .env
+        self.terms = pty_term.Terminals(ROOT, fake_mode, before=self._ready_for_auth)
+
+    def _ready_for_auth(self, say) -> Optional[str]:
+        """Before an auth command runs in the page's terminal: let the image download and `init` (which
+        writes .env) finish. Their error when `init` failed, else None."""
+        job = self.init_job or self.image_job
+        if job is not None and job.thread.is_alive():
+            say("Getting the studio ready (the first time takes a minute)...")
+            job.thread.join()
+        if self.init_job is not None and not self.init_job.ok:
+            res = self.init_job.result if isinstance(self.init_job.result, dict) else {}
+            return "The studio could not get ready: " + str(res.get("error") or "init failed") + \
+                (f" ({res['hint']})" if res.get("hint") else "")
+        return None
 
     def sign_up(self, email: str, password: str) -> str:
         """Keep the account (saved in the studio at once when it runs) and sign in. The cookie value."""
@@ -288,6 +309,13 @@ def make_handler(app: App):
                 return None
             email, password = str(body.get("email") or ""), str(body.get("password") or "")
             try:
+                held = signin._read(app.gate.root / auth.HELD)
+                if app.fake and path == "/api/login" and email.strip() and password \
+                        and email.strip().lower() != held.get("email"):
+                    # dummy pages: a new email signs in with any password (it becomes the fake account);
+                    # the account's own email still needs its password, so the wrong-password path works
+                    auth.write_private(app.gate.root / auth.HELD, {"email": email.strip().lower(),
+                                                                   "password_hash": auth.hash_password(password)})
                 token = (app.sign_up if path == "/api/signup" else app.gate.sign_in)(email, password)
             except signin.SignInError as exc:
                 return self._json({"error": str(exc), "hint": exc.hint}, exc.code)
@@ -315,6 +343,8 @@ def make_handler(app: App):
                 return self._json({"token": app.token, "fake": app.fake,
                                    "dashboard": "http://%s:%s" % (name, actions.dashboard_port(ROOT)),
                                    "waiting": app.gate.waiting(), **app.gate.state(self._token())})
+            if path == "/api/term/read":
+                return self._term_read()
             if (VOICE.match(path) or JOB.match(path)) and not self._allowed():
                 return None
             if m := VOICE.match(path):
@@ -347,13 +377,52 @@ def make_handler(app: App):
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
                 return self._json({"job": jid})
+            if path.startswith("/api/term/"):
+                return self._term_post(path, body)
             if path == "/api/track":
                 telemetry.page_event("setup", body, env_file=ROOT / ".env", fake=app.fake)
                 return self._json({"ok": True})
             if path == "/api/finish":
                 self._json({"ok": True})
+                app.terms.stop_all()
                 app.stop.set()
                 return None
+            return self._json({"error": "not found"}, 404)
+
+        # ---- the in-page terminal (pty_term): the body's `data` goes to the command's stdin only,
+        # never to a log, a job or telemetry
+        def _term_read(self) -> None:
+            if not secrets.compare_digest(self.headers.get("X-Setup-Token") or "", app.token):
+                return self._json({"error": "bad token: reload the page"}, 403)
+            if not self._allowed():
+                return None
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                since = max(int((q.get("since") or ["0"])[0]), 0)
+            except ValueError:
+                return self._json({"ok": False, "error": "bad since"}, 400)
+            try:
+                term = app.terms.get((q.get("id") or [""])[0])
+            except pty_term.TermError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 404)
+            return self._json({"ok": True, **term.read(since)})
+
+        def _term_post(self, path: str, body: Dict[str, Any]) -> None:
+            try:
+                if path == "/api/term/start":
+                    return self._json({"ok": True, "id": app.terms.start(body)})
+                if path == "/api/term/input":
+                    app.terms.write(body.get("id"), body.get("data"))
+                    return self._json({"ok": True})
+                if path == "/api/term/stop":
+                    app.terms.stop(body.get("id"))
+                    return self._json({"ok": True})
+            except pty_term.TermError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 404 if "no such" in str(exc) else 400)
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except OSError:
+                return self._json({"ok": False, "error": "the terminal has ended"}, 409)
             return self._json({"error": "not found"}, 404)
 
         def _static(self, name: str) -> None:
@@ -407,6 +476,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         time.sleep(0.5)          # let the last response go out
     except KeyboardInterrupt:
         pass
+    app.terms.stop_all()
     server.shutdown()
     print("Setup finished.", file=sys.stderr)
     return 0

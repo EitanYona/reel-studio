@@ -114,8 +114,8 @@ Each channel posts at fixed local times (`publish.slots` in `channel.yaml`, e.g.
 
 | `PUBLISH_PROVIDER` | What happens |
 |---|---|
-| `none` (default) | Nothing is posted; videos stay in storage. |
-| `direct` | Posts through your own app on each platform (YouTube, Instagram, Facebook, TikTok). Setup: [docs/providers/direct.md](docs/providers/direct.md). |
+| `direct` (default) | Posts through your own app on each platform (YouTube, Instagram, Facebook, TikTok). Setup: [docs/providers/direct.md](docs/providers/direct.md). Until a channel has an account connected, its videos stay in storage. |
+| `none` | Nothing is posted; videos stay in storage. |
 | `fake` | Takes a slot and logs it, posts nothing. For tests. |
 
 `studio status` lists the next posts.
