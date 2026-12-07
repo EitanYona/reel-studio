@@ -17,7 +17,7 @@ x-studio: &studio
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
     CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-    # the Claude bridge on this computer (./studio.sh up starts it for claude-code without a token)
+    # the Claude bridge on this computer (studio.sh starts it for claude-code without a token)
     CLAUDE_BRIDGE_URL: ${CLAUDE_BRIDGE_URL:-}
     CLAUDE_BRIDGE_TOKEN: ${CLAUDE_BRIDGE_TOKEN:-}
     # Direct Connect: your own developer apps (./studio.sh auth youtube-app|meta-app|tiktok-app)

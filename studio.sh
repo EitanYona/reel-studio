@@ -109,6 +109,7 @@ compose_tty() { # -T unless interactive and not capturing the output (CAPTURE=1)
 
 run_stack_write() {
   need_env
+  case "$1:${2:-}" in export:*|voices:*|season:approve) ;; *) claude_bridge_ensure ;; esac   # the rest ask Claude
   compose_env
   mkdir -p channels previews     # created by you, not by Docker as root
   local t; t="$(compose_tty)"
@@ -132,6 +133,7 @@ cmd_export() { run_out previews export "$@"; } # export ID [--out DIR]
 
 run_stack() {
   need_env
+  case "$1" in preview|doctor) claude_bridge_ensure ;; esac
   compose_env
   local t; t="$(compose_tty)"
   docker compose run --rm ${t:+"$t"} orchestrator "$@"
@@ -322,7 +324,7 @@ cmd_channel_with_skill() { # channel create|look ... --skill SRC: fetch SRC here
 
 # ---------- Claude bridge (studio/claudehost.py): Claude Code with your own login ----------
 # reel-studio never signs in to Claude and never stores a Claude token. With LLM_PROVIDER=claude-code
-# and no CLAUDE_CODE_OAUTH_TOKEN in .env, up starts a small helper here (python3, stdlib only; the
+# and no CLAUDE_CODE_OAUTH_TOKEN in .env, up (or the first command that asks Claude) starts a small helper here (python3, stdlib only; the
 # same address rules as the GPU helper; a token on every request) that runs `claude -p` with your own
 # login for the stack's LLM jobs. STUDIO_CLAUDE_PORT (default 4032) moves it.
 BRIDGE_DIR=".claude-bridge"
@@ -376,6 +378,27 @@ claude_bridge_up() {
   done
   say "Claude: the bridge did not start (see $BRIDGE_DIR/server.log)"
   claude_bridge_stop
+}
+
+claude_bridge_healthy() { # claude_bridge_healthy BIND: our bridge runs and takes our token
+  bridge_pid >/dev/null && [ -s "$BRIDGE_DIR/token" ] &&
+    curl -fsS --max-time 3 -H "X-Bridge-Token: $(cat "$BRIDGE_DIR/token")" "http://$1:$BRIDGE_PORT/health" >/dev/null 2>&1
+}
+
+# For commands that ask Claude before (or without) up, like the setup chat's. Unlike claude_bridge_up
+# it never restarts a working bridge: that would cut off the jobs it is running.
+claude_bridge_ensure() {
+  bridge_wanted || return 0
+  local bind i
+  bind="$(gpu_bind)"
+  claude_bridge_healthy "$bind" && return 0
+  mkdir -p "$BRIDGE_DIR" && chmod 700 "$BRIDGE_DIR"
+  for i in $(seq 1 40); do   # one start at a time; a lock left by a killed run is ignored after 20 s
+    mkdir "$BRIDGE_DIR/lock" 2>/dev/null && break
+    sleep 0.5
+  done
+  claude_bridge_healthy "$bind" || claude_bridge_up
+  rmdir "$BRIDGE_DIR/lock" 2>/dev/null || true
 }
 
 # ---------- channel helper (studio/channelhost.py): the dashboard's channel changes, made here ----------
