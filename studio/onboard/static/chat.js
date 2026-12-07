@@ -134,13 +134,60 @@ const WAIT_FLAVOUR = {   // action: [Rocco's pose, which notes]
   channel_on: ["cheer", "tour"], voice_design: ["listen", "tour"],
   propose: ["think", "room"], season_draft: ["think", "room"], season_revise: ["think", "room"],
 };
+// The writers' room wait: what happens, in order. A stage moves on when the command's lines show it
+// (searches give way to other lines), or after its usual time, so the card never sits on one stage.
+const ROOM = {
+  propose: { eta: "Usually 2 to 4 minutes. It's real research, so the ideas are fresh.",
+    stages: [["Reading the latest", "News, studies and what people talk about", 0], ["Picking what fits", "Only stories your audience will love", 100], ["Writing the hooks", "A first line that stops the scroll", 170]] },
+  season_draft: { eta: "Usually 3 to 5 minutes. A whole season is being planned.",
+    stages: [["Reading up", "The facts behind the story", 0], ["Planning the season", "Cast, places and the big turns", 90], ["Writing the episodes", "Each one ends on a cliffhanger", 180]] },
+  season_revise: { eta: "Usually 2 to 3 minutes.",
+    stages: [["Reading your notes", "What you asked to change", 0], ["Rewriting", "Only what needs it", 40], ["Checking it holds together", "Every episode still connects", 110]] },
+};
+const ROCCO_SAYS = [
+  "Rocco is holding the coffee. Claude is doing the reading.",
+  "Good ideas take a little digging. Claude is digging.",
+  "Every idea gets checked against what your audience likes.",
+  "No recycled ideas: Claude is told what you've already seen.",
+  "Stretch, sip something, it's working hard for you.",
+  "Claude reads first and writes second. That's why it takes a minute.",
+];
+// "searching: x" / "fetching: https://site/..." -> what a person would say
+function readingLine(raw) {
+  const t = logText(raw);
+  let m = t.match(/^(?:searching|search|web_search)\s*:\s*(.+)$/i);
+  if (m) return { verb: "Looking up", what: m[1].trim() };
+  m = t.match(/^(?:fetching|reading|web_fetch|opening)\s*:\s*(.+)$/i);
+  if (m) { let w = m[1].trim(); try { w = new URL(w).hostname.replace(/^www\./, ""); } catch (_) { /* not a URL */ } return { verb: "Reading", what: w }; }
+  return null;
+}
 const mss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const logText = (l) => l.replace(/^\s*(…|\.\.\.)\s*/, "").trim();
-function waitCard(title, sub, img, kind) {
+function waitCard(title, sub, img, kind, action) {
   const clock = el("span", { class: "clock mono", "aria-hidden": "true" }, "0:00");
-  const ticker = el("div", { class: "ticker" }, sub ? el("span", {}, sub) : null);
-  const board = kind === "room" ? el("div", { class: "notes", "aria-hidden": "true" }) : null;
-  const tips = TIPS[kind] || [];
+  const room = kind === "room" ? (ROOM[action] || ROOM.propose) : null;
+  const ticker = el("div", { class: "ticker" }, room ? el("span", {}, room.eta) : sub ? el("span", {}, sub) : null);
+  const board = null;
+  // the room: three stages and a live list of what Claude is reading
+  let stageAt = 0, searches = 0, stageEls = [], feed = null, count = null, says = null;
+  const roomBox = room ? (() => {
+    stageEls = room.stages.map(([name, what], i) => el("li", { class: i === 0 ? "on" : "" },
+      el("span", { class: "dot", "aria-hidden": "true" }), el("div", {}, el("b", {}, name), el("small", {}, what))));
+    feed = el("ul", { class: "rfeed", "aria-live": "off" });
+    count = el("span", { class: "rcount" }, "");
+    says = el("div", { class: "rsays" }, el("span", { class: "in" }, ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)]));
+    return el("div", { class: "room" },
+      el("ol", { class: "rstages" }, stageEls),
+      el("div", { class: "rlive" }, el("div", { class: "rhd" }, el("span", {}, "What Claude is reading"), count), feed),
+      says);
+  })() : null;
+  const setStage = (n) => {
+    n = Math.min(n, stageEls.length - 1);
+    if (n <= stageAt) return;
+    stageAt = n;
+    stageEls.forEach((li, i) => { li.className = i < n ? "done" : i === n ? "on" : ""; });
+  };
+  const tips = room ? [] : (TIPS[kind] || []);   // the room has Rocco's own line instead
   let ti = Math.floor(Math.random() * tips.length);
   let tipText = el("span", {}, tips[ti] || "");
   const tip = tips.length ? el("div", { class: "wtip", "aria-hidden": "true" }, el("i", {}, kind === "room" ? "Writers' room" : "Backstage"), tipText) : null;
@@ -149,11 +196,17 @@ function waitCard(title, sub, img, kind) {
       el("img", { class: "rocco", src: `/static/rocco-${img || "think"}.png`, alt: "" }),
       el("div", { class: "t" }, el("div", { class: "hd" }, el("b", {}, title), clock), ticker,
         el("div", { class: "bar", "aria-hidden": "true" }))),
-    board, tip);
+    roomBox, tip);
   let t0 = Date.now(), synced = false;
   let shown = "", seen = new Set();
   const timers = [setInterval(() => { clock.textContent = mss((Date.now() - t0) / 1000); }, 1000)];
-  if (tips.length > 1) timers.push(setInterval(() => {
+  if (room) timers.push(setInterval(() => {
+    const secs = (Date.now() - t0) / 1000;
+    room.stages.forEach(([, , at], i) => { if (secs >= at) setStage(i); });
+  }, 1000), setInterval(() => {
+    says.replaceChildren(el("span", { class: "in" }, ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)]));
+  }, 9000));
+  if (tips.length > 1 && !room) timers.push(setInterval(() => {
     ti = (ti + 1) % tips.length;
     const n = el("span", { class: "in" }, tips[ti]);
     tipText.replaceWith(n);
@@ -162,12 +215,19 @@ function waitCard(title, sub, img, kind) {
   // The command's real lines: the latest slides into the ticker; in the room each new one is pinned as a note.
   const line = (lines, last, seconds) => {
     if (!synced && seconds > 0) { synced = true; t0 = Date.now() - seconds * 1000; }   // a job already running (a resumed start)
-    if (board) for (const raw of lines) {
-      const t = logText(raw).slice(0, 140);
-      if (!t || seen.has(t)) continue;
-      seen.add(t);
-      board.append(el("div", { class: "note-card", style: `--r:${(seen.size % 2 ? -1 : 1) * (1 + (seen.size % 3))}deg` }, t));
-      while (board.children.length > 4) board.firstChild.remove();
+    if (room) {
+      for (const raw of lines) {
+        const t = logText(raw).slice(0, 160);
+        if (!t || seen.has(t)) continue;
+        seen.add(t);
+        const r = readingLine(t);
+        if (!r) { if (searches) setStage(1); continue; }       // past the searches: on to picking
+        searches += 1;
+        feed.prepend(el("li", {}, el("span", { class: "v" }, r.verb), el("span", { class: "w" }, r.what.slice(0, 90))));
+        while (feed.children.length > 4) feed.lastChild.remove();
+        count.textContent = `${searches} ${searches === 1 ? "source" : "sources"} so far`;
+      }
+      return;                                                 // the ticker keeps the time estimate
     }
     const text = logText(last || "").slice(0, 140);
     if (!text || text === shown) return;
@@ -196,7 +256,7 @@ async function terminalNote(node, action, params) {
 }
 async function work(where, title, action, params, opts = {}) {
   const fl = WAIT_FLAVOUR[opts.flavour || action];   // a long wait: the card to watch
-  const w = fl ? waitCard(title, opts.sub, opts.img || fl[0], fl[1]) : waitRow(title, opts.sub, opts.img);
+  const w = fl ? waitCard(title, opts.sub, opts.img || fl[0], fl[1], opts.flavour || action) : waitRow(title, opts.sub, opts.img);
   where.append(w.node);
   if (action === "key_in_terminal" || (action === "tunnel_auto" && params.tool === "ngrok")) terminalNote(w.node, action, params);
   try {
@@ -267,6 +327,7 @@ function go(name, push = true) {
   rail(name);
   save();
   SCREENS[name]();
+  warmVoices(name);
   window.scrollTo(0, 0);
 }
 function back() {
@@ -515,6 +576,14 @@ function preloadKokoro() {
   }).catch((e) => { kokoroSamples = null; kokoroFailed = true; throw e; });
   return kokoroSamples;
 }
+// Called on every screen from the ending on: the samples are made while the user is still a few screens
+// away, so every play button on the voices screen plays at once. An early failure (the studio still
+// starting) is not final: the next screen tries again.
+const WARM_FROM = ["ending", "skill", "skillok", "voice", "kokoro"];
+function warmVoices(name) {
+  if (!WARM_FROM.includes(name) || (S.ans.language || "en").slice(0, 2) !== "en" || kokoroSamples) return;
+  preloadKokoro().catch(() => { kokoroFailed = false; });
+}
 async function voiceFile(id) {           // the preloaded sample, or one made now when the preload failed
   if (!kokoroFailed) { try { await preloadKokoro(); } catch (_) { /* made below */ } }
   if (voiceFiles[id]) return voiceFiles[id];
@@ -754,7 +823,7 @@ SCREENS.claude = () => {
         ? "Uses your Claude plan. You approve one sign-in in your browser; I never see the token."
         : "Its install didn't finish. I'll try again, then you log in with your Claude plan.",
         "Recommended", false),
-      opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
+      opt("key", "Use an API key", "Pay as you go. You paste it in the terminal on this page; it is saved on this computer only.", null))],
     primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key",
       fn: () => (pick !== "code" ? go("apikey") : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
 };
@@ -790,9 +859,16 @@ async function useClaudeCode(holder) {
           { which: "claude_new" }, { sub: "Approve it once; I save the token myself" }));
         if (!live(gen)) return;
         S.secrets.CLAUDE_CODE_OAUTH_TOKEN = true;
-      } catch (_) {
-        if (!live(gen)) return;                       // no token: Claude Code on this computer still works
-        holder.querySelectorAll(".wait,.err,.tpan").forEach((n) => n.remove());
+      } catch (err) {
+        if (!live(gen)) return;
+        // The studio itself couldn't get ready (the image, `init`): say so, don't fall back quietly.
+        if (/could not get ready/i.test(`${err && err.error} ${err && err.hint}`)) {
+          holder.querySelectorAll(".wait,.tpan").forEach((n) => n.remove());
+          errBox(holder, err, [["Try again", () => useClaudeCode(holder)]]);
+          setPrimary("Use my Claude Code", () => useClaudeCode(holder));
+          return;
+        }
+        holder.querySelectorAll(".wait,.err,.tpan").forEach((n) => n.remove());   // no token: Claude Code here still works
       }
     }
     if (S.secrets.CLAUDE_CODE_OAUTH_TOKEN) { S.ans.claude = "Claude Code"; startUp(); return go("channel"); }
@@ -895,7 +971,7 @@ SCREENS.channel = () => {
   const reph = el("div", { class: "reph" }, el("span", { class: "lbl" }, "✎ Rephrase"),
     [["clearer", "Clearer"], ["shorter", "Shorter"], ["punchier", "Punchier"], ["detail", "More detail"], ["spelling", "Fix spelling"]]
       .map(([k, l]) => { const c = el("button", { class: "chip", type: "button", onclick: () => refine(k, c) }, l); return c; }), undoBtn);
-  const fromChat = el("span", { class: "note okt", hidden: !a.fromChat || null }, "✓ Filled in from your chat with Claude");
+  const fromChat = el("div", { class: "note okt", hidden: !a.text || null }, "✓ Your channel: ", a.text);
   // the website
   const siteIn = el("input", { class: "inp", type: "url", placeholder: "yoursite.com", "aria-label": "Website",
     value: (S.site && S.site.url) || "" });
@@ -931,7 +1007,7 @@ SCREENS.channel = () => {
     if (!S.parsed || S.parsed.text !== ta.value.trim()) return false;
     readAs = el("div", { class: "readas" }, "I read it as: ", el("b", {}, S.parsed.read_as || [S.parsed.niche, S.parsed.audience].filter(Boolean).join(" · ")),
       S.site && S.site.summary && !S.site.noPromote && (S.site.summary.promote || []).length ? el("b", {}, ` · promote ${S.site.summary.promote[0]}`) : null,
-      ". ", el("button", { class: "link", type: "button", onclick: () => ta.focus() }, "Fix that"));
+      ". ", el("button", { class: "link", type: "button", onclick: () => { const i = holder.querySelector(".cchat .inp"); if (i) i.focus(); } }, "Fix that with Claude"));
     holder.append(readAs);
     return true;
   };
@@ -946,13 +1022,18 @@ SCREENS.channel = () => {
       go("language");
     } catch (e) { errBox(holder, e); setPrimary("Continue", next); }
   };
-  const { holder } = screen({ q: "Tell me about your channel.", help: "Chat with Claude, tap an answer, or just write it below.",
-    body: [chatPanel(ta),
-      el("div", { class: "lab" }, a.text ? "Your channel, in your words" : "Or write it yourself"),
-      el("div", { class: "field" }, ta, reph), fromChat,
-      site],
+  // the board: the chat with Claude only (no free-text box, rephrase chips or website row on this screen)
+  const { holder } = screen({ q: "Tell me about your channel.", help: "Chat it out with Claude: topic, audience, tone, what to avoid. It asks for whatever is missing.",
+    body: [chatPanel(ta, async (text) => {           // "Use this": take Claude's draft and move on
+      ta.value = a.text = text;
+      a.fromChat = true;
+      S.parsed = null;
+      save();
+      setPrimary("Reading…", null, true);
+      try { await readText(holder); go("language"); }
+      catch (e) { errBox(holder, e); setPrimary("Continue", next); }
+    }), fromChat],
     primary: { label: "Continue", fn: next, disabled: !a.text.trim() } });
-  showSite();
   if (showReadAs()) setPrimary("Looks right", next);
 };
 
@@ -961,9 +1042,10 @@ const OPENER = "What do you end up watching at 1 a.m. when you should be asleep?
 const OPENER_REPLIES = ["Strange history", "Space and science", "True crime", "Money stories"];
 let drawerTurns = null;
 function closeDrawer() { $("drawer-root").replaceChildren(); }
-function chatPanel(ta) {
+function chatPanel(ta, onUse) {
   drawerTurns = drawerTurns || [{ role: "claude", text: OPENER, suggestions: OPENER_REPLIES }];
   const msgs = el("div", { class: "msgs", "aria-live": "polite" });
+  let letters = [];
   // A one-line box that wraps and grows with its text (up to the CSS max-height), in either direction.
   const fit = () => {
     input.style.height = "auto";
@@ -972,13 +1054,16 @@ function chatPanel(ta) {
   };
   const input = el("textarea", { class: "inp", rows: 1, dir: "auto", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude", oninput: fit,
     onkeydown: (e) => {
+      const k = e.key.length === 1 ? "abcdef".indexOf(e.key.toLowerCase()) : -1;
+      if (k >= 0 && k < letters.length && !input.value && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); say(letters[k]); return; }
       if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;   // 229: Safari ending an IME word
       e.preventDefault();
       input.form.requestSubmit();
     } });
   const draw = () => {
     msgs.replaceChildren(...drawerTurns.map((t) => t.draft ? el("div", { class: "draft" }, el("div", {}, t.text), el("div", { style: "margin-top:6px" }, t.draft),
-      el("div", { class: "acts" }, el("button", { class: "go", type: "button", onclick: () => {
+      el("div", { class: "acts" }, el("button", { class: "go", type: "button", onclick: (e) => {
+        if (onUse) { e.currentTarget.disabled = true; onUse(t.draft); return; }
         ta.value = S.ans.text = t.draft;
         S.ans.fromChat = true;
         S.parsed = null;
@@ -989,8 +1074,12 @@ function chatPanel(ta) {
     // One-click answers, only under the latest question.
     const last = drawerTurns[drawerTurns.length - 1];
     const replies = (Array.isArray(last.suggestions) ? last.suggestions : []).filter((s) => typeof s === "string" && s.trim());
-    if (last.role === "claude" && replies.length) msgs.append(el("div", { class: "replies", role: "group", "aria-label": "Suggested answers" },
-      replies.map((s) => el("button", { class: "chip", type: "button", dir: "auto", onclick: () => { input.focus(); say(s); } }, s))));
+    // Answers as a lettered list (A, B, C, D), like a multiple-choice question; the letter key picks one
+    // while the reply box is empty
+    if (last.role === "claude" && replies.length) msgs.append(el("div", { class: "replies abcd", role: "group", "aria-label": "Suggested answers" },
+      replies.slice(0, 6).map((s, i) => el("button", { class: "opt-abc", type: "button", dir: "auto", onclick: () => { input.focus(); say(s); } },
+        el("kbd", { "aria-hidden": "true" }, "ABCDEF"[i]), el("span", {}, s)))));
+    letters = last.role === "claude" ? replies.slice(0, 6) : [];
     msgs.scrollTop = msgs.scrollHeight;
   };
   const send = (e) => {
@@ -1177,7 +1266,7 @@ SCREENS.skill = () => {
   const draw = () => {
     const sk = S.skills || [];
     list.replaceChildren(...sk.map((s, i) => el("button", { class: "opt compact" + (a.skill === s.path ? " sel" : ""), type: "button",
-      onclick: () => { a.skill = s.path; a.skillName = s.name; a.look = null; draw(); } }, el("span", { class: "r" }),
+      onclick: () => { a.skill = s.path; a.skillName = s.name; a.look = null; pasted.value = a.skillPasted = ""; draw(); } }, el("span", { class: "r" }),
       el("div", {}, el("b", {}, s.name, " ", el("span", { class: "note mono" }, folderOf(s.path))), el("small", {}, s.description || "")),
       i === 0 ? el("span", { class: "badge" }, "Found on this machine") : null)));
     if (S.skills && !sk.length) list.replaceChildren(el("div", { class: "note" }, "I found no video skills in ~/.claude/skills. Paste one below, or start with a look."));
@@ -1190,12 +1279,16 @@ SCREENS.skill = () => {
     setPrimary(a.skill ? "Use my skill" : a.look ? "Use this look" : "Pick one", next, !a.skill && !a.look);
     renderSide("phone");
   };
-  pasted.addEventListener("change", () => {
+  // A pasted link wins at once, as you type or paste it: it takes over from a picked look or skill
+  const takePasted = () => {
     const v = pasted.value.trim();
     a.skillPasted = v;
-    if (v) { a.skill = v; a.skillName = v.replace(/\/+$/, "").split("/").pop(); a.look = null; draw(); }
-  });
+    if (v) { a.skill = v; a.skillName = v.replace(/\/+$/, "").replace(/\.git$/, "").split(/[/#]/).filter(Boolean).pop(); a.look = null; draw(); }
+  };
+  pasted.addEventListener("input", takePasted);
+  pasted.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); takePasted(); if (a.skill) next(); } });
   const next = async () => {
+    if (pasted.value.trim() && a.skill !== pasted.value.trim()) takePasted();
     if (a.skill) return go("skillok");
     setPrimary("Saving…", null, true);
     try { await saveChannel(holder); go("voice"); } catch (e) { errBox(holder, e); draw(); }
@@ -1345,7 +1438,10 @@ SCREENS.kokoro = () => {
       try { await kokoroVoices(); } catch (e) { w.node.remove(); errBox(holder, e, [["Try again", () => SCREENS.kokoro()]]); return; } finally { w.node.remove(); }
       if (live(gen)) draw();
     }
-    try { await preloadKokoro(); } catch (_) { /* each play button makes its own sample then */ }
+    const pending = shownVoices(S.voices).some((v) => !voiceFiles[v.id]);
+    const w = pending ? waitRow("Getting the voices ready to play") : null;
+    if (w) holder.append(w.node);
+    try { await preloadKokoro(); } catch (_) { /* each play button makes its own sample then */ } finally { if (w) w.node.remove(); }
     if (!live(gen)) return;
     if (!playingRow) return draw();
     list.querySelectorAll(".play.loading").forEach((b) => { b.classList.remove("loading"); b.removeAttribute("aria-busy"); });
@@ -1465,7 +1561,7 @@ SCREENS.story = () => {
   };
   const more = async (count) => {
     try {
-      const r = await work(holder, "Thinking up ideas", "propose", { slug: S.slug, count, avoid: S.ideas.map((x) => x.topic).slice(-40) },
+      const r = await work(holder, "Claude is digging up story ideas", "propose", { slug: S.slug, count, avoid: S.ideas.map((x) => x.topic).slice(-40) },
         { sub: S.ideas.length ? "" : "I read up on the topic first. This can take a minute." });
       if (!live(gen)) return;
       const fresh = (r.ideas || []).filter((x) => x && x.topic);

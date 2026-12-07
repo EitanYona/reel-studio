@@ -236,3 +236,13 @@ def test_anthropic_tokens_never_reach_the_page_even_split_across_reads():
     out += c.feed(b"", final=True)
     assert tok not in out and "A1b2C3d4" not in out
     assert "Your token: sk-ant-…" in out and out.endswith("Done. Hi s")
+
+
+def test_cursor_moves_between_words_become_spaces():
+    # `claude setup-token` places each word with ESC[nG instead of printing a space
+    from studio.onboard.pty_term import Cleaner
+    raw = (b"Welcome\x1b[9Gto\x1b[12GClaude\x1b[19GCode\r\r\n\x1b[2GPaste\x1b[8Gcode\x1b[13Ghere\r\r\n"
+           b"\x1b]8;id=x;https://claude.ai/oauth/authorize?abc\x07https://claude.ai/oauth/authorize?abc\x1b]8;;\x07\r\n")
+    out = Cleaner().feed(raw, final=True)
+    assert "Welcome to Claude Code" in out and "Paste code here" in out
+    assert "https://claude.ai/oauth/authorize?abc" in out
