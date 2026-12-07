@@ -295,7 +295,7 @@ def test_setup_sees_an_account_made_in_the_dashboard(tmp_path):
         assert argv[-4:] == ["studio", "users", "list", "--json"]
         return R(0, 'log line\n{"ok": true, "users": [{"email": "me@example.com"}]}\n')
 
-    assert actions.studio_accounts(tmp_path, runner=running) == {"ok": True, "emails": ["me@example.com"]}
+    assert actions.studio_accounts(tmp_path, runner=running) == {"ok": True, "emails": ["me@example.com"], "held": None}
     assert actions.studio_accounts(tmp_path, runner=lambda argv, **kw: R(0, ""))["emails"] is None   # not running
     broken = lambda argv, **kw: R(0, "abc\n") if "ps" in argv else R(0, "not json")  # noqa: E731
     assert actions.studio_accounts(tmp_path, runner=broken)["emails"] is None

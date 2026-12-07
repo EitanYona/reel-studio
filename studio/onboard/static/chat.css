@@ -321,3 +321,5 @@ a { color: inherit; }
 .signup .linkish { background: none; border: 0; color: var(--dim); font-size: 13px; text-decoration: underline; margin: 10px auto 0; cursor: pointer; }
 
 [hidden] { display: none !important; }
+.cmd { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.cmd code { min-width: 0; overflow-wrap: anywhere; user-select: all; font-size: 12.5px; background: #111; color: var(--soft); border-radius: 6px; padding: 6px 10px; }

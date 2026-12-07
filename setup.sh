@@ -17,6 +17,8 @@
 #          --terminal (ask in this terminal)   --gui (ask in the browser; finds or installs Python 3.9+)
 #          Any option except --gui uses the terminal. Without options the browser is used when
 #          this is a terminal (setup finds a Python 3.9+, or offers to install one).
+#
+# Docker (with Compose v2) and Claude Code are installed first when missing (scripts/install-deps.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -29,6 +31,7 @@ dashboard_url() {
 
 CH_LANG=""; LLM=""; DB_URL=""; YES=0; START=1; FORCE=0; TTS=""; PUBLISH=none; SERVICES_ONLY=0; START_POSTIZ=0
 UI_MODE=""; SCRIPTED=0; OPEN_AT=()
+ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --llm) SCRIPTED=1; LLM="${2:?--llm needs a value}"; shift 2 ;;
@@ -43,10 +46,28 @@ while [ $# -gt 0 ]; do
     --terminal) UI_MODE=terminal; shift ;;
     --gui) UI_MODE=gui; shift ;;
     --connect) UI_MODE=gui; OPEN_AT=(--open-path "/?mode=connect"); shift ;;   # only the Go live step: connect accounts
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)"; exit 2 ;;
   esac
 done
+
+# Docker and Claude Code are installed here when missing, without asking, for the chat and the menus
+# alike: this terminal is where sudo can ask for a password. (--gui with no terminal, as an agent
+# starts it, leaves this to the chat, which shows the progress in the browser.)
+# shellcheck source=scripts/install-deps.sh
+. scripts/install-deps.sh
+studio_paths
+if [ "$UI_MODE" != gui ] || [ -t 0 ]; then
+  deps=0; studio_install_deps || deps=$?
+  # just added to the docker group: carry on in a shell that has it, instead of asking for a new login
+  # (`sudo -u <yourself>` reads your groups afresh; Ubuntu 26.04 has no `sg`)
+  if [ "$deps" = 4 ] && [ -z "${STUDIO_REGROUPED:-}" ] && command -v sudo >/dev/null 2>&1; then
+    export STUDIO_REGROUPED=1
+    echo "Going on with Docker access (new terminals get it after you log out and in once)."
+    exec sudo --preserve-env=HOME,PATH,TERM,LANG,SETUP_PORT,SSH_CONNECTION,STUDIO_REGROUPED,STUDIO_LLM_TOKEN,STUDIO_TTS_KEY,STUDIO_PYTHON,STUDIO_IMAGE,STUDIO_CLAUDE_PORT,STUDIO_TELEMETRY,DO_NOT_TRACK \
+      -u "$(id -un)" "$PWD/setup.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+  fi
+fi
 
 # The browser chat (studio/onboard) is the default for a plain interactive run. It runs the same
 # ./studio.sh commands; --terminal, or any option that scripts the run, keeps the menus below.
@@ -108,15 +129,15 @@ _auth_from_secret() { STUDIO_SECRET="$SECRET" ./studio.sh auth "$@" --from-env S
 claude_code_signin() {
   local out
   if ! command -v claude >/dev/null 2>&1; then
-    ui_warn "Claude Code is not installed here."
-    ui_die "install Claude Code" "https://claude.com/claude-code, sign in with: claude, then run ./setup.sh again"
+    studio_ensure_claude || ui_die "$STUDIO_DEPS_ERROR" "$STUDIO_DEPS_HINT, then run ./setup.sh again"
   fi
   out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
   if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
-  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: claude   (sign in), then ./setup.sh again"
-  ui_note "Sign in to Claude Code: run  claude  in another terminal and follow its steps."
+  local cl; cl="$(command -v claude)"      # the full path: a new terminal may not have ~/.local/bin on PATH
+  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: $cl   (sign in), then ./setup.sh again"
+  ui_note "Sign in to Claude Code: in another terminal (on a server, ssh in again) run  $cl  and follow its steps."
   while :; do
-    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: claude, then ./setup.sh again"
+    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: $cl, then ./setup.sh again"
     out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
     if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
     ui_warn "still not signed in"
@@ -963,9 +984,8 @@ welcome() {
 welcome
 
 ui_step "Checking this machine"
-command -v docker >/dev/null || ui_die "Docker is not installed" "get it at https://docs.docker.com/get-docker/ and run ./setup.sh again"
-docker info >/dev/null 2>&1 || ui_die "Docker is installed but not running" "start Docker Desktop, then run ./setup.sh again"
-docker compose version >/dev/null 2>&1 || ui_die "Docker Compose v2 is missing (the 'docker compose' command)"
+state="$(studio_docker_state)"
+[ "$state" = ok ] || ui_die "$(studio_docker_error "$state")" "$(studio_docker_hint "$state"), then run ./setup.sh again"
 ui_ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null) and Compose $(docker compose version --short 2>/dev/null)"
 if command -v claude >/dev/null 2>&1; then ui_ok "Claude Code found"; fi
 

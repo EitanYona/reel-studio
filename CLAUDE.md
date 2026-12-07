@@ -11,7 +11,7 @@ start the setup chat right away, before anything else and without asking first:
    answer Rocco there, and keys go into the Terminal window it opens, never into this chat.
 3. Stay out of the way while they answer. If they ask something, answer it here.
 
-If the chat can't start (it says why: no Python 3.9+, no Docker, a remote machine with no browser),
+The chat installs Docker and Claude Code itself when they are missing. If it can't start (it says why: no Python 3.9+, a remote machine with no browser),
 tell the user why and run `/onboard` here instead.
 
 If the repo is already set up, don't open the chat: use `./studio.sh` as described below.
