@@ -77,6 +77,10 @@ def language_brief(channel: dict[str, Any], what: str) -> list[str]:
     so English prompts stay as they were."""
     raw = channel.get("language") or "en"
     if is_english(raw):
+        about = " ".join(str(channel.get(k) or "") for k in ("niche", "audience", "idea"))
+        if any(c.isalpha() and ord(c) > 0x24F for c in about):    # described in another script
+            return [f"Write {what} in English: the narrator speaks English, even though the channel is "
+                    "described in another language."]
         return []
     name = language_name(raw)
     region = audience_region(raw)

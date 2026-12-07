@@ -23,6 +23,8 @@ import logging
 import os
 from typing import Any
 
+from studio.languages import code, is_english, language_name
+
 log = logging.getLogger(__name__)
 
 TELLINGS = ("narrator", "dialogue", "both")
@@ -109,6 +111,42 @@ def _default_choices() -> dict[str, str] | None:
     except Exception as e:  # noqa: BLE001 - a voice list outage must not stop a script or a voice
         log.warning("could not list the %s voices (%s); keeping the bible's voices", provider(), e)
         return None
+
+
+# ---------- the narrator's language decides the channel's ----------
+
+def voice_problem(provider_name: str, voice: str, language: Any) -> str | None:
+    """Why this voice cannot narrate a channel in this language, or None. Kokoro (the free voice)
+    speaks English only; ElevenLabs and OpenAI-compatible voices are taken as multilingual."""
+    if is_english(language) or provider_name == "fake":
+        return None
+    name = language_name(language)
+    if provider_name == "kokoro":
+        return f"Kokoro, the free voice, speaks English only, so it cannot narrate a {name} channel"
+    if voice in VOICES:
+        return f"{voice} is an English Kokoro voice, so it cannot narrate a {name} channel"
+    return None
+
+
+def voice_fix(provider_name: str) -> str:
+    if provider_name == "kokoro":
+        return ("connect a voice that speaks it (./studio.sh auth elevenlabs, or ./studio.sh auth openai), "
+                "or make the channel English (--language en)")
+    return "pick another voice with --voice (./studio.sh voices list)"
+
+
+def narrator_voices(channel: dict[str, Any]) -> list[str]:
+    """The narrator voice of the channel and of each format that sets its own ("" = none picked)."""
+    top = str((channel.get("voice") or {}).get("name") or "")
+    names = [str((b.get("voice") or {}).get("name") or top) for b in (channel.get("formats") or {}).values()
+             if isinstance(b, dict)]
+    return list(dict.fromkeys(names or [top]))
+
+
+def tts_for(tts: Any, channel: dict[str, Any]) -> Any:
+    """The TTS to use for this channel: a provider that sends a language code sends the channel's."""
+    make = getattr(tts, "for_language", None)
+    return make(code(channel.get("language"))) if make else tts
 
 
 def telling(channel: dict[str, Any]) -> str:

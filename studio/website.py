@@ -445,7 +445,8 @@ SYSTEM = (
     "(nothing worth linking), `line` (what the narrator says last, one short spoken sentence, no web "
     "address in it), `url` (the page for link/product, from summary.links; empty for follow). `brief`: "
     "Markdown for the writers, at most 300 words, under the headings What it promotes, Links, Tone, "
-    "Don't say. Use only what the pages say. Write in the language of the site.")
+    "Don't say. Use only what the pages say. Write in the language of the site, except `suggested_ending.line`: "
+    "the narrator says it, so write it in the channel's language when one is given.")
 
 
 def _pages_prompt(url: str, read: list[dict[str, Any]], language: str | None) -> str:

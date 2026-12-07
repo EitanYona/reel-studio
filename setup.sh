@@ -263,21 +263,22 @@ switch_tts() {
 }
 
 # eleven_fallback WHY: no working ElevenLabs key. English: switch to Kokoro. Another language:
-# Kokoro speaks English only, so ask. Returns 1 when the user wants to try another key.
+# Kokoro speaks English only, so ask (or stop). Returns 1 when the user wants to try another key.
 eleven_fallback() {
   local fbch=3
   if [ "${CH_LANG:-en}" != en ] && [ "$TUI" = 1 ] && [ "$YES" = 0 ]; then
-    ui_warn "$1. Kokoro, the free voice, speaks English only: $(lang_name) videos would be narrated in English."
+    ui_warn "$1. Kokoro, the free voice, speaks English only, so it cannot narrate $(lang_name) videos."
     ui_select fbch "What now?" 1 \
       "Try another ElevenLabs key|create a new key on the ElevenLabs page" \
       "OpenAI-compatible voice|any service with an OpenAI-style API, needs a key" \
-      "Kokoro anyway|free, English narration"
+      "Make the videos in English|keeps the free voice"
     case "$fbch" in
       1) return 1 ;;
       2) switch_tts openai "an OpenAI-compatible voice"; tts_secret; return 0 ;;
+      *) CH_LANG=en ;;
     esac
   elif [ "${CH_LANG:-en}" != en ]; then
-    ui_warn "$1: using Kokoro, the free voice, which speaks English only (videos will be in English)"
+    ui_die "$1, and Kokoro, the free voice, speaks English only" "set STUDIO_TTS_KEY, or use --language en"
   else
     ui_warn "$1: using Kokoro, the free voice that runs on this machine"
   fi
@@ -337,13 +338,24 @@ elevenlabs_secret() {
   ui_ok "ElevenLabs connected"
 }
 
-# ask_language: the videos' language -> CH_LANG (asked once, first thing)
+# guess_language TEXT...: he for Hebrew letters, else he when the computer's locale is Hebrew, else
+# the language already chosen -> prefills the question
+guess_language() {
+  if printf '%s' "$*" | LC_ALL=C grep -qF $'\xd7'; then echo he
+  elif [ -n "$CH_LANG" ]; then echo "$CH_LANG"
+  else case "${LC_ALL:-${LANG:-}}" in he*|iw*) echo he ;; *) echo en ;; esac
+  fi
+}
+
+# ask_language [TEXT...]: the narrator's language -> CH_LANG. Everything the channel makes follows it.
 ask_language() {
-  local lch
+  local lch guess def=1
   [ -z "$FIX_LANG" ] || { CH_LANG="$FIX_LANG"; return 4; }
   if [ "$TUI" = 0 ] || [ "$YES" = 1 ]; then CH_LANG=en; return 4; fi
+  guess="$(guess_language "$@")"
+  case "$guess" in en) def=1 ;; he|iw) def=2 ;; *) def=3 ;; esac
   while :; do
-    ui_select lch "Which language are the videos in?" 1 \
+    ui_select lch "What language should the narrator speak?" "$def" \
       "English" "Hebrew" "Another language|type its code, e.g. es, de, pt-BR" || return 3
     case "$lch" in
       2) CH_LANG=he; return 0 ;;
@@ -483,6 +495,7 @@ host_tz() {
 }
 
 CH_SERIES=0; CH_EPS=0
+NEED_UP=0
 CH_VOICE=""; CH_SLUG=""; CH_NICHE=""; CH_SUMMARY=""; CH_LOOK=""; CH_SKILL=""; CH_ON=0; CH_ARGS=()
 
 # choose_skill -> CH_SKILL: any Claude skill the user brings. We only suggest; nothing is bundled.
@@ -531,8 +544,8 @@ channel_questions() {
     ui_step "Your first channel"
   fi
   ui_note "Tell reel-studio what to make. You can change all of it later. Esc goes back one question."
-  run_steps cq_niche cq_idea cq_audience cq_kind cq_eps cq_series_pace cq_fmt cq_reels_pace \
-    cq_weekly cq_tell cq_style cq_lang pick_voice
+  run_steps cq_niche cq_idea cq_lang cq_audience cq_kind cq_eps cq_series_pace cq_fmt cq_reels_pace \
+    cq_weekly cq_tell cq_style pick_voice
 
   if [ "$kind" = 2 ]; then
     CH_SERIES=1; CH_EPS="$eps"
@@ -548,11 +561,6 @@ channel_questions() {
   CH_ARGS+=(--telling "$tell"); told="a narrator and the characters"
   [ "$tell" != narrator ] || told="a narrator"; [ "$tell" != dialogue ] || told="the characters"
   CH_SUMMARY="$CH_SUMMARY, told by $told"
-  if [ "$CH_LANG" != en ] && ./studio.sh auth status --json 2>/dev/null | tr -d '\r' | grep -q '"tts": "kokoro"'; then
-    ui_warn "your voice is Kokoro, which speaks English only"
-    ui_note "for $(lang_name) videos: ./setup.sh, choose \"Change Claude, voice or database\", then ElevenLabs"
-  fi
-
   # the channel's ID (its folder, and the name in commands) comes from the topic; shown at the end
   slug="$(LC_ALL=C slugify "$niche" || true)"; [ -n "$slug" ] || slug=my-channel
   while [ -e "channels/$slug" ]; do slug="$slug-2"; done
@@ -655,7 +663,39 @@ cq_style() {
   return 0
   done
 }
-cq_lang() { [ "${LANG_ASKED:-0}" = 0 ] || return 4; ask_language; }
+# Asked right after the description. Already asked in this run: again only when the description is
+# written in another language than the answer.
+cq_lang() {
+  if [ "${LANG_ASKED:-0}" = 1 ]; then
+    [ "$(guess_language "$niche" "$idea")" != "$CH_LANG" ] || return 4
+    [ -z "$FIX_LANG" ] || return 4
+    local before="$CH_LANG"; CH_LANG=""
+    ask_language "$niche" "$idea" || { CH_LANG="$before"; return 3; }
+  else
+    ask_language "$niche" "$idea" || return $?
+  fi
+  voice_for_language
+}
+
+kokoro_set() { ./studio.sh auth status --json 2>/dev/null | tr -d '\r' | grep -q '"tts": "kokoro"'; }
+
+# voice_for_language: the free voice speaks English only. A channel in another language gets another
+# voice now, or is made in English.
+voice_for_language() {
+  local vch
+  while [ "$CH_LANG" != en ] && kokoro_set; do
+    ui_warn "Kokoro, the free voice, speaks English only, so it cannot narrate a $(lang_name) channel"
+    ui_select vch "What now?" 1 \
+      "Connect ElevenLabs|your ElevenLabs account, speaks $(lang_name)" \
+      "OpenAI-compatible voice|any service with an OpenAI-style API" \
+      "Make the channel in English|keeps the free voice" || return 3
+    case "$vch" in
+      1) ./studio.sh auth elevenlabs && NEED_UP=1 || ui_warn "ElevenLabs was not connected" ;;
+      2) ./studio.sh auth openai && NEED_UP=1 || ui_warn "the voice was not connected" ;;
+      *) CH_LANG=en ;;
+    esac
+  done
+}
 
 # propose_ideas COUNT [SHOWN...] -> NEW_T / NEW_W: topic ideas from the research, each with its reason
 # (setup reads the two line shapes `topics propose` prints: "N. topic" and "   why: reason")
@@ -1008,7 +1048,8 @@ if [ "$WRITE" = 1 ]; then
   case "$LLM" in claude-code|anthropic|fake) ;; *) ui_die "unknown --llm '$LLM'" "use claude-code, anthropic or fake" ;; esac
   case "$TTS" in kokoro|elevenlabs|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, elevenlabs, openai or fake" ;; esac
   [ "$TTS" != kokoro ] || [ "$CH_LANG" = en ] \
-    || ui_warn "Kokoro speaks English only; $(lang_name) videos need ElevenLabs or an OpenAI-compatible voice"
+    || ui_die "Kokoro, the free voice, speaks English only, so it cannot narrate $(lang_name) videos" \
+         "use --tts elevenlabs or --tts openai, or --language en"
 
   ui_step "Configuration"
   init_args=(--llm "$LLM" --tts "$TTS" --publish "$PUBLISH" --no-start)
@@ -1036,6 +1077,8 @@ if [ "$START" = 1 ] && { [ "$YES" = 1 ] || [ "$TUI" = 0 ] || ui_confirm "Start r
   ui_step "Starting reel-studio"
   if ui_wait "Starting the stack and checking it (first time: a few minutes)" "$LOGDIR/up.log"; then
     started=1
+    # a voice connected during the channel questions: restart so the workers use it
+    [ "$NEED_UP" = 0 ] || ui_run "Restarting with the new voice" "$LOGDIR/up-voice.log" ./studio.sh up || true
   else
     started=0; ui_warn "it started, but some checks fail: ./studio.sh doctor shows what to fix"
   fi

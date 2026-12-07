@@ -15,6 +15,7 @@ from studio import ending
 from studio import slots
 from studio.render import captions
 from studio import voices as voicing
+from studio.languages import is_english, language_brief, language_name, words_per_second
 from studio.contracts import Defer, ProviderError, PublishRequest, StageContext
 from studio.pipeline import artifact_kind
 
@@ -168,6 +169,15 @@ SYSTEM = ("You work on short narrated videos for the channel \"{name}\" "
           "matching the given schema.")
 
 
+def system_prompt(channel: dict[str, Any], name: str | None = None) -> str:
+    """SYSTEM for a channel. A non-English channel also hears it here, so prompt files copied before
+    they had a Language section still write in the narrator's language."""
+    system = SYSTEM.replace("{name}", str(name or channel.get("name") or channel.get("slug"))).replace(
+        "{language}", str(channel.get("language") or "en"))
+    return " ".join([system, *language_brief(
+        channel, "everything the viewer hears or reads (narration, on-screen text, title, caption, hashtags)")])
+
+
 def fill(template: str, values: dict[str, Any]) -> str:
     """str.replace, not format(): prompt files may contain literal braces (JSON examples)."""
     for key, value in values.items():
@@ -185,14 +195,15 @@ def length_values(video: dict[str, Any] | None, default_max: int = 60) -> dict[s
     return {"max_seconds": mx, "target_seconds": tg, "target_set": bool(set_)}
 
 
-def append_length(raw: str, prompt: str, values: dict[str, Any]) -> str:
+def append_length(raw: str, prompt: str, values: dict[str, Any], language: Any = "en") -> str:
     """A prompt without {target_seconds} gets the chosen target appended (only when the channel set one)."""
     if not values.get("target_set") or "{target_seconds}" in raw:
         return prompt
     t, mx = int(values["target_seconds"]), int(values["max_seconds"])
+    wps = WORDS_PER_SECOND if is_english(language) else words_per_second(language)
     return (prompt.rstrip("\n") + f"\n\nLength target: aim for about {t} seconds of narration "
-            f"(about {round(t * WORDS_PER_SECOND)} spoken words at {WORDS_PER_SECOND} words per second, "
-            f"in English); never more than {mx} seconds.\n")
+            f"(about {round(t * wps)} spoken words at {wps} words per second, "
+            f"in {language_name(language or 'en')}); never more than {mx} seconds.\n")
 
 
 def kind_of(entry: dict[str, Any]) -> str:
@@ -213,11 +224,10 @@ def _llm_call(ctx: StageContext, values: dict[str, Any], schema: dict[str, Any])
         prompt = prompt.rstrip("\n") + tail + cv + "\n"
     if scripted:        # how every video ends, the channel's website (WP2): appended when not placed
         prompt = ending.append_blocks(raw, prompt, values)
-        prompt = append_length(raw, prompt, values)
+        prompt = append_length(raw, prompt, values, ctx.channel.get("language"))
     llm_cfg = ctx.settings.get("llm", {})
     model_key = entry.get("model", "write")
-    system = SYSTEM.replace("{name}", ctx.channel["name"]).replace(
-        "{language}", ctx.channel.get("language", "en"))
+    system = system_prompt(ctx.channel)
     result = ctx.llm.complete_json(system=system, prompt=prompt, schema=schema,
                                    model=llm_cfg.get("models", {}).get(model_key, model_key),
                                    effort=entry.get("effort") or llm_cfg.get("effort", {}).get(model_key, "medium"),
@@ -518,15 +528,16 @@ def voice(ctx: StageContext) -> None:
     audio = ctx.workdir / "voice.mp3"
     cfg = ctx.channel.get("voice", {})
     meta: dict[str, Any] = {}
+    tts = voicing.tts_for(ctx.tts, ctx.channel)
     if is_dialogue(lines):
         vmap = episode_voices(ctx, lines)
-        words = voice_dialogue(ctx.tts, lines, vmap, float(cfg.get("speed", 1.0)),
+        words = voice_dialogue(tts, lines, vmap, float(cfg.get("speed", 1.0)),
                                float(cfg.get("gap_seconds", 0.25)), audio)
         meta["voices"] = vmap
         characters = sum(len(text) for _, text in speaker_groups(lines))
     else:
         narration = " ".join(line["say"].strip() for line in lines)
-        words = ctx.tts.synthesize(text=narration, voice=cfg.get("name", ""),
+        words = tts.synthesize(text=narration, voice=cfg.get("name", ""),
                                    speed=float(cfg.get("speed", 1.0)), out_path=audio)
         characters = len(narration)
     if ctx.add_cost:        # the characters sent to the voice provider, priced (docs/costs.md)
@@ -811,6 +822,8 @@ def render_with_skill(ctx: StageContext, data: dict, vfiles: dict[str, Path], pr
                            "screen": l.get("screen", "")} for l in lines]
         brief["speakers"] = [{"name": n, "voice": v, "look": looks.get(n, ""),
                               "narrator": n == voicing.NARRATOR} for n, v in vmap.items()]
+    if not is_english(ch.get("language")):
+        brief["language_rule"] = " ".join(language_brief(ch, "every word shown on screen"))
     with_captions = captions.enabled(ch)
     if with_captions:       # reel-studio burns them in afterwards (owner 2026-12-02)
         brief["captions"] = {"by": "reel-studio", "draw_none_yourself": True,

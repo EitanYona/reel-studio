@@ -193,6 +193,21 @@ def cmd_doctor(args, out: Out) -> int:
     db_ok = check("database", lambda: db.connect(settings).execute("select version() as v").fetchone()["v"][:40])
     loaded: dict[str, Any] = {}
     check("channels", lambda: ", ".join(loaded.update(config.load_channels(settings)) or loaded) or "none found")
+    from studio import voices
+    tts_name = voices.provider(settings)
+    for slug, ch in loaded.items():
+        language = ch.get("language") or "en"
+        for name in voices.narrator_voices(ch):
+            problem = voices.voice_problem(tts_name, name, language)
+            if not problem:
+                continue
+            fix = voices.voice_fix(tts_name) + f" with ./studio.sh channel edit {slug}"
+            if name:
+                checks.append({"name": f"voice language: {slug}", "ok": False, "detail": problem, "fix": fix})
+                out.say(f"FAIL  voice language: {slug}: {problem}\n      fix: {fix}")
+            else:                   # no voice picked yet (setup stopped before the voice step)
+                warn_check(f"voice language: {slug}", lambda p=problem: (p, False), fix)
+            break
     from studio.skills import channel_skills
     skilled = [slug for slug, ch in loaded.items() if channel_skills(ch)]
     if skilled and db_ok:

@@ -603,7 +603,10 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "idea_refine":
         return Spec(studio("idea", "refine", "--text", text(p, "text", 2000), "--style", choice(p, "style", REFINE_STYLES)))
     if name == "idea_chat":
-        return Spec(studio("idea", "chat", "--turns", turns(p)))
+        lang = str(p.get("language") or "")
+        if lang and not LANGUAGE.match(lang):
+            raise ValueError("bad language")
+        return Spec(studio("idea", "chat", "--turns", turns(p), *(["--language", lang] if lang else [])))
     if name == "channel_website":
         argv = ["channel", "website", slug(p), site_url(p)]
         if p.get("no_promote"):
@@ -677,6 +680,8 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
             if not (NAME.match(v) or ELEVEN_ID.match(v)):
                 raise ValueError("bad voice")
             argv += ["--voice", v]
+        else:                           # the voice screen comes after the first save
+            argv += ["--voice-later"]
         if p.get("idea"):
             argv += ["--idea", text(p, "idea", 2000)]
         return Spec(studio(*argv))

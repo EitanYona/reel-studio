@@ -493,8 +493,7 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
     if entry is None:
         raise ValueError(f"channel {channel.get('slug')} has no script stage with a prompt")
     conf = settings.get("llm") or {}
-    system = stages.SYSTEM.replace("{name}", str(channel.get("name") or channel.get("slug"))).replace(
-        "{language}", str(channel.get("language") or "en"))
+    system = stages.system_prompt(channel)
 
     def call(e: dict[str, Any], values: dict[str, Any], schema: dict[str, Any], extra: str = "") -> dict[str, Any]:
         key = e.get("model", "write")
@@ -505,7 +504,7 @@ def sample(settings: dict[str, Any], channel: dict[str, Any], topic: str, llm=No
         prompt = stages.fill(raw, values)
         if "lines" in (schema.get("properties") or {}):      # the script: how it ends, the website
             prompt = ending.append_blocks(raw, prompt, values)
-            prompt = stages.append_length(raw, prompt, values)
+            prompt = stages.append_length(raw, prompt, values, channel.get("language"))
         prompt += extra
         return llm.complete_json(system=system, prompt=prompt, schema=schema,
                                  model=(conf.get("models") or {}).get(key, key),
