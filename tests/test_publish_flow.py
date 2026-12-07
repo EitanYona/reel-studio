@@ -10,8 +10,10 @@ pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 # handoff_minutes: hand every booked post to the publisher at once (these tests are about publishing;
 # tests/test_scheduler.py covers waiting for the time)
+# lead_minutes: a slot under a minute away is moved to a minute from now at handoff, which broke the
+# slot assertions when the tests ran just before one of these times
 PUBLISH = {"timezone": "UTC", "slots": ["00:00", "06:00", "12:00", "18:00"], "days_ahead": 2,
-           "lead_minutes": 0, "handoff_minutes": 10 ** 6, "platforms": [{"platform": "youtube"}]}
+           "lead_minutes": 5, "handoff_minutes": 10 ** 6, "platforms": [{"platform": "youtube"}]}
 
 
 class StubPublisher:
@@ -118,7 +120,8 @@ def test_non_retryable_publish_frees_slot(conn, tmp_path):
 
 def test_full_slots_defer_without_using_attempts(conn, tmp_path):
     from studio.worker import drive_story
-    channels = channel_with_publish(tmp_path, slots=["12:00"], days_ahead=1)
+    far = datetime.now(timezone.utc) + timedelta(hours=12)     # one slot in the window, never about to pass
+    channels = channel_with_publish(tmp_path, slots=[f"{far:%H:%M}"], days_ahead=1)
     prov = prov_with(tmp_path, StubPublisher(), reviews=(True, True))
     drive_story(conn, SETTINGS, channels, "demo", "a", providers=prov)
     b = drive_story(conn, SETTINGS, channels, "demo", "b", providers=prov)
