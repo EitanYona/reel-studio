@@ -65,7 +65,7 @@ STATIC_FILES = {
     **{f"rocco-{n}.png": "image/png" for n in ("head", "wave", "think", "cheer", "read", "clap", "listen")},
 }
 CSP = ("default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' "
-       "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; "
+       "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'{dash}; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 JOB = re.compile(r"^/api/job/([0-9a-f]{12})$")
 VOICE = re.compile(r"^/voice/([A-Za-z0-9_-]{1,80}\.mp3)$")
@@ -314,7 +314,7 @@ def make_handler(app: App):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("Content-Security-Policy", CSP.replace("{dash}", self._dashboard_origin()))
             self.end_headers()
             self.wfile.write(body)
 
@@ -471,6 +471,13 @@ def make_handler(app: App):
                 return public
             name = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
             return "http://%s:%s" % (name, actions.dashboard_port(ROOT))
+
+        def _dashboard_origin(self) -> str:
+            """For the page's connect-src: the last screen checks that this browser can open the dashboard
+            before it leaves setup (on a server the dashboard's port may not be brought over yet)."""
+            u = urllib.parse.urlsplit(self._dashboard())
+            origin = f"{u.scheme}://{u.netloc}"
+            return " " + origin if u.scheme in ("http", "https") and re.fullmatch(r"[A-Za-z0-9.:\[\]-]+", u.netloc) else ""
 
         def _redirect(self, url: str) -> None:
             self.send_response(302)

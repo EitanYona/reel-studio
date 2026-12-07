@@ -21,6 +21,17 @@ def test_after_setup_the_chat_sends_the_creator_to_the_floor(live):  # noqa: F81
     assert call(port, "GET", "/?mode=channel")[0] == 200                               # another channel still opens
 
 
+def test_the_page_may_check_the_dashboard_and_nothing_else(live):  # noqa: F811
+    _, port = live
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", "/")
+    csp = conn.getresponse().getheader("Content-Security-Policy")
+    conn.close()
+    connect = next(d for d in csp.split(";") if d.strip().startswith("connect-src")).split()
+    assert connect == ["connect-src", "'self'", "http://127.0.0.1:4020"]                # the floor check's fetch
+    assert "{dash}" not in csp
+
+
 def test_on_a_server_the_page_says_how_to_bring_the_dashboard_over(monkeypatch):
     from studio.onboard import actions
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
