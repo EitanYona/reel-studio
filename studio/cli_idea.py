@@ -40,6 +40,8 @@ def cmd_idea(args, out: Out) -> int:
         raise CliError(str(e), 'e.g. --turns \'[{"role": "user", "text": "true crime for teens"}]\'') from None
     out.set(**res)
     out.say(res["reply"])
+    for s in res["suggestions"]:
+        out.say(f"  - {s}")
     if res["draft"]:
         out.say("")
         out.say(f"draft: {res['draft']}")
@@ -56,5 +58,5 @@ def add_parsers(sub, leaf) -> None:
     p = leaf(isub, "chat", cmd_idea, "Work out a channel idea with Claude, one question at a time",
              "Stateless: send every turn so far as JSON, the last one the user's. Claude asks one question, "
              "or proposes a description in `draft` (null until it does). "
-             '--json: {"reply", "draft"}.')
+             '--json: {"reply", "draft", "suggestions"} (suggestions: up to 4 short answers to the question).')
     p.add_argument("--turns", required=True, help='JSON list of {"role": "user"|"claude", "text": "..."}')

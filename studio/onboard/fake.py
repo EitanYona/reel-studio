@@ -295,12 +295,14 @@ def _parse(text: str) -> Dict[str, Any]:
 def _chat(turns: List[Dict[str, Any]]) -> Dict[str, Any]:
     mine = [t for t in turns if t.get("role") == "user"]
     if len(mine) == 1:
-        return {"ok": True, "reply": "Weird as in funny, or weird as in dark?", "draft": None}
+        return {"ok": True, "reply": "Weird as in funny, or weird as in dark?", "draft": None,
+                "suggestions": ["Funny", "Dark", "A bit of both"]}
     if len(mine) == 2:
-        return {"ok": True, "reply": "Who is watching: kids, teens, or grown-ups?", "draft": None}
+        return {"ok": True, "reply": "Who is watching: kids, teens, or grown-ups?", "draft": None,
+                "suggestions": ["Kids", "Teens", "Grown-ups"]}
     return {"ok": True, "reply": "Here's a draft for your channel:",
             "draft": "Strange true stories from history that sound made up but aren't. For grown-ups who like "
-                     "a good yarn. Dry humour, never mocking real people. No wars after 1945."}
+                     "a good yarn. Dry humour, never mocking real people. No wars after 1945.", "suggestions": []}
 
 
 REFINED = {

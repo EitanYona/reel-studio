@@ -12,6 +12,7 @@ from studio.languages import language_name
 
 MAX_TEXT = 4000
 MAX_TURNS = 30
+MAX_SUGGESTION = 80
 STYLES = {
     "clearer": "Make it clearer: plain words, one idea per sentence, nothing vague.",
     "shorter": "Make it shorter: keep every fact and wish, cut the rest. At most half as long.",
@@ -116,8 +117,9 @@ def refine(settings: dict[str, Any], text: str, style: str, llm: Any = None) -> 
 
 CHAT_SCHEMA = {
     "type": "object",
-    "properties": {"reply": {"type": "string"}, "draft": {"type": "string"}},
-    "required": ["reply", "draft"],
+    "properties": {"reply": {"type": "string"}, "draft": {"type": "string"},
+                   "suggestions": {"type": "array", "items": {"type": "string"}}},
+    "required": ["reply", "draft", "suggestions"],
 }
 CHAT_SYSTEM = (
     "You help someone work out what their faceless short-video channel should be: the topic, who it is "
@@ -125,8 +127,10 @@ CHAT_SYSTEM = (
     "question at a time, and only what you still need. As soon as you know enough (usually after two to "
     "four answers), propose the channel description in `draft`: two to four sentences in their words, "
     "ready to paste (topic, audience, tone, what to avoid), and in `reply` say in one line that this is "
-    "your proposal and they can use it or change it. Until then `draft` is an empty string. Reply in "
-    "the language they write in.")
+    "your proposal and they can use it or change it. Until then `draft` is an empty string. With every "
+    "question, put in `suggestions` two to four short answers to that question, different from each other, "
+    "a few words each, as they would say them; they are shown as one-click buttons. With a `draft`, "
+    "`suggestions` is an empty list. Reply, and write the suggestions, in the language they write in.")
 
 
 def _turns(raw: Any) -> list[dict[str, str]]:
@@ -149,8 +153,21 @@ def _turns(raw: Any) -> list[dict[str, str]]:
     return turns
 
 
+def _suggestions(value: Any) -> list[str]:
+    """The one-click answers: 2 to 4 short distinct strings, else none. Never raises."""
+    if not isinstance(value, list):
+        return []
+    out: dict[str, str] = {}
+    for item in value:
+        text = " ".join(item.split()) if isinstance(item, str) else ""
+        if text and len(text) <= MAX_SUGGESTION:
+            out.setdefault(text.casefold(), text)
+    return list(out.values())[:4] if len(out) >= 2 else []
+
+
 def chat(settings: dict[str, Any], turns: Any, llm: Any = None) -> dict[str, Any]:
-    """Stateless: the page sends every turn so far. Returns {reply, draft} (draft None until proposed)."""
+    """Stateless: the page sends every turn so far. Returns {reply, draft, suggestions}: draft is None
+    until proposed; suggestions are short answers to the question (empty with a draft)."""
     turns = _turns(turns)
     convo = "\n\n".join(f"{'Them' if t['role'] == 'user' else 'You'}: {t['text']}" for t in turns)
     data = ask_json(settings, system=CHAT_SYSTEM, prompt=f"The conversation so far:\n\n{convo}\n\nYour turn.",
@@ -159,5 +176,6 @@ def chat(settings: dict[str, Any], turns: Any, llm: Any = None) -> dict[str, Any
     draft = str(data.get("draft") or "").strip() or None
     if not reply and not draft:
         raise ValueError("Claude returned an empty reply")
-    return {"reply": reply or "Here is my proposal.", "draft": draft}
+    return {"reply": reply or "Here is my proposal.", "draft": draft,
+            "suggestions": [] if draft else _suggestions(data.get("suggestions"))}
 

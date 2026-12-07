@@ -70,14 +70,23 @@ class ClaudeCodeLLM:
             r = httpx.post(f"{url}/v1/complete", json=body, headers={"X-Bridge-Token": token},
                            timeout=timeout + 60)
         except httpx.HTTPError as e:
-            raise ProviderError(f"the Claude bridge on this computer did not answer ({type(e).__name__});"
-                                " ./studio.sh up starts it", retryable=True) from e
+            raise ProviderError(f"the Claude bridge on this computer did not answer ({type(e).__name__})",
+                                retryable=True, hint="try again; if it keeps happening, check that no firewall"
+                                " blocks Docker from reaching this computer (log: .claude-bridge/server.log)") from e
         if r.status_code == 401:
             raise ProviderError("the Claude bridge refused the token; run ./studio.sh up again", retryable=False)
         if r.status_code != 200:
             raise ProviderError(f"Claude bridge {r.status_code}: {r.text[:200]}", retryable=r.status_code >= 500)
         out = r.json()
         return parse_result(out.get("stdout") or "", out.get("stderr") or "", int(out.get("returncode") or 0), model)
+
+    def _refuse_bare_container(self) -> None:
+        """A container has no claude login of its own: without a bridge or a token, say so instead of
+        running the image's `claude`, which would only answer "not logged in"."""
+        if os.path.exists("/.dockerenv") and not any(os.environ.get(v) for v in TOKEN_VARS):
+            raise ProviderError("reel-studio couldn't reach Claude Code on this computer", retryable=False,
+                                hint="check that `claude` works in a Terminal here"
+                                " (log: .claude-bridge/server.log)")
 
     def check(self) -> str:
         bridge = self._bridge()
@@ -110,6 +119,7 @@ class ClaudeCodeLLM:
         if bridge:
             return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
                                     effort=effort, web=False, timeout=self.timeout)
+        self._refuse_bare_container()
         args = [self.binary, "-p", "--output-format", "json",
                 "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                 "--model", model, "--effort", effort,
@@ -144,6 +154,7 @@ class ClaudeCodeLLM:
                 progress("Claude is searching the web")
             return self._via_bridge(bridge, system=system, prompt=prompt, schema=schema, model=model,
                                     effort=effort, web=True, timeout=float(timeout or self.timeout))
+        self._refuse_bare_container()
         web = "WebSearch,WebFetch"
         args = [self.binary, "-p", "--output-format", "stream-json" if progress else "json",
                 *(["--verbose"] if progress else []),
@@ -234,8 +245,13 @@ def parse_result(stdout: str, stderr: str, returncode: int, model: str) -> LLMRe
         msg = ((r or {}).get("result") if isinstance(r, dict) else None) or (stdout + stderr)[-500:] \
             or f"exit {returncode}"
         low = str(msg).lower()
+        if returncode == 127:
+            raise ProviderError("Claude Code isn't installed on this computer", retryable=False,
+                                hint="install it (https://claude.com/claude-code), run `claude` in a Terminal,"
+                                " log in")
         if any(h in low for h in _AUTH_HINTS):
-            raise ProviderError(f"claude is not logged in: {msg}", retryable=False)
+            raise ProviderError("Claude Code isn't signed in on this computer", retryable=False,
+                                hint="run `claude` in a Terminal and log in")
         # usage limits and transient errors clear up later: let the queue retry with backoff
         raise ProviderError(f"claude -p failed: {msg}", retryable=True)
 

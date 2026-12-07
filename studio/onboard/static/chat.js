@@ -738,10 +738,11 @@ SCREENS.channel = () => {
 
 // The side chat: Claude asks, you answer, it ends in a draft you can use. Nothing is saved until "Use this".
 const OPENER = "What do you end up watching at 1 a.m. when you should be asleep?";
+const OPENER_REPLIES = ["Strange history", "Space and science", "True crime", "Money stories"];
 let drawerTurns = null;
 function closeDrawer() { $("drawer-root").replaceChildren(); }
 function openDrawer(ta) {
-  drawerTurns = drawerTurns || [{ role: "claude", text: OPENER }];
+  drawerTurns = drawerTurns || [{ role: "claude", text: OPENER, suggestions: OPENER_REPLIES }];
   const msgs = el("div", { class: "msgs", "aria-live": "polite" });
   // A one-line box that wraps and grows with its text (up to the CSS max-height), in either direction.
   const fit = () => {
@@ -765,21 +766,29 @@ function openDrawer(ta) {
         SCREENS.channel();
       } }, "Use this"), el("button", { class: "ghost sm", type: "button", onclick: () => { input.value = "Make it darker"; fit(); input.focus(); } }, "Make it darker")))
       : el("div", { class: "bub " + t.role + (t.error ? " err" : ""), role: t.error ? "alert" : null, dir: "auto" }, t.text)));
+    // One-click answers, only under the latest question.
+    const last = drawerTurns[drawerTurns.length - 1];
+    const replies = (Array.isArray(last.suggestions) ? last.suggestions : []).filter((s) => typeof s === "string" && s.trim());
+    if (last.role === "claude" && replies.length) msgs.append(el("div", { class: "replies", role: "group", "aria-label": "Suggested answers" },
+      replies.map((s) => el("button", { class: "chip", type: "button", dir: "auto", onclick: () => { input.focus(); say(s); } }, s))));
     msgs.scrollTop = msgs.scrollHeight;
   };
-  const send = async (e) => {
+  const send = (e) => {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
     fit();
+    say(text);
+  };
+  const say = async (text) => {
     drawerTurns.push({ role: "user", text });
     draw();
     const w = waitRow("Claude is thinking");
     msgs.append(w.node);
     try {
       const r = await quick("idea_chat", { turns: drawerTurns.filter((t) => !t.error).map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
-      drawerTurns.push(r.draft ? { role: "claude", text: r.reply || "Here's a draft for your channel:", draft: r.draft } : { role: "claude", text: r.reply || "Tell me more." });
+      drawerTurns.push(r.draft ? { role: "claude", text: r.reply || "Here's a draft for your channel:", draft: r.draft } : { role: "claude", text: r.reply || "Tell me more.", suggestions: r.suggestions });
     } catch (err) {
       // Claude not connected (the fake LLM): say so with the fix. Error bubbles are never sent back as Claude turns.
       const off = /isn't connected/i.test(err.error || "");

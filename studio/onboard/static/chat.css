@@ -232,6 +232,8 @@ a { color: inherit; }
 .bub.claude { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
 .bub.user { align-self: flex-end; background: #2C2D33; }
 .bub.claude.err { background: var(--badbg); border-color: var(--bad); }
+.replies { display: flex; flex-wrap: wrap; gap: 8px; }
+.replies .chip { padding: 5px 12px; font-size: 13px; text-align: start; }
 .draft { border: 1px solid var(--claude); border-radius: 12px; padding: 12px; font-size: 14px; }
 .draft .acts { display: flex; gap: 8px; margin-top: 10px; }
 .drawer form { border-top: 1px solid var(--line2); padding: 12px 20px 14px; }
