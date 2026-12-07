@@ -98,41 +98,87 @@ def test_has_target_needs_an_account_for_the_channel(conn, store):  # noqa: F811
     assert not p.has_target(conn, "space", [{"platform": "youtube"}])
 
 
-def test_youtube_and_facebook_upload_early_and_let_the_platform_publish(conn, store, files):  # noqa: F811
+def held_on_youtube(conn, at=SLOT, cover="set"):
+    """The YouTube target as a video uploaded before 2026-12-07 left it: private, publishAt = `at`."""
+    conn.execute("update post_targets set status = %s, remote_id = 'VID',"
+                 " url = 'https://www.youtube.com/shorts/VID', run_after = null,"
+                 " settings = settings || %s::jsonb where platform = 'youtube'",
+                 ("processing" if cover == "pending" else "scheduled",
+                  json.dumps({"publish_at": youtube_iso(at), "cover": cover})))
+
+
+def held_on_facebook(conn, at=SLOT):
+    """The Facebook target as a Reel uploaded before 2026-12-07 left it: scheduled for `at`."""
+    conn.execute("update post_targets set status = 'scheduled', remote_id = 'FBV', run_after = null,"
+                 " url = 'https://www.facebook.com/reel/FBV', settings = settings || %s::jsonb"
+                 " where platform = 'facebook'", (json.dumps({"publish_at": int(at.timestamp())}),))
+
+
+def youtube_iso(at):
+    from studio.connect.youtube import iso
+    return iso(at)
+
+
+def test_youtube_and_facebook_post_at_the_slot(conn, store, files):  # noqa: F811
+    """Owner 2026-12-07: never schedule on the platform; we post it, public, at its time."""
     sid = setup(conn, store, ["youtube", "facebook"])
     m = Mock({**yt_routes(), **FB})
     early = SLOT - timedelta(hours=6)
+    r = req(sid, files, ["youtube", "facebook"])
     with pytest.raises(Defer) as d:
-        pub(conn, store, m, early).publish(req(sid, files, ["youtube", "facebook"]))
-    assert d.value.until == early + timedelta(minutes=2)
+        pub(conn, store, m, early).publish(r)
+    assert d.value.until == SLOT - timedelta(minutes=1)
+    assert not m.calls                                             # nothing on either platform yet
+    t = targets(conn)
+    assert t["facebook"]["status"] == "queued" and t["youtube"]["status"] == "queued"
+    at = SLOT - timedelta(minutes=1)
+    with pytest.raises(Defer):                                     # uploaded, YouTube still processing
+        pub(conn, store, m, at).publish(r)
     body = json.loads(m.hit("POST www.googleapis.com/upload/youtube/v3/videos")[0].content)
-    assert body["status"] == {"privacyStatus": "private", "publishAt": "2026-12-09T18:00:00Z",
-                              "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}
+    assert body["status"] == {"privacyStatus": "public", "selfDeclaredMadeForKids": False,
+                              "containsSyntheticMedia": True}
     assert body["snippet"]["title"] == "A day on Venus"
     finish = parse_qs(m.hit("POST graph.facebook.com/v27.0/P1/video_reels")[1].content.decode())
-    assert finish["video_state"] == ["SCHEDULED"] and finish["scheduled_publish_time"] == [str(int(SLOT.timestamp()))]
+    assert finish["video_state"] == ["PUBLISHED"] and "scheduled_publish_time" not in finish
     assert m.hit("POST rupload.facebook.com")[0].headers["file_size"] == "2048"
     t = targets(conn)
-    assert t["facebook"]["status"] == "scheduled" and t["facebook"]["settings"]["cover"] == "set"
+    assert t["facebook"]["status"] == "live" and t["facebook"]["settings"]["cover"] == "set"
     assert t["youtube"]["status"] == "processing"
-    with pytest.raises(Defer):                                     # YouTube still processing
-        pub(conn, store, m, early + timedelta(minutes=2)).publish(req(sid, files, ["youtube", "facebook"]))
+    with pytest.raises(Defer):
+        pub(conn, store, m, at + timedelta(minutes=2)).publish(r)
     assert not m.hit("POST www.googleapis.com/upload/youtube/v3/thumbnails/set")
-    res = pub(conn, store, m, early + timedelta(minutes=4)).publish(req(sid, files, ["youtube", "facebook"]))
+    res = pub(conn, store, m, at + timedelta(minutes=4)).publish(r)
     assert m.hit("POST www.googleapis.com/upload/youtube/v3/thumbnails/set")
+    assert not m.hit("PUT www.googleapis.com/youtube/v3/videos")                  # never videos.update
     assert res.ref == "youtube:VID,facebook:FBV"
-    assert [x["status"] for x in res.detail["targets"]] == ["scheduled", "scheduled"]
+    assert [x["status"] for x in res.detail["targets"]] == ["live", "live"]
     assert len(m.hit("POST www.googleapis.com/upload/youtube/v3/videos")) == 1        # never uploaded twice
 
 
-def test_a_moved_slot_moves_the_youtube_video(conn, store, files):  # noqa: F811
+def test_a_moved_post_uploads_at_its_new_time_with_no_youtube_call(conn, store, files):  # noqa: F811
+    sid = setup(conn, store, ["youtube"])
+    m = Mock(yt_routes(processing=("succeeded",)))
+    r = req(sid, files, ["youtube"])
+    with pytest.raises(Defer):
+        pub(conn, store, m, SLOT - timedelta(hours=6)).publish(r)
+    new = SLOT + timedelta(hours=2)
+    conn.execute("update posts set slot_at = %s", (new,))
+    with pytest.raises(Defer) as d:                                # the old time: still waits
+        pub(conn, store, m, SLOT - timedelta(minutes=1)).publish(r)
+    assert d.value.until == new - timedelta(minutes=1) and not m.calls
+    with pytest.raises(Defer):
+        pub(conn, store, m, new - timedelta(minutes=1)).publish(r)
+    assert len(m.hit("POST www.googleapis.com/upload/youtube/v3/videos")) == 1
+
+
+def test_a_moved_slot_moves_a_video_youtube_already_holds(conn, store, files):  # noqa: F811
     sid = setup(conn, store, ["youtube"])
     m = Mock(yt_routes(processing=("succeeded",)))
     early = SLOT - timedelta(hours=6)
     r = req(sid, files, ["youtube"])
     with pytest.raises(Defer):
         pub(conn, store, m, early).publish(r)
-    pub(conn, store, m, early + timedelta(minutes=3)).publish(r)
+    held_on_youtube(conn)                                          # uploaded under the old rule
     new = SLOT + timedelta(days=1)
     conn.execute("update posts set slot_at = %s", (new,))
     pub(conn, store, m, early + timedelta(minutes=5)).publish(r)
@@ -194,7 +240,7 @@ def test_platform_errors_are_kept_verbatim_and_one_failure_doesnt_stop_the_rest(
     fb_err = {"error": {"message": "(#100) The video is too short", "code": 100, "error_subcode": 1363019}}
     m = Mock({**yt_routes(processing=("succeeded",)),
               "POST graph.facebook.com/v27.0/P1/video_reels": (400, fb_err)})
-    early = SLOT - timedelta(hours=6)
+    early = SLOT - timedelta(minutes=1)
     r = req(sid, files, ["youtube", "facebook"])
     with pytest.raises(Defer):
         pub(conn, store, m, early).publish(r)
@@ -210,7 +256,7 @@ def test_every_platform_refusing_fails_the_post(conn, store, files):  # noqa: F8
     m = Mock(yt_routes(upload_status=400, upload_body={"error": {"code": 400, "message": "Invalid title",
                                                                   "errors": [{"reason": "invalidTitle"}]}}))
     with pytest.raises(ProviderError) as e:
-        pub(conn, store, m, SLOT - timedelta(hours=6)).publish(req(sid, files, ["youtube"]))
+        pub(conn, store, m, SLOT - timedelta(minutes=1)).publish(req(sid, files, ["youtube"]))
     assert not e.value.retryable and "400 invalidTitle: Invalid title" in str(e.value)
 
 
@@ -218,7 +264,7 @@ def test_a_server_error_retries_through_the_job(conn, store, files):  # noqa: F8
     sid = setup(conn, store, ["facebook"])
     m = Mock({"POST graph.facebook.com/v27.0/P1/video_reels": (500, {"error": {"message": "Service unavailable", "code": 2}})})
     with pytest.raises(ProviderError) as e:
-        pub(conn, store, m, SLOT - timedelta(hours=6)).publish(req(sid, files, ["facebook"]))
+        pub(conn, store, m, SLOT - timedelta(minutes=1)).publish(req(sid, files, ["facebook"]))
     assert e.value.retryable and targets(conn)["facebook"]["attempts"] == 1
 
 
@@ -266,18 +312,23 @@ def test_make_publisher_direct():
 # ---------- a post that moves after it was handed (post move / post now; owner note 2026-12-06) ----------
 
 def handed_youtube(conn, store, files, platforms=("youtube",)):  # noqa: F811
-    """A post uploaded six hours early and handed: YouTube holds it private with publishAt = SLOT."""
+    """A post handed six hours early whose YouTube video was uploaded under the old rule (before
+    2026-12-07): YouTube holds it private with publishAt = SLOT."""
     from studio import scheduler
     plats = list(platforms)
     sid = setup(conn, store, plats)
     m = Mock({**yt_routes(processing=("succeeded",)), **FB})
     early = SLOT - timedelta(hours=6)
     r = req(sid, files, plats)
-    p = pub(conn, store, m, early)
     try:
-        res = p.publish(r)
+        pub(conn, store, m, early).publish(r)
     except Defer:
-        res = pub(conn, store, m, early + timedelta(minutes=3)).publish(r)
+        pass
+    if "youtube" in plats:
+        held_on_youtube(conn)
+    if "facebook" in plats:
+        held_on_facebook(conn)
+    res = pub(conn, store, m, early + timedelta(minutes=3)).publish(r)
     post = conn.execute("update posts set status = 'handed', ref = %s returning id", (res.ref,)).fetchone()
     return sid, m, early, scheduler.get(conn, post["id"])
 
@@ -290,7 +341,8 @@ def test_post_now_while_the_cover_waits_makes_the_video_public(conn, store, file
     early = SLOT - timedelta(hours=6)
     r = req(sid, files, ["youtube"])
     with pytest.raises(Defer):
-        pub(conn, store, m, early).publish(r)                     # uploaded, cover pending
+        pub(conn, store, m, early).publish(r)
+    held_on_youtube(conn, cover="pending")                        # uploaded under the old rule, cover pending
     assert targets(conn)["youtube"]["status"] == "processing"
     now = early + timedelta(minutes=3)
     conn.execute("update posts set slot_at = %s", (now + timedelta(minutes=1),))     # post now
@@ -363,3 +415,25 @@ def test_a_handed_post_of_another_publisher_still_cannot_move(conn, store, files
     row = scheduler.get(conn, row["id"])
     with pytest.raises(scheduler.SchedulerError, match="already handed"):
         scheduler.post_now(conn, row, now=early, resync=lambda r, at: pytest.fail("no platform call"))
+
+
+def test_a_handed_post_youtube_does_not_have_yet_moves_here_only(conn, store, files):  # noqa: F811
+    """The 2026-12-07 403: moving needs no YouTube call while the video waits for its time."""
+    from studio import scheduler
+    sid = setup(conn, store, ["youtube"])
+    m = Mock(yt_routes(processing=("succeeded",)))
+    early = SLOT - timedelta(hours=6)
+    r = req(sid, files, ["youtube"])
+    with pytest.raises(Defer):
+        pub(conn, store, m, early).publish(r)
+    row = scheduler.get(conn, conn.execute("update posts set status = 'handed' returning id").fetchone()["id"])
+    assert scheduler.held(conn, row, early) == ["youtube"]
+    conf = {"timezone": "UTC", "slots": ["18:00"], "days_ahead": 7, "lead_minutes": 15}
+    res = scheduler.move(conn, row, conf, "2026-12-10 18:00", by="claude", now=early,
+                         resync=lambda x, at: pub(conn, store, m, early).resync(x["id"], at))
+    assert res["platforms"] == ["youtube"] and not m.calls
+    post = scheduler.get(conn, row["id"])
+    assert post["status"] == "handed" and post["slot_at"].isoformat() == "2026-12-10T18:00:00+00:00"
+    with pytest.raises(Defer) as d:
+        pub(conn, store, m, SLOT - timedelta(minutes=1)).publish(r)
+    assert d.value.until == post["slot_at"] - timedelta(minutes=1) and not m.calls

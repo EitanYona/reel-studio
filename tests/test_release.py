@@ -175,10 +175,9 @@ def test_instagram_processing_can_only_be_removed():
     assert can == ["remove"] and "Instagram" in why
 
 
-def test_youtube_uploaded_early_while_tiktok_waits_locks_the_cover(conn, store, files):  # noqa: F811
-    """Direct Connect uploads to YouTube hours early; the post stays 'scheduled' until TikTok goes at its
-    minute. It is already uploaded: still open for caption/settings, but the cover is fixed."""
-    from studio.cli_posts import set_cover
+def test_youtube_and_tiktok_both_wait_for_the_slot(conn, store, files):  # noqa: F811
+    """Owner 2026-12-07: YouTube uploads at the slot like TikTok, so before it nothing is uploaded
+    and the post stays open."""
     from studio.contracts import Defer
     from tests.test_connect import Mock
     from tests.test_connect_publish import req
@@ -187,15 +186,11 @@ def test_youtube_uploaded_early_while_tiktok_waits_locks_the_cover(conn, store, 
     early = SLOT - timedelta(hours=6)
     r = req(sid, files, ["youtube", "tiktok"])
     for at in (early, early + timedelta(minutes=3)):
-        with pytest.raises(Defer):                                 # TikTok waits for the slot
+        with pytest.raises(Defer):
             pub(conn, store, m, at).publish(r)
     t = targets(conn)
-    assert t["youtube"]["status"] == "scheduled" and t["youtube"]["remote_id"] == "VID"
-    assert t["tiktok"]["status"] == "queued" and not m.hit("POST open.tiktokapis.com")
+    assert t["youtube"]["status"] == "queued" and t["youtube"]["remote_id"] is None
+    assert t["tiktok"]["status"] == "queued" and not m.calls
     row = scheduler.get(conn, conn.execute("select id from posts where story_id = %s", (sid,)).fetchone()["id"])
-    assert row["status"] == "scheduled"
     w = release.window(conn, row, now=early)
-    assert w["uploaded"] and w["open"] and not w["handed"]
-    assert release.needs_sync(conn, row)
-    with pytest.raises(CliError, match="cover is fixed"):
-        set_cover(conn, None, row, frame_s=1.0)
+    assert w["open"] and not w["uploaded"]
