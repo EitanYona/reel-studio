@@ -585,52 +585,10 @@ def test_fake_connect_panel_walks_to_ready():
 
 # ---- installing Claude Code from the chat -------------------------------------------------------
 
-def test_install_claude_skips_when_present(monkeypatch, tmp_path):
-    monkeypatch.setattr(actions.shutil, "which", lambda name: "/usr/local/bin/" + name)
-    ran = []
-    out = actions.install_claude(tmp_path, runner=lambda *a, **k: ran.append(a))(lambda _l: None)
-    assert out == {"ok": True, "installed": False, "path": "/usr/local/bin/claude"} and ran == []
-
-
-def test_install_claude_runs_the_official_installer(monkeypatch, tmp_path):
-    home = tmp_path / "home"
-    monkeypatch.setattr(actions.Path, "home", lambda: home)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    installed = {"yes": False}
-
-    def which(name):
-        if name == "claude":
-            return str(home / ".local/bin/claude") if installed["yes"] else None
-        return "/usr/bin/" + name
-
-    class Done:
-        returncode, stdout, stderr = 0, "Claude Code installed", ""
-
-    def runner(argv, **kw):
-        assert argv[:2] == ["bash", "-c"] and "curl -fsSL https://claude.ai/install.sh | bash" in argv[2]
-        assert kw["stdin"] is actions.subprocess.DEVNULL
-        (home / ".local" / "bin").mkdir(parents=True)
-        installed["yes"] = True
-        return Done()
-
-    monkeypatch.setattr(actions.shutil, "which", which)
-    notes = []
-    out = actions.install_claude(tmp_path, runner=runner)(notes.append)
-    assert out["ok"] and out["installed"] and out["path"].endswith(".local/bin/claude")
-    assert str(home / ".local" / "bin") in actions.os.environ["PATH"].split(actions.os.pathsep)   # found from now on
-    assert notes[-1] == "Claude Code is installed"
-
-
-def test_install_claude_failure_says_how_to_do_it_by_hand(monkeypatch, tmp_path):
-    monkeypatch.setattr(actions.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(actions.shutil, "which", lambda name: None if name == "claude" else "/usr/bin/" + name)
-
-    class Failed:
-        returncode, stdout, stderr = 1, "", "curl: (6) Could not resolve host: claude.ai"
-
-    out = actions.install_claude(tmp_path, runner=lambda *a, **k: Failed())(lambda _l: None)
-    assert out["ok"] is False and "resolve host" in out["error"] and "install.sh" in out["hint"]
-    assert actions.build("install_claude", {}, tmp_path).func is not None
+def test_installs_go_through_the_script(tmp_path):
+    script = ["bash", "scripts/install-deps.sh"]
+    assert actions.build("install_deps", {"what": "evil"}, tmp_path).argv == script + ["docker", "claude", "--json"]
+    assert actions.build("install_claude", {}, tmp_path).argv == script + ["claude", "--json"]
 
 
 def test_sample_action_passes_the_edited_script_and_the_change(tmp_path):

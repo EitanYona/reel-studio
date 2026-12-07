@@ -441,7 +441,10 @@ SCREENS.hello = () => {
   renderSide("none");
   checkMac(checks, btn);
 };
-async function checkMac(checks, btn) {
+const DOCKER_SAYS = { ok: "Docker running", missing: "Docker isn't installed", stopped: "Docker isn't running",
+  no_compose: "Docker Compose is missing", no_permission: "Docker needs a new login", wsl_off: "Docker isn't connected to WSL" };
+// Whatever is missing is installed right here, without asking (once per visit; "Check again" retries).
+async function checkMac(checks, btn, installError) {
   const gen = S.gen;
   let d;
   try { d = await quick("detect", {}); } catch (e) {
@@ -452,16 +455,35 @@ async function checkMac(checks, btn) {
   if (!live(gen)) return;
   S.detect = d;
   S.claudeCode = !!d.claude_on_path;
+  const state = d.docker_state || (d.docker_running ? "ok" : "stopped");
   const item = (ok, text) => el("span", { class: ok ? "" : "no" }, el("b", {}, ok ? "✓" : "✗"), text);
-  checks.replaceChildren(item(d.docker_running, d.docker_running ? "Docker running" : "Docker isn't running"),
-    item(d.claude_on_path, d.claude_on_path ? "Claude Code found" : "No Claude Code (an API key works too)"),
+  checks.replaceChildren(item(state === "ok", DOCKER_SAYS[state] || "Docker isn't ready"),
+    item(d.claude_on_path, d.claude_on_path ? "Claude Code found" : "Claude Code isn't installed"),
     item((d.ram_gb || 0) >= 4, `${d.ram_gb || "?"} GB for Docker`));
+  if (installError === undefined && (state !== "ok" || !d.claude_on_path)) {
+    btn.disabled = true;
+    const box = el("div", { style: "width:100%;text-align:left" });
+    checks.append(box);
+    let failed = null;
+    try {
+      await work(box, "Installing what's missing", "install_deps", {},
+        { sub: d.platform === "mac" ? "If a Docker window opens, accept its terms there." : "A few minutes the first time." });
+    } catch (e) { failed = e; }
+    if (live(gen)) await checkMac(checks, btn, failed);
+    return;
+  }
   if (d.env_file) { try { S.secrets = (await quick("auth_status", {})).secrets || {}; } catch (_) { S.secrets = {}; } }
+  if (!live(gen)) return;
   btn.disabled = false;
-  if (!d.docker_running) {
+  if (installError) {
+    const box = el("div", { style: "width:100%;text-align:left" });
+    checks.append(box);
+    errBox(box, installError);
+  }
+  if (state !== "ok") {
     btn.replaceChildren("Check again", el("kbd", {}, "↵"));
     btn.onclick = () => SCREENS.hello();
-    checks.append(el("div", { class: "note", style: "width:100%" }, "Start Docker Desktop, then check again."));
+    if (!installError && d.docker_hint) checks.append(el("div", { class: "note", style: "width:100%" }, cap(d.docker_hint)));
   }
 }
 function helloNext() {
@@ -558,18 +580,18 @@ SCREENS.account = () => {
 
 // 02 Connect Claude: the user's own Claude Code login, or an API key typed in the Terminal.
 SCREENS.claude = () => {
-  let pick = S.ans.claudeWay || "code";   // installing it is offered when it is missing
+  let pick = S.ans.claudeWay || "code";
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button",
     disabled: disabled || null, "aria-pressed": String(pick === id), onclick: () => { pick = id; S.ans.claudeWay = id; S.gen += 1; SCREENS.claude(); } },
     el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)), badge ? el("span", { class: "badge" }, badge) : null);
   const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this computer.",
     body: [el("div", { class: "opts" },
-      opt("code", S.claudeCode ? "Use my Claude Code" : "Install Claude Code", S.claudeCode
+      opt("code", "Use my Claude Code", S.claudeCode
         ? "Uses your Claude plan through the claude command you already use. I never see or keep a token."
-        : "It isn't on this computer yet. I'll install it for you from claude.ai (free, about a minute), then you log in with your Claude plan.",
+        : "Its install didn't finish. I'll try again, then you log in with your Claude plan.",
         "Recommended", false),
       opt("key", "Use an API key", "Pay as you go. You paste it in the Terminal, never in the browser.", null))],
-    primary: { label: pick === "code" ? (S.claudeCode ? "Use my Claude Code" : "Yes, install Claude Code") : "Use an API key",
+    primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key",
       fn: () => (pick !== "code" ? go("apikey") : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
 };
 async function installClaudeCode(holder) {
@@ -584,7 +606,7 @@ async function installClaudeCode(holder) {
   } catch (e) {
     if (!live(gen)) return;
     errBox(holder, e, [["Try again", () => installClaudeCode(holder)], ["Use an API key", () => go("apikey")]]);
-    setPrimary("Yes, install Claude Code", () => installClaudeCode(holder));
+    setPrimary("Use my Claude Code", () => installClaudeCode(holder));
   }
 }
 async function useClaudeCode(holder) {

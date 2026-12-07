@@ -31,7 +31,8 @@ LOGS = {
     "init": ["writing .env", "choosing Kokoro for the voice", "done"],
     "claude_check": ["asking your Claude Code for one word"],
     "open_claude": ["Opened Claude Code in a Terminal window"],
-    "install_claude": ["Downloading Claude Code from claude.ai", "Claude Code is installed"],
+    "install_claude": ["Installing Claude Code with Anthropic's installer (claude.ai)", "Claude Code is installed"],
+    "install_deps": ["Installing Claude Code with Anthropic's installer (claude.ai)", "Docker is ready"],
     "up": ["building the image (cached)", "starting postgres, worker, dashboard", "waiting for health checks"],
     "looks": ["reading the looks"],
     "skills_list": ["looking in ~/.claude/skills"],
@@ -320,7 +321,7 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     p = params if isinstance(params, dict) else {}
     s = p.get("slug") or "strange-history"
     if name == "detect":
-        return {"ok": True, "docker": True, "docker_running": True, "compose_version": "2.29.1",
+        return {"ok": True, "platform": "mac", "docker_state": "ok", "docker_hint": "", "docker": True, "docker_running": True, "compose_version": "2.29.1",
                 "ram_gb": 8, "cpus": 8, "claude_on_path": os.environ.get("SETUP_FAKE_CLAUDE") != "0", "env_file": False, "image_built": False,
                 "stack_running": False}
     if name == "auth_status":
@@ -331,8 +332,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
                 "detail": "Claude Code answered" if signed else "claude is not logged in"}
     if name == "open_claude":
         return {"ok": True, "opened": True}
-    if name == "install_claude":
-        return {"ok": True, "installed": True, "path": "/home/you/.local/bin/claude"}
+    if name in ("install_claude", "install_deps"):
+        return {"ok": True}
     if name == "up":
         return {"ok": True, "checks": []}
     if name == "status":
