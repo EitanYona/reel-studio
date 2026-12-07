@@ -24,7 +24,7 @@ never appear in any output.
 | Command | Summary | Transport |
 |---|---|---|
 | [`init`](#init) | Write .env: generated database password and URL, provider choices | plain |
-| [`auth claude`](#auth-claude) | Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
+| [`auth claude`](#auth-claude) | Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
 | [`auth key`](#auth-key) | Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic | plain |
 | [`auth claude-code`](#auth-claude-code) | Is your own Claude Code login usable here? (host) | host |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
@@ -184,9 +184,9 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 
 ### auth claude
 
-Older installs: a Claude token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code.
+Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code.
 
-Kept for installs that already use a token. New installs need none: log in with `claude` on this computer (./studio.sh auth claude-code checks it) and ./studio.sh up runs Claude Code here.
+The agent workers' own Claude login, needed by channels whose videos a skill makes. --create runs your own `claude setup-token` here (one approval in the browser) and saves the token it prints, checked first; the setup chat does this once. Without --create, paste a token from `claude setup-token` at the hidden prompt.
 
 ```sh
 ./studio.sh auth claude [options]
@@ -196,6 +196,7 @@ Kept for installs that already use a token. New installs need none: log in with 
 |---|---|---|---|---|
 | `--env-file` |  | `.env` |  | the .env file to update |
 | `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
+| `--create` |  |  |  | make the token with `claude setup-token` in this terminal and save it (no paste) |
 
 ### auth key
 

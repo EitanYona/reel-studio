@@ -124,7 +124,7 @@ def _fix(name: str, settings: dict[str, Any], error: str) -> str:
         return ("check the S3 settings: ./studio.sh auth s3, docs/providers/s3.md" if
                 (settings.get("storage") or {}).get("provider") == "s3" else "check the studio-data volume")
     if name == "llm":
-        return {"claude-code": "./studio.sh auth claude (make a token with `claude setup-token`)",
+        return {"claude-code": "./studio.sh auth claude --create (one sign-in in the browser)",
                 "anthropic": "./studio.sh auth key"}.get(llm, "set LLM_PROVIDER: ./studio.sh init")
     if name == "tts":
         if tts in ("openai", "elevenlabs"):

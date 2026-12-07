@@ -105,7 +105,7 @@ def test_check_needs_a_login_for_the_agent_workers(tmp_path):
                        login=lambda: (False, "the agent workers need a Claude token of their own"))
     c = by_name(res)
     assert not res["passed"] and c["agent_login"]["required"] and not c["agent_login"]["ok"]
-    assert "claude setup-token" in c["agent_login"]["fix"] and "auth claude" in c["agent_login"]["fix"]
+    assert "auth claude --create" in c["agent_login"]["fix"]
 
 
 def test_agent_login_status_reads_only_whether_keys_are_set(tmp_path):

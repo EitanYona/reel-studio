@@ -1,9 +1,11 @@
 """Claude Code on this computer, with the user's own `claude` login (stdlib only; runs on the host).
 
-reel-studio never signs in to Claude and never reads or stores a Claude token (owner decision
-2026-12-05), with one exception (owner decision 2026-12-06): channels whose videos a skill makes run
-`claude -p` with tools in the agent workers, which this bridge can't do, so those workers use a
-token the user makes with `claude setup-token` and saves with `./studio.sh auth claude`. With that
+reel-studio never signs in to Claude itself (owner decision 2026-12-05). Channels whose videos a
+skill makes run `claude -p` with tools in the agent workers, which this bridge can't do, so those
+workers use a token of their own (owner decision 2026-12-06). Since 2026-12-07 the setup chat makes
+it once for every install: `./studio.sh auth claude --create` runs the user's own `claude
+setup-token` in a terminal and saves what it prints (studio/claudetoken.py); `./studio.sh auth claude`
+still takes a pasted one. With that
 token set, ./studio.sh up runs no bridge and every LLM job uses the token too. The user logs in to the unmodified Claude Code binary themselves; reel-studio only runs
 `claude -p` here:
 
@@ -56,8 +58,9 @@ def binary() -> str | None:
 
 
 def check(run: Callable[..., Any] | None = None, which: Callable[[], str | None] | None = None,
-          timeout: float = CHECK_TIMEOUT) -> dict[str, Any]:
-    """{signed_in, detail}: is `claude` installed here and does the user's own login answer?"""
+          timeout: float = CHECK_TIMEOUT, token: str | None = None) -> dict[str, Any]:
+    """{signed_in, detail}: is `claude` installed here and does the user's own login answer?
+    With token, does that Claude token answer instead (`auth claude --create` checks the new one)."""
     exe = (which or binary)()
     if not exe:
         return {"signed_in": False, "installed": False,
@@ -67,7 +70,8 @@ def check(run: Callable[..., Any] | None = None, which: Callable[[], str | None]
             "--model", "haiku", "Reply with the single word: ready"]
     try:
         with tempfile.TemporaryDirectory(prefix="claude-check-") as cwd:
-            proc = (run or subprocess.run)(args, capture_output=True, text=True, cwd=cwd, env=env(),
+            proc = (run or subprocess.run)(args, capture_output=True, text=True, cwd=cwd,
+                                           env=dict(env(), CLAUDE_CODE_OAUTH_TOKEN=token) if token else env(),
                                            timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return {"signed_in": False, "installed": True, "detail": "claude did not answer in time",

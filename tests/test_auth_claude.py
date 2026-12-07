@@ -1,6 +1,7 @@
 """Claude: auth key checks the key before saving it; auth claude-code and the Claude bridge use the
 user's own `claude` login (no token is read or stored)."""
 import json
+import sys
 import subprocess
 import threading
 from http.server import ThreadingHTTPServer
@@ -174,3 +175,63 @@ def test_bridge_refuses_without_token(bridge):
     assert httpx.get(f"{url}/health", headers={"X-Bridge-Token": "tok"}).json()["ok"] is True
     r = httpx.post(f"{url}/v1/complete", headers={"X-Bridge-Token": "tok"}, json={"model": "x"})
     assert r.status_code == 400
+
+
+# ---------- auth claude --create: the user's own `claude setup-token`, token saved without a paste ----------
+
+TOK = "sk-ant-oat01-" + "Ab_9-" * 20 + "AA"
+
+
+def test_redactor_hides_the_token_even_split_over_reads():
+    from studio.claudetoken import Redactor
+    r, shown = Redactor(), b""
+    data = ("Your OAuth token:\r\n\x1b[1m" + TOK + "\x1b[0m\r\nStore this token securely.").encode()
+    for i in range(0, len(data), 5):
+        shown += r.feed(data[i:i + 5])
+    shown += r.flush()
+    assert TOK.encode() not in shown and b"sk-ant-oat01-\xe2\x80\xa6" in shown and b"securely" in shown
+    assert r.token() == TOK
+
+
+def test_token_wrapped_in_box_borders_is_joined_back():
+    from studio.claudetoken import from_transcript
+    raw = ("\x1b[32m│ " + TOK[:40] + " │\r\n│ " + TOK[40:] + " │\r\n│ Store it securely. │").encode()
+    assert from_transcript(raw) == TOK
+    assert from_transcript(b"no token here") is None
+
+
+def test_create_saves_a_checked_token(tmp_path, monkeypatch, capsys):
+    from studio import claudetoken, hostcli
+    (tmp_path / ".env").write_text("LLM_PROVIDER=anthropic\n")
+    seen = {}
+    monkeypatch.setattr(claudehost, "binary", lambda: "/bin/claude")
+    monkeypatch.setattr(claudetoken, "run_setup_token", lambda exe: TOK)
+    monkeypatch.setattr(claudehost, "check", lambda token=None: seen.update(token=token) or
+                        {"signed_in": True, "installed": True, "detail": "ok", "fix": ""})
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    assert hostcli.main(["auth", "claude", "--create", "--env-file", str(tmp_path / ".env"), "--json"]) == 0
+    out = capsys.readouterr().out
+    data = json.loads(out)                                    # stdout is exactly one JSON object
+    assert data["ok"] and data["created"] and TOK not in out and seen["token"] == TOK
+    env = envfile.read(tmp_path / ".env")
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == TOK and env["LLM_PROVIDER"] == "claude-code"
+
+
+def test_create_refuses_a_token_that_does_not_answer(tmp_path, monkeypatch):
+    from studio import claudetoken
+    (tmp_path / ".env").write_text("LLM_PROVIDER=claude-code\n")
+    monkeypatch.setattr(claudehost, "binary", lambda: "/bin/claude")
+    monkeypatch.setattr(claudehost, "check", lambda token=None:
+                        {"signed_in": False, "installed": True, "detail": "401", "fix": "try again"})
+    with pytest.raises(claudetoken.TokenError):
+        claudetoken.create(tmp_path / ".env", run=lambda exe: TOK)
+    assert not envfile.read(tmp_path / ".env").get("CLAUDE_CODE_OAUTH_TOKEN")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(claudetoken.TokenError, match="terminal"):     # no terminal: says so, saves nothing
+        claudetoken.create(tmp_path / ".env")
+
+
+def test_container_cli_sends_create_to_the_host(repo, capsys):
+    run(capsys, "init")
+    rc, data, _ = run(capsys, "auth", "claude", "--create", "--json")
+    assert rc == 1 and "your computer" in data["error"] and "--create" in data["hint"]

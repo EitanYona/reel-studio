@@ -253,12 +253,14 @@ def test_make_slug_rules(tmp_path):
 # ---- Claude: the user's own login, never a captured token ---------------------------------------
 
 def test_no_claude_token_is_captured():
-    """The chat never runs `claude setup-token` or reads a token. The one way a Claude token goes in (a
-    skill channel's agent workers) is `./studio.sh auth claude`'s own hidden prompt in a terminal."""
+    """The chat never runs `claude setup-token` or reads a token itself. A Claude token goes in only through
+    `./studio.sh auth claude` in a terminal: its hidden prompt, or --create, where the CLI runs the
+    user's own `claude setup-token` and saves the token (owner 2026-12-07: sign in once at setup)."""
     src = (ROOT / "studio" / "onboard" / "actions.py").read_text()
     assert '"setup-token"' not in src and "import pty" not in src
-    assert src.count("CLAUDE_CODE_OAUTH_TOKEN") == 1
+    assert src.count("CLAUDE_CODE_OAUTH_TOKEN") == 2
     assert actions.TERMINAL_AUTH["claude"][:2] == (["auth", "claude"], "CLAUDE_CODE_OAUTH_TOKEN")
+    assert actions.TERMINAL_AUTH["claude_new"][:2] == (["auth", "claude", "--create"], "CLAUDE_CODE_OAUTH_TOKEN")
     assert not hasattr(actions, "claude_login") and not hasattr(actions, "find_token")
     assert build("claude_check").argv == ["./studio.sh", "auth", "claude-code", "--json"]
 
@@ -448,7 +450,7 @@ def test_http_fake_flow(live):
     view = run("skill_check", {"skill": skill, "format": "shorts"})       # the fake skill passes the real check
     assert view["ok"] and view["result"]["passed"] is False                   # but the workers have no token yet
     login = {c["name"]: c for c in view["result"]["checks"]}["agent_login"]
-    assert login["required"] and not login["ok"] and "setup-token" in login["fix"]
+    assert login["required"] and not login["ok"] and "auth claude --create" in login["fix"]
     assert run("key_in_terminal", {"which": "claude"})["ok"]
     assert run("skill_check", {"skill": skill, "format": "shorts"})["result"]["passed"] is True
     view = run("postiz_start", {})
