@@ -17,13 +17,17 @@ storage:
     addressing_style: ${S3_ADDRESSING_STYLE:-path}
 
 llm:
-  provider: ${LLM_PROVIDER:-anthropic}   # anthropic (API key) | claude-code (Claude subscription) | fake (no key)
+  provider: ${LLM_PROVIDER:-anthropic}   # anthropic (API key) | claude-code (Claude subscription) | codex (Codex CLI: ChatGPT plan or CODEX_API_KEY; Claude names map through codex_models) | fake (no key)
   models:
     write: claude-opus-5-5
     check: claude-sonnet-5-5
   effort:
     write: high
     check: medium
+  codex_models:            # LLM_PROVIDER=codex: the Codex model for each Claude family (in models above,
+    opus: gpt-6.2-astra    #   channel models and agent steps). Any non-Claude name is used as is.
+    sonnet: gpt-6.2-sol    #   Codex models: https://developers.openai.com/codex/models
+    haiku: gpt-6-luna
   prices_usd_per_mtok:     # only for the cost table; update when prices change
     claude-opus-5-5:   {input: 4.0, output: 20.0}
     claude-sonnet-5-5: {input: 2.0, output: 10.0}

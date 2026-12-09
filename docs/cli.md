@@ -27,6 +27,7 @@ never appear in any output.
 | [`auth claude`](#auth-claude) | Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN), LLM_PROVIDER=claude-code | plain |
 | [`auth key`](#auth-key) | Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic | plain |
 | [`auth claude-code`](#auth-claude-code) | Is your own Claude Code login usable here? (host) | host |
+| [`auth codex`](#auth-codex) | Is your own Codex login usable here? (host) | host |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
 | [`auth elevenlabs`](#auth-elevenlabs) | ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs | plain |
 | [`auth telegram`](#auth-telegram) | Telegram bot token (hidden); then `notify telegram link` finds your chat | plain |
@@ -174,7 +175,7 @@ Creates .env (mode 600) or adds the keys it lacks. Existing values are kept and 
 
 | Argument | Required | Default | Choices | Help |
 |---|---|---|---|---|
-| `--llm` |  |  | claude-code, anthropic, fake | LLM provider (default: what .env has, else claude-code); naming one switches to it |
+| `--llm` |  |  | claude-code, codex, anthropic, fake | LLM provider (default: what .env has, else claude-code); naming one switches to it |
 | `--tts` |  |  | kokoro, openai, elevenlabs, fake | voice provider (default: what .env has, else kokoro); naming one switches to it |
 | `--publish` |  |  | direct, none, fake | publishing provider (default: what .env has, else none); naming one switches to it |
 | `--database-url` |  |  |  | your own Postgres (direct/session URL); default: bundled Postgres |
@@ -221,6 +222,16 @@ Runs on your computer: one tiny `claude -p` with your own login. reel-studio nev
 
 ```sh
 ./studio.sh auth claude-code
+```
+
+### auth codex
+
+Is your own Codex login usable here? (host).
+
+Runs `codex login status` on your computer. With LLM_PROVIDER=codex, ./studio.sh up runs the stack's LLM jobs through Codex on this computer (the bridge). Agent workers need CODEX_API_KEY in .env. --json: {"signed_in", "detail", "fix"}.
+
+```sh
+./studio.sh auth codex
 ```
 
 ### auth openai

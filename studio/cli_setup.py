@@ -10,7 +10,7 @@ from datetime import datetime
 from studio import envfile
 from studio.cli_common import CliError, Out, env_path
 
-LLMS = ("claude-code", "anthropic", "fake")
+LLMS = ("claude-code", "codex", "anthropic", "fake")
 TTSS = ("kokoro", "openai", "elevenlabs", "fake")
 PUBLISHERS = ("direct", "none", "fake")
 
@@ -33,7 +33,7 @@ def missing(env: dict[str, str]) -> list[dict[str, str]]:
     need("DATABASE_URL", "./studio.sh init", "database connection")
     need("POSTGRES_PASSWORD", "./studio.sh init", "compose needs it even with your own Postgres")
     llm = env.get("LLM_PROVIDER") or "anthropic"
-    if llm == "claude-code":
+    if llm in ("claude-code", "codex"):
         pass        # the user's own `claude` login on this computer (./studio.sh auth claude-code checks it)
     elif llm == "anthropic" and not envfile.is_set(env, "ANTHROPIC_AUTH_TOKEN"):
         need("ANTHROPIC_API_KEY", "./studio.sh auth key", "Anthropic API key")
@@ -396,6 +396,17 @@ def cmd_auth_claude_code(args, out: Out) -> int:
     return 0
 
 
+def cmd_auth_codex(args, out: Out) -> int:
+    """Is the user's own `codex` login usable here? (`codex login status`; reads no token)."""
+    from studio import claudehost
+    r = claudehost.check_codex()
+    out.set(**r)
+    out.say(("signed in: " if r["signed_in"] else "not signed in: ") + r["detail"])
+    if r.get("fix"):
+        out.say("next: " + r["fix"])
+    return 0
+
+
 def _unset_key(args, out: Out, path, env: dict[str, str]) -> int:
     """Blank a provider's key in .env (the line stays, empty), e.g. after a rejected key."""
     keys = UNSET_KEYS[args.provider]
@@ -670,7 +681,7 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,key,claude,openai,elevenlabs,telegram,s3,status,check,unset}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,codex,key,claude,openai,elevenlabs,telegram,s3,status,check,unset}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
@@ -694,6 +705,10 @@ def add_parsers(sub, leaf) -> None:
              "Runs on your computer: one tiny `claude -p` with your own login. reel-studio never reads or "
              "stores a Claude token. With LLM_PROVIDER=claude-code, ./studio.sh up then runs the stack's "
              'Claude jobs through Claude Code on this computer. --json: {"signed_in", "detail", "fix"}.')
+    leaf(asub, "codex", cmd_auth_codex, "Is your own Codex login usable here? (host)",
+         "Runs `codex login status` on your computer. With LLM_PROVIDER=codex, ./studio.sh up runs the "
+         "stack's LLM jobs through Codex on this computer (the bridge). Agent workers need CODEX_API_KEY "
+         'in .env. --json: {"signed_in", "detail", "fix"}.')
     a = auth_leaf("openai", "OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai",
                   "Any OpenAI-compatible speech API (docs/providers/tts.md).")
     a.add_argument("--base-url", help="API base URL (default https://api.openai.com/v1)")

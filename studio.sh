@@ -35,7 +35,7 @@ AGENT_IMAGE="${STUDIO_AGENT_IMAGE:-reel-studio-agent:local}"
 # Keep in sync with TRANSPORTS in studio/cli_common.py (tests/test_cli_transport.py checks it).
 PLAIN="init auth help looks channel:create channel:new channel:templates channel:show channel:telling topics:add topics:list season:show season:list channel:ending channel:slots channel:look channel:edit channel:prompt channel:posting notify budget:set tunnel analytics:access"
 STACK_WRITE="topics:generate topics:research topics:propose topics:sample export season:draft season:revise season:approve voices:sample voices:design channel:website channel:parse idea"
-HOST="up down detect report skills channel:skill-check auth:claude-code tunnel:auto tunnel:start tunnel:stop tunnel:dashboard connect"
+HOST="up down detect report skills channel:skill-check auth:claude-code auth:codex tunnel:auto tunnel:start tunnel:stop tunnel:dashboard connect"
 
 JSON=0
 for a in "$@"; do [ "$a" = "--json" ] && JSON=1; done
@@ -358,8 +358,14 @@ agent_workers_follow() {
 BRIDGE_DIR=".claude-bridge"
 BRIDGE_PORT="${STUDIO_CLAUDE_PORT:-4032}"
 
-bridge_wanted() {
-  [ -f .env ] && grep -qE '^LLM_PROVIDER=["'"'"']?claude-code' .env && ! grep -qE '^CLAUDE_CODE_OAUTH_TOKEN=["'"'"']?[^"'"'"'[:space:]]' .env
+bridge_wanted() { # codex: the bridge runs `codex exec` with your own codex login instead (LLM jobs only)
+  [ -f .env ] || return 1
+  grep -qE '^LLM_PROVIDER=["'"'"']?codex' .env && return 0
+  grep -qE '^LLM_PROVIDER=["'"'"']?claude-code' .env && ! grep -qE '^CLAUDE_CODE_OAUTH_TOKEN=["'"'"']?[^"'"'"'[:space:]]' .env
+}
+
+bridge_cli() { # the CLI the bridge runs: codex or claude
+  if grep -qE '^LLM_PROVIDER=["'"'"']?codex' .env 2>/dev/null; then echo codex; else echo claude; fi
 }
 
 bridge_pid() {
@@ -384,8 +390,8 @@ claude_bridge_stop() {
 
 claude_bridge_up() {
   bridge_wanted || { claude_bridge_stop; return 0; }
-  if [ -z "$PY" ] || ! command -v claude >/dev/null 2>&1; then
-    say "Claude: needs Python 3.9+ and Claude Code (claude) on this computer, or ./studio.sh auth key"; return 0
+  if [ -z "$PY" ] || ! command -v "$(bridge_cli)" >/dev/null 2>&1; then
+    say "$(bridge_cli): needs Python 3.9+ and $(bridge_cli) on this computer, or ./studio.sh auth key"; return 0
   fi
   mkdir -p "$BRIDGE_DIR" && chmod 700 "$BRIDGE_DIR"
   if [ ! -s "$BRIDGE_DIR/token" ]; then (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(24))' >"$BRIDGE_DIR/token"); fi
@@ -399,7 +405,7 @@ claude_bridge_up() {
   for i in $(seq 1 20); do
     if curl -fsS --max-time 3 -H "X-Bridge-Token: $(cat "$BRIDGE_DIR/token")" "http://$bind:$BRIDGE_PORT/health" >/dev/null 2>&1; then
       claude_bridge_env
-      say "Claude: using your own Claude Code login on this computer ($bind:$BRIDGE_PORT)"
+      say "$(bridge_cli): using your own $(bridge_cli) login on this computer ($bind:$BRIDGE_PORT)"
       return 0
     fi
     sleep 0.5

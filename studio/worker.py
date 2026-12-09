@@ -126,7 +126,8 @@ def _artifact_io(conn: psycopg.Connection, story_id: int, job_id: int, storage, 
         from studio import ledger
         provider = settings.get("llm", {}).get("provider", "llm")
         if ledger.kind_of(result) == "agent":
-            provider = (settings.get("agent") or {}).get("provider") or "claude-code"
+            from studio.providers import agent_provider
+            provider = agent_provider(settings)
             # an agent on an API key reports no plan usage: its dollars are real
             if settings.get("llm", {}).get("provider") == "anthropic" and not result.plan:
                 provider = "anthropic"
