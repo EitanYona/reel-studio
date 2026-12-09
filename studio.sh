@@ -111,7 +111,7 @@ compose_tty() { # -T unless interactive and not capturing the output (CAPTURE=1)
 
 run_stack_write() {
   need_env
-  case "$1:${2:-}" in export:*|voices:*|season:approve) ;; *) claude_bridge_ensure ;; esac   # the rest ask Claude
+  case "$1:${2:-}" in export:*|voices:*|season:approve) ;; *) claude_bridge_ensure; ensure_image ;; esac   # the rest ask Claude
   compose_env
   mkdir -p channels previews     # created by you, not by Docker as root
   local t; t="$(compose_tty)"
@@ -135,7 +135,7 @@ cmd_export() { run_out previews export "$@"; } # export ID [--out DIR]
 
 run_stack() {
   need_env
-  case "$1" in preview|doctor) claude_bridge_ensure ;; esac
+  case "$1" in preview|doctor) claude_bridge_ensure; ensure_image ;; esac
   compose_env
   local t; t="$(compose_tty)"
   docker compose run --rm ${t:+"$t"} orchestrator "$@"
