@@ -36,7 +36,20 @@ image_build() {
   docker build -t "$IMAGE" . 1>&2
 }
 
-image_get() { docker image inspect "$IMAGE" >/dev/null 2>&1 || image_pull || image_build; }
+image_is_published() { # $IMAGE is a downloaded image as it came (no Claude Code inside)
+  local id
+  id="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" || return 1
+  docker image ls --no-trunc -q "$IMAGE_REPO" 2>/dev/null | grep -qxF "$id"
+}
+
+image_get() {
+  if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    # a Claude token added after the download (setup asks for it later): build, or `claude` is missing
+    if image_needs_claude && image_is_published; then image_build; fi
+    return
+  fi
+  image_pull || image_build
+}
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -euo pipefail

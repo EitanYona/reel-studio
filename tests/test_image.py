@@ -48,6 +48,38 @@ def test_builds_changed_code(tmp_path):
     assert run(tmp_path, True, dirty=True) == ["image", "build"]
 
 
+def get_existing(tmp_path, env_text: str, published: bool):
+    """image.sh get when reel-studio:local is already here; published: it is the downloaded image."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "image.sh").write_text((ROOT / "scripts" / "image.sh").read_text())
+    (repo / ".env").write_text(env_text)
+    calls = tmp_path / "calls"
+    docker = tmp_path / "bin" / "docker"
+    docker.parent.mkdir()
+    docker.write_text(f'#!/bin/sh\necho "$1" >> {calls}\n'
+                      f'[ "$1" = image ] && [ "$2" = inspect ] && echo sha256:local\n'
+                      f'[ "$1" = image ] && [ "$2" = ls ] && echo {"sha256:local" if published else "sha256:other"}\n'
+                      'exit 0\n')
+    docker.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
+    env["PATH"] = f"{docker.parent}{os.pathsep}{env['PATH']}"
+    subprocess.run(["bash", "scripts/image.sh", "get"], cwd=repo, env=env, check=True)
+    return calls.read_text().split()
+
+
+def test_a_token_added_after_the_download_builds(tmp_path):
+    assert get_existing(tmp_path, "CLAUDE_CODE_OAUTH_TOKEN=abc\n", published=True)[-1] == "build"
+
+
+def test_an_image_already_built_is_kept(tmp_path):
+    assert "build" not in get_existing(tmp_path, "CLAUDE_CODE_OAUTH_TOKEN=abc\n", published=False)
+
+
+def test_no_token_keeps_the_download(tmp_path):
+    assert get_existing(tmp_path, "", published=True) == ["image"]
+
+
 def test_commands_wait_for_init_and_a_failed_init_is_retried():
     app = server.App(0, fake_mode=True)
     outcomes = [{"ok": False, "error": "boom"}, {"ok": True}]
