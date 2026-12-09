@@ -492,6 +492,20 @@ def test_http_channel_mode_page(live):
         assert code == 200
 
 
+def test_http_shipped_voice_samples(live):
+    """The six free-narrator samples ship with the page, so the voice screen plays them at once."""
+    _app, port = live
+    from studio.voices import VOICES
+    js = (server.STATIC / "chat.js").read_text()
+    for v in ("af_heart", "am_michael", "bf_emma", "bm_george", "af_bella", "af_nicole"):
+        assert f'["{v}", "{VOICES[v]}"]' in js
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", f"/static/voices/kokoro-{v}.mp3")
+        r = conn.getresponse()
+        body = r.read()
+        conn.close()
+        assert r.status == 200 and r.getheader("Content-Type") == "audio/mpeg" and len(body) > 10_000
+
 # ---- every action the page calls has a fake answer in the contract's shape -----------------------
 
 def test_page_actions_are_all_known():
@@ -715,3 +729,16 @@ def test_a_forgotten_password_before_up_is_made_again(live):
     for name in (".studio-account", ".studio-signin"):
         (app.gate.root / name).unlink()
     assert call(port, "GET", "/api/hello")[1]["account"] is False       # create it again
+
+
+def test_local_bin_on_path_before_the_installer_makes_it(tmp_path, monkeypatch):
+    # a fresh Mac has no ~/.local/bin when the chat starts; Claude Code's installer makes it later
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    actions.local_bin_on_path()
+    exe = tmp_path / ".local" / "bin" / "claude"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    import shutil
+    assert shutil.which("claude") == str(exe)

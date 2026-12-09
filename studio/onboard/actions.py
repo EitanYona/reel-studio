@@ -165,13 +165,14 @@ def sample_rows(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def local_bin_on_path() -> None:
     """Make sure this process (and what it runs) finds what setup installed: `claude` in ~/.local/bin,
-    and Docker Desktop's `docker` before a new login puts it on PATH."""
+    and Docker Desktop's `docker` before a new login puts it on PATH. Added even when the folder is
+    missing: the installers create it while the chat runs, and PATH is set only once."""
     parts = os.environ.get("PATH", "").split(os.pathsep)
     local = Path.home() / ".local" / "bin"
-    if local.is_dir() and str(local) not in parts:
+    if str(local) not in parts:
         parts.insert(0, str(local))
     for d in (Path.home() / ".docker" / "bin", Path("/Applications/Docker.app/Contents/Resources/bin")):
-        if d.is_dir() and str(d) not in parts:
+        if str(d) not in parts:
             parts.append(str(d))
     os.environ["PATH"] = os.pathsep.join(parts)
 
