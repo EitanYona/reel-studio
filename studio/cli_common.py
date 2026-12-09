@@ -23,7 +23,7 @@ TRANSPORTS = {
     "topics sample": "stack-write", "export": "stack-write",
     "voices sample": "stack-write", "voices design": "stack-write", "voices save": "stack",
     "season draft": "stack-write", "season revise": "stack-write", "season approve": "stack-write",
-    "up": "host", "down": "host", "detect": "host",
+    "up": "host", "down": "host", "detect": "host", "report": "host",
     "channel ending": "plain", "channel slots": "plain", "channel look": "plain", "channel edit": "plain", "channel prompt": "plain", "channel posting": "plain",
     "channel website": "stack-write", "channel parse": "stack-write", "idea": "stack-write",
     "skills": "host", "channel skill-check": "host", "auth claude-code": "host",

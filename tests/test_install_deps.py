@@ -50,7 +50,7 @@ class Box:
         full = {"PATH": str(self.bin), "S": str(self.state), "HOME": str(self.home),
                 "STUDIO_APPS_DIR": str(self.apps), "STUDIO_PROC_VERSION": os.devnull,
                 "STUDIO_SYSTEMD_DIR": str(self.state), "STUDIO_WIN_DOCKER": str(self.state / "win"),
-                "STUDIO_DOCKER_WAIT": "3", "STUDIO_NO_TTY": "1", **env}
+                "STUDIO_DOCKER_WAIT": "3", "STUDIO_NO_TTY": "1", "STUDIO_LOG_DIR": str(self.state), **env}
         done = subprocess.run([str(self.bin / "bash"), str(SCRIPT), *args, "--json"], env=full,
                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, json.loads(done.stdout.strip().splitlines()[-1]), done.stderr

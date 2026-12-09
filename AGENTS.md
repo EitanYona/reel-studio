@@ -93,5 +93,7 @@ browser or the database; pass `--by claude` when you run it for the user, and `-
 
 1. `./studio.sh doctor --json` and follow the `fix` of each failed check.
 2. `./studio.sh status --json`: failed jobs carry their last error.
-3. Config errors name the file and key. Fix them with the command that wrote the file (`channel create
+3. Still stuck: `./studio.sh report` writes a file with this computer's setup and every log, tokens hidden.
+   Ask the user to send it to the reel-studio team.
+4. Config errors name the file and key. Fix them with the command that wrote the file (`channel create
    --update`), then run `doctor` again. Channel and topic changes need no restart.

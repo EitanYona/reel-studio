@@ -757,6 +757,10 @@ def add_parsers(sub, leaf) -> None:
     leaf(sub, "up", cmd_host_only, "Host only: build and start the stack, wait for doctor",
          "docker compose up -d --build, then waits until `doctor` passes (up to 5 minutes).")
     leaf(sub, "down", cmd_host_only, "Host only: stop the stack (keeps volumes)", "docker compose down.")
+    leaf(sub, "report", cmd_host_only, "Host only: a support report to send when something doesn't work",
+         "Writes .setup-logs/report-<time>.txt and prints it: this computer, its tools, whether Claude "
+         "Code answers, and the end of every reel-studio log. Never reads .env; tokens and passwords "
+         "are hidden.")
     leaf(sub, "detect", cmd_host_only, "Host only: what this machine has (Docker, Compose, RAM, claude, .env)",
          "Reports docker present/running, compose version, RAM GB, CPUs, `claude` on PATH, .env "
          "exists, image built, stack running.")

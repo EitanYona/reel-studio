@@ -43,6 +43,7 @@ never appear in any output.
 | [`voices save`](#voices-save) | ElevenLabs only: keep a designed voice on the account | stack |
 | [`up`](#up) | Host only: build and start the stack, wait for doctor | host |
 | [`down`](#down) | Host only: stop the stack (keeps volumes) | host |
+| [`report`](#report) | Host only: a support report to send when something doesn't work | host |
 | [`detect`](#detect) | Host only: what this machine has (Docker, Compose, RAM, claude, .env) | host |
 | [`channel create`](#channel-create) | Create (or --update) a channel from a niche and audience | plain |
 | [`channel show`](#channel-show) | A channel's config summary (+ produced counts when the DB is reachable) | plain |
@@ -460,6 +461,16 @@ docker compose down.
 
 ```sh
 ./studio.sh down
+```
+
+### report
+
+Host only: a support report to send when something doesn't work.
+
+Writes .setup-logs/report-<time>.txt and prints it: this computer, its tools, whether Claude Code answers, and the end of every reel-studio log. Never reads .env; tokens and passwords are hidden.
+
+```sh
+./studio.sh report
 ```
 
 ### detect

@@ -52,7 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from studio import telemetry
+from studio import report, telemetry
 from studio.dashboard import auth
 from studio.onboard import actions, fake, pty_term, signin
 
@@ -72,6 +72,22 @@ VOICE = re.compile(r"^/voice/([A-Za-z0-9_-]{1,80}\.mp3)$")
 VOICE_DIR = "previews/voices"
 LOG_LINES = 40
 JOB_KEEP = 3600.0
+CHAT_LOG_MAX = 2_000_000
+_chat_log_lock = threading.Lock()
+
+
+def chat_log(line: str) -> None:
+    """Every job's progress and result, for `./studio.sh report`: the page keeps only the last lines."""
+    log = Path(os.environ.get("STUDIO_LOG_DIR") or ROOT / ".setup-logs") / "chat.log"
+    try:
+        with _chat_log_lock:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            if log.exists() and log.stat().st_size > CHAT_LOG_MAX:
+                log.replace(log.with_suffix(".log.1"))
+            with log.open("a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {report.redact(line)}\n")
+    except OSError:
+        pass                    # a log that can't be written never stops setup
 
 
 class Job:
@@ -90,10 +106,13 @@ class Job:
         self.started = time.time()
         self._parse = parse
         self._lock = threading.Lock()
+        self._log = (lambda line: None) if fake_mode else chat_log
+        self._log(f"start {action}: {' '.join(self.argv) if self.argv else '(in the chat)'}")
         self.thread = threading.Thread(target=self._run, args=(env,), daemon=True)
         self.thread.start()
 
     def _note(self, line: str) -> None:
+        self._log(f"  {self.action}: {line}")
         with self._lock:
             self.log.append(line[:300])
             del self.log[:-LOG_LINES]
@@ -149,11 +168,13 @@ class Job:
         for line in proc.stderr or []:
             line = ANSI.sub("", line.rstrip("\n"))
             if line.strip():
+                self._log(f"  {self.action}: {line}")
                 with self._lock:
                     self.log.append(line[:300])
                     del self.log[:-LOG_LINES]
 
     def _finish(self, ok: bool, result: Any) -> None:
+        self._log(f"{'done' if ok else 'FAILED'} {self.action}: {json.dumps(result, default=str)[:2000]}")
         with self._lock:
             self.ok, self.result, self.done = ok, result, True
         telemetry.capture("onboarding_action", {"action": self.action, "ok": ok, "fake": self.fake or None,
