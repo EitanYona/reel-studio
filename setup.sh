@@ -126,6 +126,12 @@ _auth_from_secret() { STUDIO_SECRET="$SECRET" ./studio.sh auth "$@" --from-env S
 
 # claude_code_signin: reel-studio uses your own Claude Code login and never reads or stores a Claude
 # token (owner decision 2026-12-05). This only checks that `claude` is installed and signed in.
+# _cc_field detail|fix JSON: why `auth claude-code` failed, so a timeout or usage limit doesn't read as "not signed in"
+_cc_field() {
+  local v; v="$(printf '%s' "$2" | sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p")"
+  if [ -n "$v" ]; then printf '%s' "$v"; elif [ "$1" = detail ]; then printf 'Claude Code is not signed in'; else printf 'run ./studio.sh auth claude-code to see why'; fi
+}
+
 claude_code_signin() {
   local out
   if ! command -v claude >/dev/null 2>&1; then
@@ -134,13 +140,14 @@ claude_code_signin() {
   out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
   if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
   local cl; cl="$(command -v claude)"      # the full path: a new terminal may not have ~/.local/bin on PATH
-  [ "$TUI" = 1 ] || ui_die "Claude Code is not signed in" "run: $cl   (sign in), then ./setup.sh again"
+  [ "$TUI" = 1 ] || ui_die "$(_cc_field detail "$out")" "$(_cc_field fix "$out"); run: $cl, then ./setup.sh again"
+  ui_warn "$(_cc_field detail "$out")"
   ui_note "Sign in to Claude Code: in another terminal (on a server, ssh in again) run  $cl  and follow its steps."
   while :; do
-    ui_confirm "Signed in? Check again" y || ui_die "Claude Code is not signed in" "run: $cl, then ./setup.sh again"
+    ui_confirm "Signed in? Check again" y || ui_die "$(_cc_field detail "$out")" "$(_cc_field fix "$out"); run: $cl, then ./setup.sh again"
     out="$(./studio.sh auth claude-code --json 2>/dev/null || true)"
     if printf '%s' "$out" | grep -q '"signed_in": true'; then ui_ok "Claude Code is signed in"; return 0; fi
-    ui_warn "still not signed in"
+    ui_warn "$(_cc_field detail "$out")"
   done
 }
 

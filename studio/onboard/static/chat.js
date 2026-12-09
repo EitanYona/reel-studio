@@ -947,6 +947,7 @@ async function useClaudeCode(holder) {
       if (!live(gen)) return;
       if (r.signed_in) { S.ans.claude = "Claude Code"; startUp(); return go("channel"); }
       if (i === 0) await showClaudeSignIn(holder, r.detail);
+      else holder.querySelector(".claude-why")?.replaceChildren(r.detail || "");   // the latest reason, not the first
       await sleep(15000);
     }
   } catch (e) {
@@ -962,7 +963,7 @@ async function showClaudeSignIn(holder, detail) {
     el("b", {}, "Claude Code isn't signed in yet"),
     el("div", { class: "note" }, `Open a second terminal ${SSH_FIRST}, run this, and log in with your Claude account. I check again every 15 seconds.`),
     copyRow(t.claude),
-    detail ? el("div", { class: "note" }, detail) : null,
+    el("div", { class: "note claude-why" }, detail || ""),
     t.window ? el("div", { style: "display:flex;gap:8px;margin-top:8px" },
       el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
         e.target.disabled = true;
