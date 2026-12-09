@@ -26,7 +26,7 @@ TRANSPORTS = {
     "up": "host", "down": "host", "detect": "host", "report": "host",
     "channel ending": "plain", "channel slots": "plain", "channel look": "plain", "channel edit": "plain", "channel prompt": "plain", "channel posting": "plain",
     "channel website": "stack-write", "channel parse": "stack-write", "idea": "stack-write",
-    "skills": "host", "channel skill-check": "host", "auth claude-code": "host",
+    "skills": "host", "channel skill-check": "host", "auth claude-code": "host", "auth codex": "host",
     "budget set": "plain", "tunnel": "plain", "analytics access": "plain",
     "tunnel auto": "host", "tunnel start": "host", "tunnel stop": "host", "tunnel dashboard": "host", "users": "stack", "connect": "host",
 }

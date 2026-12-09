@@ -48,6 +48,24 @@ def agent_env(home: str | None) -> dict[str, str]:
 _AUTH_HINTS = ("authenticat", "login", "oauth", "credential", "not logged in", "/login")
 
 
+def bridge_post(bridge: tuple[str, str], body: dict[str, Any], timeout: float) -> dict[str, Any]:
+    """One job through the host's bridge (studio/claudehost.py): {stdout, stderr, returncode}."""
+    import httpx
+    url, token = bridge
+    try:
+        r = httpx.post(f"{url}/v1/complete", json=body, headers={"X-Bridge-Token": token},
+                       timeout=timeout + 60)
+    except httpx.HTTPError as e:
+        raise ProviderError(f"the Claude bridge on this computer did not answer ({type(e).__name__})",
+                            retryable=True, hint="try again; if it keeps happening, check that no firewall"
+                            " blocks Docker from reaching this computer (log: .claude-bridge/server.log)") from e
+    if r.status_code == 401:
+        raise ProviderError("the Claude bridge refused the token; run ./studio.sh up again", retryable=False)
+    if r.status_code != 200:
+        raise ProviderError(f"Claude bridge {r.status_code}: {r.text[:200]}", retryable=r.status_code >= 500)
+    return r.json()
+
+
 class ClaudeCodeLLM:
     def __init__(self, conf: dict[str, Any], binary: str | None = None, timeout: float = 900.0):
         self.binary = binary or conf.get("claude_binary") or "claude"
@@ -62,22 +80,9 @@ class ClaudeCodeLLM:
 
     def _via_bridge(self, bridge: tuple[str, str], *, system: str, prompt: str, schema: dict[str, Any],
                     model: str, effort: str, web: bool, timeout: float) -> LLMResult:
-        import httpx
-        url, token = bridge
         body = {"system": system, "prompt": prompt, "schema": json.dumps(strict_schema(schema)),
                 "model": model, "effort": effort, "web": web, "timeout": timeout, "stream": True}
-        try:
-            r = httpx.post(f"{url}/v1/complete", json=body, headers={"X-Bridge-Token": token},
-                           timeout=timeout + 60)
-        except httpx.HTTPError as e:
-            raise ProviderError(f"the Claude bridge on this computer did not answer ({type(e).__name__})",
-                                retryable=True, hint="try again; if it keeps happening, check that no firewall"
-                                " blocks Docker from reaching this computer (log: .claude-bridge/server.log)") from e
-        if r.status_code == 401:
-            raise ProviderError("the Claude bridge refused the token; run ./studio.sh up again", retryable=False)
-        if r.status_code != 200:
-            raise ProviderError(f"Claude bridge {r.status_code}: {r.text[:200]}", retryable=r.status_code >= 500)
-        out = r.json()
+        out = bridge_post(bridge, body, timeout)
         return parse_result(out.get("stdout") or "", out.get("stderr") or "", int(out.get("returncode") or 0), model)
 
     def _refuse_bare_container(self) -> None:

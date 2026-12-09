@@ -9,10 +9,10 @@ from typing import Any
 
 from studio.contracts import LLM, TTS, Agent, Notifier, Publisher, Storage
 
-LLM_PROVIDERS = ("anthropic", "claude-code", "fake")
+LLM_PROVIDERS = ("anthropic", "claude-code", "codex", "fake")
 TTS_PROVIDERS = ("kokoro", "openai", "elevenlabs", "fake")
 STORAGE_PROVIDERS = ("local", "s3")
-AGENT_PROVIDERS = ("claude-code", "fake")
+AGENT_PROVIDERS = ("claude-code", "codex", "fake")
 PUBLISH_PROVIDERS = ("none", "direct", "fake")
 NOTIFY_PROVIDERS = ("telegram", "email")
 
@@ -61,6 +61,9 @@ def make_llm(settings: dict[str, Any]) -> LLM:
     if name == "claude-code":
         from .llm_claude_code import ClaudeCodeLLM
         return ClaudeCodeLLM(conf)
+    if name == "codex":
+        from .llm_codex import CodexLLM
+        return CodexLLM(conf)
     from .llm_fake import FakeLLM
     return FakeLLM()
 
@@ -91,14 +94,23 @@ def make_storage(settings: dict[str, Any]) -> Storage:
     return LocalStorage(conf["path"])
 
 
+def agent_provider(settings: dict[str, Any]) -> str:
+    return (settings.get("agent") or {}).get("provider") or \
+        ("codex" if (settings.get("llm") or {}).get("provider") == "codex" else "claude-code")
+
+
 def make_agent(settings: dict[str, Any]) -> Agent:
-    """Agents with tools (channels with agent steps). settings `agent.provider`, default claude-code."""
+    """Agents with tools (channels with agent steps). settings `agent.provider`, default codex when
+    llm.provider is codex, else claude-code."""
     conf = dict(settings.get("agent") or {})
-    conf.setdefault("provider", "claude-code")
+    conf.setdefault("provider", agent_provider(settings))
     name, conf = _pick({"agent": conf}, "agent", AGENT_PROVIDERS)
     if name == "claude-code":
         from .agent_claude_code import ClaudeCodeAgent
         return ClaudeCodeAgent(conf)
+    if name == "codex":
+        from .agent_codex import CodexAgent
+        return CodexAgent({"codex_models": (settings.get("llm") or {}).get("codex_models"), **conf})
     from .agent_fake import FakeAgent
     return FakeAgent()
 

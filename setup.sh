@@ -10,7 +10,7 @@
 #   ./setup.sh --services      add or change publishing, S3 storage, notifications only
 #   ./setup.sh --connect       connect Facebook, Instagram, YouTube, TikTok in the browser (after setup)
 #
-# Options: --llm claude-code|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish direct|none|fake
+# Options: --llm claude-code|codex|anthropic|fake   --tts kokoro|elevenlabs|openai|fake   --publish direct|none|fake
 #          --language en|he|...  (the videos' language; Kokoro speaks English only)
 #          --database-url URL   --yes (accept defaults, skip optional questions)
 #          --no-start (write .env only)        --force (replace the provider choices in an existing .env)
@@ -166,6 +166,7 @@ llm_secret() { # make sure the chosen LLM has its secret
   case "$LLM" in
     claude-code) key=CLAUDE_CODE_OAUTH_TOKEN; cmd=claude; prefix=sk-ant-oat ;;
     anthropic) key=ANTHROPIC_API_KEY; cmd=key; prefix=sk-ant-api ;;
+    codex) ui_ok "Codex: your own codex login on this computer (run \`codex login\` once; check: ./studio.sh auth codex)"; return 0 ;;
     *) ui_ok "canned scripts for now (later: ./setup.sh, or ./studio.sh auth claude)"; return 0 ;;
   esac
   if [ -n "${STUDIO_LLM_TOKEN:-}" ]; then
@@ -1036,7 +1037,7 @@ if [ "$WRITE" = 1 ]; then
   ui_step "Choices"
   run_steps ask_language ask_llm ask_voice_provider ask_db
   LANG_ASKED=1
-  case "$LLM" in claude-code|anthropic|fake) ;; *) ui_die "unknown --llm '$LLM'" "use claude-code, anthropic or fake" ;; esac
+  case "$LLM" in claude-code|codex|anthropic|fake) ;; *) ui_die "unknown --llm '$LLM'" "use claude-code, codex, anthropic or fake" ;; esac
   case "$TTS" in kokoro|elevenlabs|openai|fake) ;; *) ui_die "unknown --tts '$TTS'" "use kokoro, elevenlabs, openai or fake" ;; esac
   [ "$TTS" != kokoro ] || [ "$CH_LANG" = en ] \
     || ui_die "Kokoro, the free voice, speaks English only, so it cannot narrate $(lang_name) videos" \

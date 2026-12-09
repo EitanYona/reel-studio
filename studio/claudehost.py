@@ -114,7 +114,57 @@ def command(req: dict[str, Any], exe: str) -> list[str]:
     return args + ["--system-prompt", req["system"], "--json-schema", req["schema"]]
 
 
+def run_codex(req: dict[str, Any], run: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """A bridge request with cli=codex: `codex exec` with the user's own codex login."""
+    from studio.providers import llm_codex
+    for key in ("system", "schema", "model"):
+        if not isinstance(req.get(key), str) or not req[key]:
+            raise ValueError(f"{key} is required (text)")
+    if not MODEL.match(req["model"]) or not EFFORT.match(str(req.get("effort") or "")):
+        raise ValueError("bad model or effort")
+    json.loads(req["schema"])
+    if not isinstance(req.get("prompt"), str):
+        raise ValueError("prompt is required (text)")
+    exe = codex_binary()
+    if not exe:
+        return {"stdout": "", "stderr": "codex is not installed on this computer", "returncode": 127}
+    timeout = min(float(req.get("timeout") or 900), 3600.0)
+    kw = {"run": run} if run else {}
+    try:
+        proc = llm_codex.run_exec(exe, system=req["system"], prompt=req["prompt"], schema=req["schema"],
+                                  model=req["model"], effort=str(req.get("effort") or ""),
+                                  web=bool(req.get("web")), timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        return {"stdout": "", "stderr": f"codex exec timed out after {timeout:.0f}s", "returncode": 124}
+    return {"stdout": proc.stdout, "stderr": (proc.stderr or "")[-4000:], "returncode": proc.returncode}
+
+
+def codex_binary() -> str | None:
+    return shutil.which(os.environ.get("CODEX_BINARY") or "codex")
+
+
+def check_codex(run: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """{signed_in, detail}: is `codex` installed here and does `codex login status` say signed in?"""
+    exe = codex_binary()
+    if not exe:
+        return {"signed_in": False, "installed": False, "detail": "Codex is not installed on this computer",
+                "fix": "install it (npm install -g @openai/codex), then run `codex login` in a Terminal"}
+    try:
+        proc = (run or subprocess.run)([exe, "login", "status"], capture_output=True, text=True,
+                                       timeout=30, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return {"signed_in": False, "installed": True, "detail": f"codex could not run: {e}",
+                "fix": "run `codex` in a Terminal to see what it is waiting for"}
+    msg = " ".join((proc.stdout or proc.stderr or "").split())[-300:]
+    if proc.returncode == 0 and "not logged in" not in msg.lower():
+        return {"signed_in": True, "installed": True, "detail": f"your own Codex login works ({msg})", "fix": ""}
+    return {"signed_in": False, "installed": True, "detail": f"codex is not signed in ({msg})",
+            "fix": "run `codex login` in a Terminal, then check again"}
+
+
 def run_request(req: dict[str, Any], run: Callable[..., Any] | None = None, exe: str | None = None) -> dict[str, Any]:
+    if req.get("cli") == "codex":
+        return run_codex(req, run)
     exe = exe or binary()
     if not exe:
         return {"stdout": "", "stderr": "claude is not installed on this computer", "returncode": 127}
@@ -160,7 +210,7 @@ def make_handler(token: str, run: Callable[..., Any] | None = None) -> type:
             if not self._authorised():
                 return
             if self.path == "/health":
-                self._send(200, {"ok": True, "claude": bool(binary())})
+                self._send(200, {"ok": True, "claude": bool(binary()), "codex": bool(codex_binary())})
             else:
                 self._send(404, {"error": "not found"})
 
@@ -196,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python3 -m studio.claudehost")
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
+    c.add_argument("--codex", action="store_true", help="check codex instead of claude")
     c.add_argument("--json", action="store_true")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=4032)
@@ -203,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--token-file", required=True)
     a = p.parse_args(argv)
     if a.cmd == "check":
-        r = check()
+        r = check_codex() if a.codex else check()
         if a.json:
             print(json.dumps({"ok": True, **r}))
         else:
