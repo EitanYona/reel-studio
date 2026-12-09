@@ -33,6 +33,11 @@ SECRETS = [
     (re.compile(r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY)[A-Z0-9_]*)\s*([=:])\s*\"?[^\s\",]{6,}"),
      r"\1\2[hidden]"),
     (re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{10,}\.){2}[A-Za-z0-9_-]+"), "[jwt hidden]"),
+    (re.compile(r"\beyJ[A-Za-z0-9+/=_-]{20,}"), "[token hidden]"),              # Cloudflare tunnel token
+    (re.compile(r"\bEAA[A-Za-z0-9]{20,}"), "EAA[hidden]"),                      # Meta
+    (re.compile(r"\bA(?:KIA|SIA)[A-Z0-9]{16}\b"), "AKIA[hidden]"),              # AWS access key
+    (re.compile(r"\bsk_[A-Za-z0-9]{20,}"), "sk_[hidden]"),                      # ElevenLabs
+    (re.compile(r"[A-Za-z0-9+_-]{40,}={0,2}"), "[long value hidden]"),          # anything else key-shaped
 ]
 
 

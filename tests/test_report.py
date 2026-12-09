@@ -10,11 +10,14 @@ def test_report_hides_secrets_in_logs(tmp_path, monkeypatch):
     planted = ["sk-ant-oat01-AbCdEf123456", "sk-proj-abcdefghijklmnopqrstu", "123456789:AAH" + "x" * 32,
                "ya29.a0AfH6SMBsecret", "GOCSPX-secretvalue", "postgres://studio:hunter2pass@db:5432/studio",
                "https://x/cb?code=4/0AbCsecret&state=s3cr3tstate", "Bearer abc.def.ghi",
-               "CLAUDE_CODE_OAUTH_TOKEN=sometokenvalue"]
+               "CLAUDE_CODE_OAUTH_TOKEN=sometokenvalue", "EAAGm0PX4ZCpsBAMetaToken123456",
+               "AKIAIOSFODNN7EXAMPLE", "sk_0123456789abcdef0123456789abcdef", "eyJhIjoiY2xvdWRmbGFyZXR1bm5lbCJ9",
+               "ngrok " + "2abcDEF" * 7]
     (logs / "chat.log").write_text("\n".join(planted) + "\nnormal line stays\n")
     text = report.build(claude_check=lambda timeout: FAKE)
     for secret in ("AbCdEf123456", "abcdefghijklmnopqrstu", "x" * 32, "SMBsecret", "secretvalue", "hunter2pass",
-                   "4/0AbCsecret", "s3cr3tstate", "abc.def.ghi", "sometokenvalue"):
+                   "4/0AbCsecret", "s3cr3tstate", "abc.def.ghi", "sometokenvalue", "MetaToken123456",
+                   "IOSFODNN7EXAMPLE", "0123456789abcdef0123", "Y2xvdWRmbGFyZXR1bm5lbCJ9", "2abcDEF" * 7):
         assert secret not in text, secret
     assert "normal line stays" in text
     assert "claude did not answer in time" in text
