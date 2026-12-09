@@ -12,12 +12,12 @@ const S = {
   ans: { format: "standalone", episodes: 10, perDay: 3, telling: "narrator",
     platforms: ["youtube", "instagram", "facebook", "tiktok"], ending: null },
   slug: "", parsed: null, site: null, skills: null, looks: null, voices: null, takes: [], ideas: [], picked: [],
-  sample: null, bible: null, upJob: null, upStale: false, initDone: "", claudeCode: false, secrets: {},
+  sample: null, bible: null, upJob: null, upStale: false, initDone: "", claudeCode: false, codex: false, secrets: {},
   accounts: null, assign: {}, detect: null, gen: 0,
 };
 const STAGES = MODE === "connect" ? ["Go live"] : MODE === "channel" ? ["Channel", "Video", "Voice", "Story", "Go live"]
-  : ["Account", "Claude", "Channel", "Video", "Voice", "Story", "Go live"];
-const SCREEN_STAGE = { hello: -1, account: "Account", claude: "Claude", apikey: "Claude", channel: "Channel", language: "Channel", plan: "Channel",
+  : ["Account", "AI", "Channel", "Video", "Voice", "Story", "Go live"];
+const SCREEN_STAGE = { hello: -1, account: "Account", claude: "AI", apikey: "AI", channel: "Channel", language: "Channel", plan: "Channel",
   ending: "Channel", skill: "Video", skillok: "Video", voice: "Voice", kokoro: "Voice", elevenkey: "Voice",
   narrator: "Voice", story: "Story", sample: "Story", golive: "Go live", telegram: "Go live", finish: "Go live",
   congrats: 99, later: -1, connected: 99 };
@@ -105,6 +105,8 @@ function waitRow(title, sub, img) {
 }
 // Long waits get a card to watch: Rocco, an elapsed timer, a bar that only says "still going" (no fake
 // percent), the command's real latest line as a ticker, and short true notes about the studio.
+// On Codex the writer is Codex: every "Claude" the creator reads past the AI step says so.
+const ai = (text) => (S.initDone === "codex" ? String(text).replace(/Claude(?! Code)/g, "Codex") : text);
 const TIPS = {
   tour: [   // what the studio does once it runs (AGENTS.md, docs/architecture.md)
     "A standard channel's video goes script, review, voice, render, then posting.",
@@ -175,10 +177,10 @@ function waitCard(title, sub, img, kind, action) {
       el("span", { class: "dot", "aria-hidden": "true" }), el("div", {}, el("b", {}, name), el("small", {}, what))));
     feed = el("ul", { class: "rfeed", "aria-live": "off" });
     count = el("span", { class: "rcount" }, "");
-    says = el("div", { class: "rsays" }, el("span", { class: "in" }, ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)]));
+    says = el("div", { class: "rsays" }, el("span", { class: "in" }, ai(ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)])));
     return el("div", { class: "room" },
       el("ol", { class: "rstages" }, stageEls),
-      el("div", { class: "rlive" }, el("div", { class: "rhd" }, el("span", {}, "What Claude is reading"), count), feed),
+      el("div", { class: "rlive" }, el("div", { class: "rhd" }, el("span", {}, ai("What Claude is reading")), count), feed),
       says);
   })() : null;
   const setStage = (n) => {
@@ -187,7 +189,7 @@ function waitCard(title, sub, img, kind, action) {
     stageAt = n;
     stageEls.forEach((li, i) => { li.className = i < n ? "done" : i === n ? "on" : ""; });
   };
-  const tips = room ? [] : (TIPS[kind] || []);   // the room has Rocco's own line instead
+  const tips = room ? [] : (TIPS[kind] || []).map(ai);   // the room has Rocco's own line instead
   let ti = Math.floor(Math.random() * tips.length);
   let tipText = el("span", {}, tips[ti] || "");
   const tip = tips.length ? el("div", { class: "wtip", "aria-hidden": "true" }, el("i", {}, kind === "room" ? "Writers' room" : "Backstage"), tipText) : null;
@@ -204,7 +206,7 @@ function waitCard(title, sub, img, kind, action) {
     const secs = (Date.now() - t0) / 1000;
     room.stages.forEach(([, , at], i) => { if (secs >= at) setStage(i); });
   }, 1000), setInterval(() => {
-    says.replaceChildren(el("span", { class: "in" }, ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)]));
+    says.replaceChildren(el("span", { class: "in" }, ai(ROCCO_SAYS[Math.floor(Math.random() * ROCCO_SAYS.length)])));
   }, 9000));
   if (tips.length > 1 && !room) timers.push(setInterval(() => {
     ti = (ti + 1) % tips.length;
@@ -400,7 +402,7 @@ function endingText() {
 function summaryRows() {
   const a = S.ans;
   const rows = [];
-  if (MODE === "setup") rows.push(["Claude", a.claude || (S.screen === "claude" || S.screen === "apikey" ? "Connecting…" : null),
+  if (MODE === "setup") rows.push(["AI", a.claude || (S.screen === "claude" || S.screen === "apikey" ? "Connecting…" : null),
     !a.claude && (S.screen === "claude" || S.screen === "apikey")]);
   rows.push(["Topic", a.niche ? a.niche.slice(0, 42) : null]);
   if (a.languagePicked) rows.push(["Language", languageName(a.language)]);
@@ -450,7 +452,7 @@ function renderSide(kind) {
 }
 // The channel as its profile page: it fills in as you answer. Nothing here is invented: no
 // followers, no posts until there are some; a highlight lights up when its answer exists.
-const HL_ICON = { Claude: "✳", Topic: "✎", Language: "文", Plan: "▦", Ending: "↗", Link: "🔗", Video: "▶", Voice: "♪", Story: "★" };
+const HL_ICON = { AI: "✳", Topic: "✎", Language: "文", Plan: "▦", Ending: "↗", Link: "🔗", Video: "▶", Voice: "♪", Story: "★" };
 let shownFilled = null;
 function profile(caption, endLine) {
   const a = S.ans;
@@ -741,6 +743,7 @@ async function checkMac(checks, btn, installError) {
   if (!live(gen)) return;
   S.detect = d;
   S.claudeCode = !!d.claude_on_path;
+  S.codex = !!d.codex_on_path;
   const state = d.docker_state || (d.docker_running ? "ok" : "stopped");
   const item = (ok, text) => el("span", { class: ok ? "" : "no" }, el("b", {}, ok ? "✓" : "✗"), text);
   checks.replaceChildren(item(state === "ok", DOCKER_SAYS[state] || "Docker isn't ready"),
@@ -889,15 +892,20 @@ SCREENS.claude = () => {
   const opt = (id, title, sub, badge, disabled) => el("button", { class: "opt" + (pick === id ? " sel" : ""), type: "button",
     disabled: disabled || null, "aria-pressed": String(pick === id), onclick: () => { pick = id; S.ans.claudeWay = id; S.gen += 1; SCREENS.claude(); } },
     el("span", { class: "r" }), el("div", {}, el("b", {}, title), el("small", {}, sub)), badge ? el("span", { class: "badge" }, badge) : null);
-  const { holder } = screen({ q: "How should I reach Claude?", help: "Claude writes every script. Whatever you pick stays on this computer.",
+  const { holder } = screen({ q: "How should I reach the AI that writes your videos?",
+    help: "It writes every script and makes skill videos. Whatever you pick stays on this computer.",
     body: [el("div", { class: "opts" },
       opt("code", "Use my Claude Code", S.claudeCode
         ? "Uses your Claude plan. You approve one sign-in in your browser; I never see the token."
         : "Its install didn't finish. I'll try again, then you log in with your Claude plan.",
         "Recommended", false),
+      opt("codex", "Use my Codex", S.codex
+        ? "Uses your ChatGPT plan. You sign in once with codex login; I never see the token."
+        : "Uses your ChatGPT plan. I'll install Codex, then you sign in once with codex login.", "New"),
       opt("key", "Use an API key", "Pay as you go. You paste it in the terminal on this page; it is saved on this computer only.", null))],
-    primary: { label: pick === "code" ? "Use my Claude Code" : "Use an API key",
-      fn: () => (pick !== "code" ? go("apikey") : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
+    primary: { label: { code: "Use my Claude Code", codex: "Use my Codex", key: "Use an API key" }[pick],
+      fn: () => (pick === "key" ? go("apikey") : pick === "codex" ? (S.codex ? useCodex(holder) : installCodex(holder))
+        : S.claudeCode ? useClaudeCode(holder) : installClaudeCode(holder)) } });
 };
 async function installClaudeCode(holder) {
   const gen = S.gen;
@@ -957,6 +965,58 @@ async function useClaudeCode(holder) {
     errBox(holder, e, [["Try again", () => useClaudeCode(holder)], ["Use an API key", () => go("apikey")]]);
     setPrimary("Use my Claude Code", () => useClaudeCode(holder));
   }
+}
+async function installCodex(holder) {
+  const gen = S.gen;
+  holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
+  setPrimary("Installing…", null, true);
+  try {
+    await work(holder, "Installing Codex", "install_codex", {}, { sub: "OpenAI's package, with npm. About a minute." });
+    if (!live(gen)) return;
+    S.codex = true;
+    return useCodex(holder);
+  } catch (e) {
+    if (!live(gen)) return;
+    errBox(holder, e, [["Try again", () => installCodex(holder)], ["Use my Claude Code", () => { S.ans.claudeWay = "code"; go("claude", false); }]]);
+    setPrimary("Use my Codex", () => installCodex(holder));
+  }
+}
+// Codex: the user's own `codex login` on this computer; the stack reaches it through the bridge.
+async function useCodex(holder) {
+  const gen = S.gen;
+  holder.querySelectorAll(".wait,.err").forEach((n) => n.remove());
+  setPrimary("Checking…", null, true);
+  try {
+    await startJob("init", { llm: "codex" });
+    S.initDone = "codex";
+    for (let i = 0; i < 40 && live(gen); i++) {
+      const r = await work(holder, i ? "Checking again" : "Checking your Codex login", "codex_check", {});
+      if (!live(gen)) return;
+      if (r.signed_in) { S.ans.claude = "Codex"; startUp(); return go("channel"); }
+      if (i === 0) showCodexSignIn(holder, r.detail);
+      else holder.querySelector(".claude-why")?.replaceChildren(r.detail || "");
+      await sleep(15000);
+    }
+  } catch (e) {
+    if (!live(gen)) return;
+    errBox(holder, e, [["Try again", () => useCodex(holder)], ["Use my Claude Code", () => { S.ans.claudeWay = "code"; go("claude", false); }]]);
+    setPrimary("Use my Codex", () => useCodex(holder));
+  }
+}
+function showCodexSignIn(holder, detail) {
+  const win = S.detect?.platform === "mac";
+  holder.append(el("div", { class: "wait" }, el("span", { class: "spin" }), el("div", { class: "t" },
+    el("b", {}, "Codex isn't signed in yet"),
+    el("div", { class: "note" }, `Open a second terminal ${SSH_FIRST}, run this, and sign in with your ChatGPT account. I check again every 15 seconds.`),
+    copyRow("codex login"),
+    el("div", { class: "note claude-why" }, detail || ""),
+    win ? el("div", { style: "display:flex;gap:8px;margin-top:8px" },
+      el("button", { class: "ghost sm", type: "button", onclick: async (e) => {
+        e.target.disabled = true;
+        try { await quick("open_codex", {}); } catch (err) { errBox(holder, err); }
+        e.target.disabled = false;
+      } }, "Open a Terminal for me")) : null), el("img", { src: "/static/rocco-read.png", alt: "" })));
+  setPrimary("Waiting…", null, true);
 }
 async function showClaudeSignIn(holder, detail) {
   let t = { window: false, claude: "claude" };
@@ -1080,7 +1140,7 @@ SCREENS.channel = () => {
     if (!S.parsed || S.parsed.text !== ta.value.trim()) return false;
     readAs = el("div", { class: "readas" }, "I read it as: ", el("b", {}, S.parsed.read_as || [S.parsed.niche, S.parsed.audience].filter(Boolean).join(" · ")),
       S.site && S.site.summary && !S.site.noPromote && (S.site.summary.promote || []).length ? el("b", {}, ` · promote ${S.site.summary.promote[0]}`) : null,
-      ". ", el("button", { class: "link", type: "button", onclick: () => { const i = holder.querySelector(".cchat .inp"); if (i) i.focus(); } }, "Fix that with Claude"));
+      ". ", el("button", { class: "link", type: "button", onclick: () => { const i = holder.querySelector(".cchat .inp"); if (i) i.focus(); } }, ai("Fix that with Claude")));
     holder.append(readAs);
     return true;
   };
@@ -1097,7 +1157,7 @@ SCREENS.channel = () => {
     } catch (e) { errBox(holder, e); setPrimary("Continue", next); }
   };
   // the board: the chat with Claude only (no free-text box, rephrase chips or website row on this screen)
-  const { holder } = screen({ q: "Tell me about your channel.", help: "Chat it out with Claude: topic, audience, tone, what to avoid. It asks for whatever is missing.",
+  const { holder } = screen({ q: "Tell me about your channel.", help: ai("Chat it out with Claude: topic, audience, tone, what to avoid. It asks for whatever is missing."),
     body: [chatPanel(ta, async (text) => {           // "Use this": take Claude's draft and move on
       ta.value = a.text = text;
       a.fromChat = true;
@@ -1126,7 +1186,7 @@ function chatPanel(ta, onUse) {
     input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;   // + the border
     input.style.overflowY = input.scrollHeight > input.clientHeight ? "auto" : "hidden";
   };
-  const input = el("textarea", { class: "inp", rows: 1, dir: "auto", placeholder: "Reply to Claude…", "aria-label": "Reply to Claude", oninput: fit,
+  const input = el("textarea", { class: "inp", rows: 1, dir: "auto", placeholder: ai("Reply to Claude…"), "aria-label": ai("Reply to Claude"), oninput: fit,
     onkeydown: (e) => {
       const k = e.key.length === 1 ? "abcdef".indexOf(e.key.toLowerCase()) : -1;
       if (k >= 0 && k < letters.length && !input.value && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); say(letters[k]); return; }
@@ -1167,7 +1227,7 @@ function chatPanel(ta, onUse) {
   const say = async (text) => {
     drawerTurns.push({ role: "user", text });
     draw();
-    const w = waitRow("Claude is thinking");
+    const w = waitRow(ai("Claude is thinking"));
     msgs.append(w.node);
     try {
       const r = await quick("idea_chat", { language: S.ans.languagePicked ? S.ans.language : undefined, turns: drawerTurns.filter((t) => !t.error).map((t) => ({ role: t.role, text: t.draft ? `${t.text}\n${t.draft}` : t.text })) });
@@ -1182,8 +1242,8 @@ function chatPanel(ta, onUse) {
     w.node.remove();
     draw();
   };
-  const panel = el("div", { class: "cchat", role: "group", "aria-label": "Work it out with Claude" },
-    el("div", { class: "hd" }, el("span", {}, el("b", {}, "✳"), "Claude"), el("span", { class: "note" }, "On your Claude account · nothing is saved until you press Use this")),
+  const panel = el("div", { class: "cchat", role: "group", "aria-label": ai("Work it out with Claude") },
+    el("div", { class: "hd" }, el("span", {}, el("b", {}, "✳"), ai("Claude")), el("span", { class: "note" }, ai("On your Claude account · nothing is saved until you press Use this"))),
     msgs, el("form", { onsubmit: send }, input, el("button", { class: "send", type: "submit", "aria-label": "Send" }, "↑")));
   draw();
   setTimeout(() => { if (!S.ans.text) input.focus({ preventScroll: true }); }, 60);
@@ -1408,7 +1468,7 @@ SCREENS.skillok = () => {
     const checks = r.checks || [];
     // only the required checks block; the others are notes (a ✗ there would read as a failure)
     const ok = r.passed !== undefined ? !!r.passed : checks.filter((c) => c.required !== false).every((c) => c.ok);
-    const LABEL = { skill_md: "The skill", agent_workers: "Video workers", agent_login: "Claude login", format: "Video shape", follows_folder: "Changes" };
+    const LABEL = { skill_md: "The skill", agent_workers: "Video workers", agent_login: "Workers' login", format: "Video shape", follows_folder: "Changes" };
     $("main").querySelector(".q").textContent = ok ? `${a.skillName} is ready.` : `${a.skillName} needs a look.`;
     holder.append(el("div", { class: "plan" }, checks.map((c) => {
       const note = !c.ok && c.required === false;
@@ -1427,22 +1487,27 @@ SCREENS.skillok = () => {
       // The video workers run the skill with `claude` inside their own container: your Claude Code login on
       // this computer can't reach them, so they need a token of their own, saved in .env (it survives restarts).
       // `claude setup-token` makes it in the Terminal and the CLI saves it: the token never reaches this page.
-      holder.append(el("div", { class: "tip" }, el("b", {}, "ONE MORE STEP"),
-        "The video workers need their own Claude sign-in. Press the button, approve it in your browser, and paste the code in the terminal if it asks. I save it myself."));
+      // On Codex the workers run `codex` instead and sign in with a Codex API key, typed in the Terminal.
+      const codex = S.initDone === "codex";
+      const label = codex ? "Add a Codex key" : "Sign in to Claude";
+      holder.append(el("div", { class: "tip" }, el("b", {}, "ONE MORE STEP"), codex
+        ? "The video workers run Codex in their own container, so they need a Codex API key. Create one at platform.openai.com and paste it in the Terminal. It never comes to this page."
+        : "The video workers need their own Claude sign-in. Press the button, approve it in your browser, and paste the code in the terminal if it asks. I save it myself."));
       const signIn = async () => {
         holder.querySelectorAll(".err").forEach((n) => n.remove());
-        setPrimary("Waiting for the sign-in…", null, true);
+        setPrimary(codex ? "Waiting for the key…" : "Waiting for the sign-in…", null, true);
         try {
-          await termWait(holder, "claude_new", {}, () => work(holder, "Sign in to Claude in your browser", "key_in_terminal",
-            { which: "claude_new" }, { sub: "Approve it once; I save the token myself" }));
+          const which = codex ? "codex_key" : "claude_new";
+          await termWait(holder, which, {}, () => work(holder, codex ? "Paste your Codex key in the Terminal" : "Sign in to Claude in your browser",
+            "key_in_terminal", { which }, { sub: codex ? "It stays hidden; I move on once it's saved" : "Approve it once; I save the token myself" }));
           if (live(gen)) SCREENS.skillok();
         } catch (e) {
           if (!live(gen)) return;
           errBox(holder, e, [["Check again", () => SCREENS.skillok()]]);
-          setPrimary("Sign in to Claude", signIn);
+          setPrimary(label, signIn);
         }
       };
-      setPrimary("Sign in to Claude", signIn);
+      setPrimary(label, signIn);
     }
     else setPrimary("Check again", () => SCREENS.skillok());
   })();
@@ -1636,7 +1701,7 @@ SCREENS.story = () => {
   };
   const more = async (count) => {
     try {
-      const r = await work(holder, "Claude is digging up story ideas", "propose", { slug: S.slug, count, avoid: S.ideas.map((x) => x.topic).slice(-40) },
+      const r = await work(holder, ai("Claude is digging up story ideas"), "propose", { slug: S.slug, count, avoid: S.ideas.map((x) => x.topic).slice(-40) },
         { sub: S.ideas.length ? "" : "I read up on the topic first. This can take a minute." });
       if (!live(gen)) return;
       const fresh = (r.ideas || []).filter((x) => x && x.topic);
@@ -1684,7 +1749,7 @@ SCREENS.story = () => {
     primary: { label: "Write the sample", disabled: true, fn: next } });
   if (S.ideas.length) draw();
   else if (PRE.ideas) (async () => {
-    try { await waitPre(holder, PRE.ideas, "Claude is digging up story ideas", "propose"); }
+    try { await waitPre(holder, PRE.ideas, ai("Claude is digging up story ideas"), "propose"); }
     catch (_) { if (live(gen)) more(2); return; }
     if (!live(gen)) return;
     if (S.ideas.length) draw(); else more(2);
@@ -1744,7 +1809,7 @@ SCREENS.sample = () => {
       boxes.push([i, t]);
       setTimeout(() => fit(t), 0);
     });
-    const ask = el("input", { class: "inp", placeholder: "Or tell Claude what to change. For example: a stronger hook", "aria-label": "What Claude should change" });
+    const ask = el("input", { class: "inp", placeholder: ai("Or tell Claude what to change. For example: a stronger hook"), "aria-label": ai("What Claude should change") });
     const edited = () => {
       const lines = base.map((b) => ({ ...b }));
       for (const [i, t] of boxes) lines[i].say = t.value.trim();
@@ -1757,7 +1822,7 @@ SCREENS.sample = () => {
       box.remove();
       try {
         const topic = series ? ((S.bible && (S.bible.logline || S.bible.premise)) || a.story) : a.story;
-        const r = await work(holder, withClaude ? "Claude is changing just that" : "Saving your edits", "sample",
+        const r = await work(holder, withClaude ? ai("Claude is changing just that") : "Saving your edits", "sample",
           { slug: S.slug, topic, standalone: !series || undefined, script, change: withClaude ? ask.value.trim() : undefined },
           withClaude ? { sub: "The other lines stay as they are.", img: "clap" } : {});
         if (!live(gen)) return;
@@ -1769,7 +1834,7 @@ SCREENS.sample = () => {
     };
     const box = el("form", { class: "edit-sample", onsubmit: (e) => { e.preventDefault(); run(!!ask.value.trim()); } },
       el("p", { class: "note" }, "Click any line to change its words. Empty a line to remove it."),
-      el("div", { class: "row", style: "flex-wrap:nowrap;gap:8px" }, ask, el("button", { class: "ghost sm", type: "button", onclick: () => run(true) }, "Ask Claude")),
+      el("div", { class: "row", style: "flex-wrap:nowrap;gap:8px" }, ask, el("button", { class: "ghost sm", type: "button", onclick: () => run(true) }, ai("Ask Claude"))),
       el("div", { class: "row", style: "gap:8px;margin-top:10px" },
         el("button", { class: "go sm", type: "button", onclick: () => run(false) }, "Save my edits"),
         el("button", { class: "back", type: "button", onclick: () => show(S.sample) }, "Cancel"),

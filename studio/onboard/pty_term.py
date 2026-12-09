@@ -253,6 +253,7 @@ FAKE_URL = "https://claude.ai/oauth/authorize?code=true&client_id=FAKE-setup-cha
 FAKE_LABELS = {
     "claude": "Claude subscription token (create it with `claude setup-token`)",
     "anthropic": "Anthropic API key (https://console.anthropic.com/settings/keys)",
+    "codex_key": "Codex (OpenAI) API key (https://platform.openai.com/api-keys)",
     "elevenlabs": "ElevenLabs API key (https://elevenlabs.io/app/settings/api-keys)",
     "telegram": "Telegram bot token (from @BotFather)",
     "meta": "Meta App Secret",

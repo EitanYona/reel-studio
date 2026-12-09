@@ -28,6 +28,7 @@ never appear in any output.
 | [`auth key`](#auth-key) | Anthropic API key (ANTHROPIC_API_KEY), LLM_PROVIDER=anthropic | plain |
 | [`auth claude-code`](#auth-claude-code) | Is your own Claude Code login usable here? (host) | host |
 | [`auth codex`](#auth-codex) | Is your own Codex login usable here? (host) | host |
+| [`auth codex-key`](#auth-codex-key) | Codex API key for the agent workers (CODEX_API_KEY), LLM_PROVIDER=codex | plain |
 | [`auth openai`](#auth-openai) | OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai | plain |
 | [`auth elevenlabs`](#auth-elevenlabs) | ElevenLabs voice key (ELEVENLABS_API_KEY), TTS_PROVIDER=elevenlabs | plain |
 | [`auth telegram`](#auth-telegram) | Telegram bot token (hidden); then `notify telegram link` finds your chat | plain |
@@ -233,6 +234,21 @@ Runs `codex login status` on your computer. With LLM_PROVIDER=codex, ./studio.sh
 ```sh
 ./studio.sh auth codex
 ```
+
+### auth codex-key
+
+Codex API key for the agent workers (CODEX_API_KEY), LLM_PROVIDER=codex.
+
+Skill channels on Codex: the agent workers run `codex` in their container and sign in with this key (create one at https://platform.openai.com/api-keys). LLM jobs use your own `codex login`.
+
+```sh
+./studio.sh auth codex-key [options]
+```
+
+| Argument | Required | Default | Choices | Help |
+|---|---|---|---|---|
+| `--env-file` |  | `.env` |  | the .env file to update |
+| `--from-env` |  |  |  | read the secret from this environment variable instead of a prompt (scripts, CI) |
 
 ### auth openai
 

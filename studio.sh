@@ -502,7 +502,7 @@ host_python() { # commands that need this computer: $PY -m studio.hostcli
 # ---------- host verbs ----------
 
 host_detect() {
-  local present=false running=false compose="" mem="" cpus="" claude=false envf=false image=false stack=false gb=null
+  local present=false running=false compose="" mem="" cpus="" claude=false codex=false envf=false image=false stack=false gb=null
   if command -v docker >/dev/null 2>&1; then
     present=true
     if docker info >/dev/null 2>&1; then
@@ -522,13 +522,14 @@ host_detect() {
   [ -z "$mem" ] || gb="$(awk -v m="$mem" 'BEGIN {printf "%.1f", m / 1073741824}')"
   [ -n "$cpus" ] || cpus=null
   if command -v claude >/dev/null 2>&1; then claude=true; fi
+  if command -v codex >/dev/null 2>&1; then codex=true; fi
   if [ -f .env ]; then envf=true; fi
   local os state hint=""
   os="$(studio_os)"; state="$(studio_docker_state)"
   [ "$state" = ok ] || hint="$(studio_docker_hint "$state")"
   if [ "$JSON" = 1 ]; then
-    printf '{"ok": true, "platform": "%s", "docker_state": "%s", "docker_hint": %s, "docker": %s, "docker_running": %s, "compose_version": %s, "ram_gb": %s, "cpus": %s, "claude_on_path": %s, "env_file": %s, "image": %s, "image_built": %s, "stack_running": %s}\n' \
-      "$os" "$state" "$(json_str "$hint")" "$present" "$running" "$(json_str "$compose")" "$gb" "$cpus" "$claude" "$envf" "$(json_str "$IMAGE")" "$image" "$stack"
+    printf '{"ok": true, "platform": "%s", "docker_state": "%s", "docker_hint": %s, "docker": %s, "docker_running": %s, "compose_version": %s, "ram_gb": %s, "cpus": %s, "claude_on_path": %s, "codex_on_path": %s, "env_file": %s, "image": %s, "image_built": %s, "stack_running": %s}\n' \
+      "$os" "$state" "$(json_str "$hint")" "$present" "$running" "$(json_str "$compose")" "$gb" "$cpus" "$claude" "$codex" "$envf" "$(json_str "$IMAGE")" "$image" "$stack"
   else
     echo "docker:          $present (running: $running)${hint:+, $hint}"
     echo "compose:         ${compose:-missing}"

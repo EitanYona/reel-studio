@@ -15,7 +15,7 @@ TTSS = ("kokoro", "openai", "elevenlabs", "fake")
 PUBLISHERS = ("direct", "none", "fake")
 
 # every secret `auth status` reports on (as booleans only)
-SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
+SECRET_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
                "ELEVENLABS_API_KEY",
                "TELEGRAM_BOT_TOKEN", "S3_SECRET_ACCESS_KEY", "SMTP_PASSWORD",
                "POSTGRES_PASSWORD", "DATABASE_URL",
@@ -449,6 +449,11 @@ def cmd_auth(args, out: Out) -> int:
         tok = _create_claude_token(out) if getattr(args, "create", False) else _read_claude_token(args)
         return _save(out, path, {"CLAUDE_CODE_OAUTH_TOKEN": tok, "LLM_PROVIDER": "claude-code"},
                      ("CLAUDE_CODE_OAUTH_TOKEN",))
+    if which == "codex-key":     # the agent workers' own Codex login (LLM jobs use the user's `codex login`)
+        key = read_secret(args, "Codex (OpenAI) API key")
+        if len(key) < 20:
+            out.warn("this key looks short; check it if doctor fails")
+        return _save(out, path, {"CODEX_API_KEY": key}, ("CODEX_API_KEY",))
     if which == "key":
         key = _read_anthropic_key(args, out)
         out.set(valid=True)
@@ -681,7 +686,7 @@ def add_parsers(sub, leaf) -> None:
     auth = sub.add_parser("auth", help="Save secrets in .env (hidden prompt)",
                           description="Save a secret in .env through a hidden prompt (a paste wrapped "
                           "over lines is fine; press Enter after it). Scripts: --from-env VAR.")
-    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,codex,key,claude,openai,elevenlabs,telegram,s3,status,check,unset}")
+    asub = auth.add_subparsers(dest="auth_cmd", required=True, metavar="{claude-code,codex,codex-key,key,claude,openai,elevenlabs,telegram,s3,status,check,unset}")
 
     def auth_leaf(name, summary, desc):
         a = leaf(asub, name, cmd_auth, summary, desc)
@@ -709,6 +714,9 @@ def add_parsers(sub, leaf) -> None:
          "Runs `codex login status` on your computer. With LLM_PROVIDER=codex, ./studio.sh up runs the "
          "stack's LLM jobs through Codex on this computer (the bridge). Agent workers need CODEX_API_KEY "
          'in .env. --json: {"signed_in", "detail", "fix"}.')
+    auth_leaf("codex-key", "Codex API key for the agent workers (CODEX_API_KEY), LLM_PROVIDER=codex",
+              "Skill channels on Codex: the agent workers run `codex` in their container and sign in with this "
+              "key (create one at https://platform.openai.com/api-keys). LLM jobs use your own `codex login`.")
     a = auth_leaf("openai", "OpenAI-compatible voice key (OPENAI_API_KEY), TTS_PROVIDER=openai",
                   "Any OpenAI-compatible speech API (docs/providers/tts.md).")
     a.add_argument("--base-url", help="API base URL (default https://api.openai.com/v1)")

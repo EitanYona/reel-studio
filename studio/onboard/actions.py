@@ -249,6 +249,35 @@ def open_claude(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]
     return run
 
 
+def open_codex(root: Path) -> Callable[[Callable[[str], None]], Dict[str, Any]]:
+    """Open a Terminal window running `codex login` (macOS), the Codex twin of open_claude: the user
+    signs in to their own Codex there, the chat never sees the token."""
+    def run(note: Callable[[str], None]) -> Dict[str, Any]:
+        exe = shutil.which("codex")
+        if not exe:
+            return {"ok": False, "error": "Codex is not installed on this computer",
+                    "hint": "press Try again to install it, or use Claude Code"}
+        login = f"{shlex.quote(exe)} login"
+        if not can_open_window():
+            return {"ok": False, "error": "I can't open a Terminal here: open one on this computer (or ssh in) and run this",
+                    "command": login}
+        cmd = f"cd {shlex.quote(str(root))} && clear && {login}"
+        subprocess.run(["osascript", "-e", f"tell application \"Terminal\" to do script {_applescript_str(cmd)}",
+                        "-e", 'tell application "Terminal" to activate'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        note("Opened `codex login` in a Terminal window")
+        return {"ok": True, "opened": True}
+    return run
+
+
+def install_codex() -> Spec:
+    """Codex with OpenAI's npm package (needs Node's npm; Codex has no curl installer)."""
+    if not shutil.which("npm"):
+        return Spec(func=lambda note: {"ok": False, "error": "Codex needs Node.js to install (npm isn't on this computer)",
+                                       "hint": "install Node.js from nodejs.org, then press Try again; or use Claude Code"})
+    return Spec(["npm", "install", "-g", "@openai/codex@0.175.0"])
+
+
 def skill_source(v: str) -> str:
     """A skill the chat accepts: a folder with a SKILL.md, a GitHub/GitLab link, or a GitHub Pages
     address (https://<owner>.github.io/<repo>/..., sent on as it is: channel create finds the repo)."""
@@ -274,6 +303,8 @@ TERMINAL_AUTH = {
     # the same token, made by `claude setup-token` in the terminal and saved without a paste
     "claude_new": (["auth", "claude", "--create"], "CLAUDE_CODE_OAUTH_TOKEN", "Claude sign-in"),
     "anthropic": (["auth", "key"], "ANTHROPIC_API_KEY", "Anthropic API key"),
+    # LLM_PROVIDER=codex: a skill channel's agent workers run `codex` and sign in with this key
+    "codex_key": (["auth", "codex-key"], "CODEX_API_KEY", "Codex API key"),
     "elevenlabs": (["auth", "elevenlabs"], "ELEVENLABS_API_KEY", "ElevenLabs API key"),
     "telegram": (["auth", "telegram"], "TELEGRAM_BOT_TOKEN", "Telegram bot token"),
     "meta": (["auth", "meta-app"], "META_APP_SECRET", "Meta App ID and App Secret"),
@@ -585,12 +616,18 @@ def build(name: str, params: Dict[str, Any], root: Path) -> Spec:
     if name == "auth_status":
         return Spec(studio("auth", "status"))
     if name == "init":
-        llm = choice(p, "llm", {"claude-code", "anthropic"})
+        llm = choice(p, "llm", {"claude-code", "codex", "anthropic"})
         return Spec(studio("init", "--llm", llm, "--no-start"))   # only the LLM: keep the voice and publisher
     if name == "claude_check":          # is the user's own `claude` login usable? (no token is read)
         return Spec(studio("auth", "claude-code"))
     if name == "open_claude":
         return Spec(func=open_claude(root))
+    if name == "codex_check":           # is the user's own `codex login` usable? (`codex login status`)
+        return Spec(studio("auth", "codex"))
+    if name == "open_codex":
+        return Spec(func=open_codex(root))
+    if name == "install_codex":
+        return install_codex()
     if name == "install_deps":          # on the welcome screen, without asking, when something is missing
         return install_deps("docker", "claude")
     if name == "install_claude":        # the Claude screen's retry

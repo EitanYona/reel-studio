@@ -303,6 +303,8 @@ def agent_login(env: Any) -> bool:
     tools inside the agent worker. The Claude bridge (your own `claude` login on this computer) can't
     do that, so the workers need CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in .env, which survives
     restarts. `env` is os.environ (inside the stack) or envfile.read(".env") (on the host)."""
+    if (env.get("LLM_PROVIDER") or "").strip("'\" ") == "codex":     # the workers run `codex` instead
+        return bool((env.get("CODEX_API_KEY") or "").strip())
     return any((env.get(k) or "").strip() for k in AGENT_LOGIN_KEYS)
 
 
@@ -312,8 +314,11 @@ def _agent_login_status(env_file: str | Path = ".env") -> tuple[bool, str]:
     path = Path(env_file)
     if not path.is_file():
         return False, "no .env yet, so the agent workers have no Claude login (./studio.sh init writes it)"
-    if agent_login(envfile.read(path)):
-        return True, "the agent workers have a Claude login (a token or an API key in .env)"
+    env = envfile.read(path)
+    if agent_login(env):
+        return True, "the agent workers have a login of their own (a token or an API key in .env)"
+    if env.get("LLM_PROVIDER") == "codex":
+        return False, "the agent workers need a Codex API key: ./studio.sh auth codex-key"
     return False, ("the agent workers need a Claude token of their own: your `claude` login on this computer"
                    " can't run a skill")
 

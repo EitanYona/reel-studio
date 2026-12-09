@@ -32,6 +32,9 @@ LOGS = {
     "init": ["writing .env", "choosing Kokoro for the voice", "done"],
     "claude_check": ["asking your Claude Code for one word"],
     "open_claude": ["Opened Claude Code in a Terminal window"],
+    "codex_check": ["asking `codex login status`"],
+    "open_codex": ["Opened `codex login` in a Terminal window"],
+    "install_codex": ["npm install -g @openai/codex", "Codex is installed"],
     "install_claude": ["Installing Claude Code with Anthropic's installer (claude.ai)", "Claude Code is installed"],
     "install_deps": ["Installing Claude Code with Anthropic's installer (claude.ai)", "Docker is ready"],
     "up": ["building the image (cached)", "starting postgres, worker, dashboard", "waiting for health checks"],
@@ -324,7 +327,8 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
     s = p.get("slug") or "strange-history"
     if name == "detect":
         return {"ok": True, "platform": "mac", "docker_state": "ok", "docker_hint": "", "docker": True, "docker_running": True, "compose_version": "2.29.1",
-                "ram_gb": 8, "cpus": 8, "claude_on_path": os.environ.get("SETUP_FAKE_CLAUDE") != "0", "env_file": False, "image_built": False,
+                "ram_gb": 8, "cpus": 8, "claude_on_path": os.environ.get("SETUP_FAKE_CLAUDE") != "0",
+                "codex_on_path": os.environ.get("SETUP_FAKE_CODEX") == "1", "env_file": False, "image_built": False,
                 "stack_running": False}
     if name == "auth_status":
         return {"ok": True, "secrets": {}}
@@ -332,9 +336,13 @@ def result(name: str, params: Dict[str, Any], spec: actions.Spec) -> Dict[str, A
         signed = _count(name) > 1
         return {"ok": True, "signed_in": signed,
                 "detail": "Claude Code answered" if signed else "claude is not logged in"}
-    if name == "open_claude":
+    if name == "codex_check":        # signed out the first time, like claude_check
+        signed = _count(name) > 1
+        return {"ok": True, "signed_in": signed, "installed": True,
+                "detail": "your own Codex login works" if signed else "codex is not signed in (Not logged in)"}
+    if name in ("open_claude", "open_codex"):
         return {"ok": True, "opened": True}
-    if name in ("install_claude", "install_deps"):
+    if name in ("install_claude", "install_deps", "install_codex"):
         return {"ok": True}
     if name == "up":
         return {"ok": True, "checks": [], "fast": True}

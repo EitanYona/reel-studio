@@ -724,3 +724,26 @@ def test_a_forgotten_password_before_up_is_made_again(live):
     for name in (".studio-account", ".studio-signin"):
         (app.gate.root / name).unlink()
     assert call(port, "GET", "/api/hello")[1]["account"] is False       # create it again
+
+
+def test_codex_steps():
+    assert build("init", llm="codex").argv == ["./studio.sh", "init", "--llm", "codex", "--no-start", "--json"]
+    assert build("codex_check").argv == ["./studio.sh", "auth", "codex", "--json"]
+    assert build("open_codex").func is not None
+    assert actions.key_params({"which": "codex_key"}) == ("codex_key", [])
+    assert actions.TERMINAL_AUTH["codex_key"][:2] == (["auth", "codex-key"], "CODEX_API_KEY")
+
+
+def test_codex_install_needs_npm(monkeypatch):
+    monkeypatch.setattr(actions.shutil, "which", lambda name: None)
+    spec = actions.install_codex()
+    assert spec.func(lambda _: None)["ok"] is False
+    monkeypatch.setattr(actions.shutil, "which", lambda name: "/usr/bin/npm")
+    assert actions.install_codex().argv[:3] == ["npm", "install", "-g"]
+
+
+def test_skill_workers_on_codex_need_the_codex_key():
+    from studio.skills import agent_login
+    assert agent_login({"LLM_PROVIDER": "codex", "CODEX_API_KEY": "sk-test"}) is True
+    assert agent_login({"LLM_PROVIDER": "codex", "CLAUDE_CODE_OAUTH_TOKEN": "x"}) is False
+    assert agent_login({"LLM_PROVIDER": "claude-code", "CLAUDE_CODE_OAUTH_TOKEN": "x"}) is True
