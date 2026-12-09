@@ -279,6 +279,8 @@ function errBox(where, e, acts) {
   const box = el("div", { class: "err", role: "alert" }, el("b", {}, cap(e.error || String(e))),
     e.hint ? el("div", { class: "hint" }, cap(e.hint)) : null,
     e.command ? copyRow(e.command) : null,
+    el("div", { class: "hint" }, "Still stuck? Run this in the reel-studio folder and send the file it makes:"),
+    copyRow("./studio.sh report"),
     acts && acts.length ? el("div", { class: "acts" }, acts.map(([label, fn]) => el("button", { class: "ghost sm", type: "button",
       onclick: () => { box.remove(); fn(); } }, label))) : null);
   where.append(box);

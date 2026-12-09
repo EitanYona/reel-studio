@@ -38,7 +38,7 @@ ui_ok()    { printf '  %s✓%s %s\n' "$C_OK" "$C_0" "$*"; _ui_count "  x $*"; }
 ui_warn()  { printf '  %s!%s %s\n' "$C_WARN" "$C_0" "$*"; _ui_count "  x $*"; }
 ui_err()   { printf '  %s✗%s %s\n' "$C_ERR" "$C_0" "$*"; _ui_count "  x $*"; }
 ui_note()  { printf '    %s%s%s\n' "$C_DIM" "$*" "$C_0"; _ui_count "    $*"; }
-ui_die()   { ui_err "$1"; [ -z "${2:-}" ] || ui_note "$2"; tui_restore; exit 1; }
+ui_die()   { ui_err "$1"; [ -z "${2:-}" ] || ui_note "$2"; ui_note "Still stuck? Run ./studio.sh report and send the file it makes."; tui_restore; exit 1; }
 ui_step()  { printf '\n%s●%s %s%s%s\n' "$C_ACC" "$C_0" "$C_B" "$*" "$C_0"; }
 
 _tui_width() { # display width in characters, whatever the shell's locale

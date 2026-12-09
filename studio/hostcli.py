@@ -55,6 +55,10 @@ def _say(cmd: str, data: dict[str, Any]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["report"]:
+        from studio import report
+        return report.main(args_in[1:])
     p = argparse.ArgumentParser(prog="studio (host)")
     sub = p.add_subparsers(dest="group", required=True)
     sk = sub.add_parser("skills").add_subparsers(dest="cmd", required=True)

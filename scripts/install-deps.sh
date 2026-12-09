@@ -246,7 +246,12 @@ studio_ensure_claude() {
   _deps_say "Installing Claude Code with Anthropic's installer (claude.ai). About a minute."
   _deps_curl || { _deps_fail "curl is missing" "install curl, then $hint"; return 1; }
   tmp="$(mktemp -d)" || return 1
-  curl -fsSL "$STUDIO_CLAUDE_URL" -o "$tmp/install.sh" && bash "$tmp/install.sh" </dev/null >&2 || rc=1
+  local log="${STUDIO_LOG_DIR:-.setup-logs}/install-claude.log"   # the installer's own words, for ./studio.sh report
+  mkdir -p "$(dirname "$log")"
+  if curl -fsSL "$STUDIO_CLAUDE_URL" -o "$tmp/install.sh" 2>"$log"; then
+    bash "$tmp/install.sh" </dev/null 2>&1 | tee "$log" >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+  else rc=1; cat "$log" >&2; fi
   rm -rf "$tmp"
   studio_paths; hash -r
   if [ "$rc" != 0 ] || ! command -v claude >/dev/null 2>&1; then _deps_fail "Claude Code didn't install" "$hint"; return 1; fi
